@@ -88,7 +88,8 @@ interface SaveLane {
  */
 export async function settleSaves(lane: SaveLane): Promise<boolean> {
   const started = lane.flight();
-  if (started && !(await started)) return false;
+  // A failed write matters only while the draft still differs from the saved record.
+  if (started && !(await started) && lane.pending()) return false;
   while (lane.pending() && !lane.blocked()) {
     if (!(await lane.write())) return false;
   }
@@ -486,6 +487,8 @@ export class Workspace {
   }
 
   async #canLeave(): Promise<boolean> {
+    // A support check that is still running belongs to this project: save its edit too.
+    await this.bench.settleSupport();
     if (this.#flight) await this.#flight;
     if (!(await this.flush()) && !window.confirm(words.leaveUnsaved(this.title))) return false;
     if (this.#record && !this.pending && !this.conflict) this.bench.rememberHistory(this.#record);

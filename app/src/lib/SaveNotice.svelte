@@ -6,29 +6,39 @@
   let { workspace, onRecovered }: { workspace: Workspace; onRecovered: () => void } = $props();
   const words = text.workspace;
   let retrying = $state(false);
-  let retryButton: HTMLButtonElement | undefined = $state();
   const status = $derived(retrying && workspace.status === 'saving' ? 'failed' : workspace.status);
   const missing = $derived(!workspace.remote);
   const title = $derived(status === 'conflict' && missing ? words.removed : words[status]);
 
-  async function retry(): Promise<void> {
-    if (retrying || workspace.busy) return;
-    retrying = true;
-    const button = retryButton;
+  /**
+   * Runs a recovery action without losing keyboard focus: it returns to the button while the
+   * notice stays, or moves to the project once the notice has gone. Focus moved elsewhere in
+   * the meantime stays where it is.
+   */
+  async function recover(button: HTMLButtonElement, action: () => Promise<unknown>): Promise<void> {
     const wasFocused = document.activeElement === button;
     try {
-      await workspace.flush();
+      await action();
     } finally {
-      retrying = false;
       await tick();
-      if (
-        wasFocused &&
-        (document.activeElement === button || document.activeElement === document.body)
-      ) {
-        if (retryButton) retryButton.focus();
+      const active = document.activeElement;
+      if (wasFocused && (active === button || active === document.body || active === null)) {
+        if (button.isConnected) button.focus();
         else onRecovered();
       }
     }
+  }
+
+  function retry(button: HTMLButtonElement): Promise<void> {
+    if (retrying || workspace.busy) return Promise.resolve();
+    retrying = true;
+    return recover(button, async () => {
+      try {
+        await workspace.flush();
+      } finally {
+        retrying = false;
+      }
+    });
   }
 </script>
 
@@ -54,9 +64,8 @@
         <button
           type="button"
           class="button"
-          bind:this={retryButton}
           aria-disabled={workspace.busy || retrying}
-          onclick={() => void retry()}
+          onclick={(event) => void retry(event.currentTarget)}
         >
           {words.retry}
         </button>
@@ -66,7 +75,7 @@
             type="button"
             class="button"
             disabled={workspace.busy}
-            onclick={() => void workspace.loadRemote()}
+            onclick={(event) => void recover(event.currentTarget, workspace.loadRemote)}
           >
             {words.loadNewer}
           </button>
@@ -75,7 +84,7 @@
           type="button"
           class="button primary"
           disabled={workspace.busy}
-          onclick={() => void workspace.copy(true)}
+          onclick={(event) => void recover(event.currentTarget, () => workspace.copy(true))}
         >
           {words.keepCopy}
         </button>

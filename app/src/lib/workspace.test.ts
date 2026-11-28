@@ -96,21 +96,37 @@ describe('flushing queued saves', () => {
       settled(value);
       return value;
     });
-    await Promise.resolve();
+    // A whole event-loop turn, so a callback queued behind other microtasks would have run.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(settled).not.toHaveBeenCalled();
     flight.resolve(true);
     await expect(flush).resolves.toBe(true);
     expect(settled).toHaveBeenCalledWith(true);
   });
 
-  it('reports failure when the write already in flight failed, even with no draft', async () => {
+  it('reports failure when the write in flight failed and its draft is still unsaved', async () => {
+    const write = vi.fn(() => Promise.resolve(true));
+    const flush = settleSaves({
+      flight: () => Promise.resolve(false),
+      pending: () => true,
+      blocked: () => false,
+      write
+    });
+    await expect(flush).resolves.toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('reports success when a failed write leaves the saved record matching the draft', async () => {
+    // A view saved on the way back to the committed one failed; nothing is unsaved.
+    const write = vi.fn(() => Promise.resolve(true));
     const flush = settleSaves({
       flight: () => Promise.resolve(false),
       pending: () => false,
       blocked: () => false,
-      write: () => Promise.resolve(true)
+      write
     });
-    await expect(flush).resolves.toBe(false);
+    await expect(flush).resolves.toBe(true);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it('writes the draft that is still pending after the earlier write settles', async () => {

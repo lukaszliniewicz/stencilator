@@ -191,6 +191,7 @@ export class Workbench {
   supportDraft = $state.raw<SupportDraft>();
   supportProblem = $state('');
   checkingSupport = $state(false);
+  #supportCheck: Promise<void> | undefined;
   canUndo = $state(false);
   canRedo = $state(false);
   version = $state('');
@@ -544,6 +545,16 @@ export class Workbench {
     const index = this.freeform?.plates.indexOf(draft.plate) ?? -1;
     if (index < 0) return;
     this.checkingSupport = true;
+    this.#supportCheck = this.#checkSupport(draft, index);
+    await this.#supportCheck;
+  };
+
+  /** Lets a support check that is still running add its edit, so leaving can save it. */
+  async settleSupport(): Promise<void> {
+    await this.#supportCheck;
+  }
+
+  async #checkSupport(draft: SupportDraft, index: number): Promise<void> {
     try {
       const issue = await this.#engine.supportIssue(index, draft.ends, draft.support?.edit);
       // Leaving this edit or changing the project clears the draft.
@@ -555,7 +566,7 @@ export class Workbench {
     } finally {
       if (this.supportDraft === draft) this.checkingSupport = false;
     }
-  };
+  }
 
   removeSupport = (support: SupportDrawing): void => {
     if (this.ready && this.drawing?.supports?.includes(support)) this.#storeSupport(support);

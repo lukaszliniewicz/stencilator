@@ -712,11 +712,8 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   expect(problems).toEqual([]);
 });
 
-test('duplicating a project saves a support that finishes while the copy is writing', async ({
-  page
-}) => {
-  const check = await controlWorkerRequest(page, 'supportIssue');
-  await page.goto('/');
+/** Starts a text project and moves one raised support's end, ready for Apply support. */
+async function moveRaisedSupport(page: Page) {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
   const supports = page.getByRole('region', { name: 'Island supports' });
@@ -729,47 +726,66 @@ test('duplicating a project saves a support that finishes while the copy is writ
   const moved = String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000);
   await endX.fill(moved);
   await saved(page);
+  return {
+    apply: () => supports.getByRole('button', { name: 'Apply support' }).click(),
+    /** Checks that the open project has the moved support. */
+    expectMoved: async () => {
+      await expect(page.getByText('Restore suggestions', { exact: true })).toBeVisible();
+      await first.click();
+      await supports.getByRole('button', { name: 'Move ends' }).click();
+      await expect(endX).toHaveValue(moved);
+      await page.keyboard.press('Escape');
+    }
+  };
+}
 
+test('duplicating a project waits for a running support check and saves it in both', async ({
+  page
+}) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  const support = await moveRaisedSupport(page);
   await check.hold();
-  await supports.getByRole('button', { name: 'Apply support' }).click();
+  await support.apply();
   await check.held();
-  // Hold the duplicate after its file has been captured, before it can reach IndexedDB.
-  await page.evaluate(() => {
-    const digest = crypto.subtle.digest.bind(crypto.subtle);
-    crypto.subtle.digest = async (algorithm, data) => {
-      crypto.subtle.digest = digest;
-      document.documentElement.dataset.copyDigest = 'held';
-      await new Promise<void>((resolve) => {
-        document.addEventListener(
-          'release-copy-digest',
-          () => {
-            resolve();
-          },
-          { once: true }
-        );
-      });
-      return digest(algorithm, data);
-    };
-  });
   await openProjectActions(page);
   await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-copy-digest', 'held');
   await check.release();
-  const restored = page.getByText('Restore suggestions', { exact: true });
-  await expect(restored).toBeVisible();
-  await page.evaluate(() => document.dispatchEvent(new Event('release-copy-digest')));
-
   const copy = page.getByRole('button', { name: 'Text stencil (copy)', exact: true });
   await expect(copy).toBeEnabled();
   await saved(page);
-  const design = await downloadProject(page);
-  expect(await readFile(await design.path(), 'utf8')).toContain('"support_edits"');
+
+  // Reopen both projects from their saved records rather than this tab's Undo cache.
   await page.reload();
   await expect(copy).toBeEnabled();
-  await expect(restored).toBeVisible();
-  await first.click();
-  await supports.getByRole('button', { name: 'Move ends' }).click();
-  await expect(endX).toHaveValue(moved);
+  await support.expectMoved();
+  await (
+    await projects(page, 'Text stencil (copy)')
+  )
+    .getByRole('button', { name: /^Text stencil(?! \(copy\))/ })
+    .click();
+  await expect(page.getByRole('button', { name: 'Text stencil', exact: true })).toBeEnabled();
+  await support.expectMoved();
+});
+
+test('opening another project waits for a running support check and saves it', async ({ page }) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  await openPicture(page);
+  await saved(page);
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  const support = await moveRaisedSupport(page);
+  await check.hold();
+  await support.apply();
+  await check.held();
+  await (await projects(page, 'Text stencil')).getByRole('button', { name: /^chart-0/ }).click();
+  await check.release();
+  await expect(page.getByRole('button', { name: 'chart-0', exact: true })).toBeEnabled();
+
+  await page.reload();
+  await (await projects(page, 'chart-0')).getByRole('button', { name: /^Text stencil/ }).click();
+  await expect(page.getByRole('button', { name: 'Text stencil', exact: true })).toBeEnabled();
+  await support.expectMoved();
 });
 
 test('the keyed 3D preview and print files follow the chosen paint order', async ({ page }) => {
@@ -1264,40 +1280,40 @@ test('the Replace picker rejects a valid project file without replacing or impor
 test('modal backdrop dismissal requires the same uncancelled pointer', async ({ page }) => {
   await page.goto('/');
   const dialog = await projects(page);
-  await dialog.evaluate((node) => {
-    const { left, top } = node.getBoundingClientRect();
-    const send = (type: string, pointerId: number, outside: boolean) =>
-      node.dispatchEvent(
-        new PointerEvent(type, {
-          pointerId,
-          pointerType: 'touch',
-          bubbles: true,
-          clientX: outside ? left - 1 : left + 10,
-          clientY: outside ? top - 1 : top + 10
-        })
-      );
-    send('pointerdown', 1, false);
-    send('pointerdown', 2, true);
-    send('pointerup', 1, true);
-    send('pointercancel', 2, true);
-    send('pointerup', 2, true);
-  });
+  const send = (steps: [type: string, pointerId: number, outside: boolean][]) =>
+    dialog.evaluate((node, steps) => {
+      const { left, top } = node.getBoundingClientRect();
+      for (const [type, pointerId, outside] of steps) {
+        node.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId,
+            pointerType: 'touch',
+            bubbles: true,
+            clientX: outside ? left - 1 : left + 10,
+            clientY: outside ? top - 1 : top + 10
+          })
+        );
+      }
+    }, steps);
+
+  // Another finger's release leaves the outside press waiting for its own release.
+  await send([
+    ['pointerdown', 1, false],
+    ['pointerdown', 2, true],
+    ['pointerup', 1, true]
+  ]);
   await expect(dialog).toBeVisible();
-  await dialog.evaluate((node) => {
-    const { left, top } = node.getBoundingClientRect();
-    for (const type of ['pointerdown', 'pointerup']) {
-      node.dispatchEvent(
-        new PointerEvent(type, {
-          pointerId: 3,
-          pointerType: 'touch',
-          bubbles: true,
-          clientX: left - 1,
-          clientY: top - 1
-        })
-      );
-    }
-  });
+  await send([['pointerup', 2, true]]);
   await expect(dialog).toHaveCount(0);
+
+  // A cancelled outside press does not dismiss when it is released.
+  await projects(page);
+  await send([
+    ['pointerdown', 3, true],
+    ['pointercancel', 3, true],
+    ['pointerup', 3, true]
+  ]);
+  await expect(dialog).toBeVisible();
 });
 
 test('the Projects dialog explains why opening is blocked during an STL export', async ({
@@ -1394,9 +1410,13 @@ for (const withDraft of [false, true]) {
       expect((await download).suggestedFilename()).toMatch(/^chart-0-stencil-01-[0-9a-f]{6}\.stl$/);
 
       if (withDraft) {
-        await expect(other.getByRole('button', { name: 'Load the newer version' })).toBeVisible();
+        const loadNewer = other.getByRole('button', { name: 'Load the newer version' });
+        await expect(loadNewer).toBeVisible();
         await expect(tile).toHaveValue('7');
         await expect(page.getByLabel(size, { exact: true })).toHaveValue('6');
+        await loadNewer.press('Enter');
+        await expect(tile).toHaveValue('6');
+        await expect(other.getByRole('button', { name: 'Newer chart', exact: true })).toBeFocused();
       } else {
         await expect(tile).toHaveValue('6');
         await expect(other.getByRole('button', { name: 'Newer chart', exact: true })).toBeVisible();
@@ -1405,6 +1425,41 @@ for (const withDraft of [false, true]) {
     }
   );
 }
+
+/** The Tile size saved in each browser project, by title, read from IndexedDB. */
+const storedTiles = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<Record<string, number>>((resolve, reject) => {
+        const request = indexedDB.open('stencilator-workspace');
+        request.onerror = () => {
+          reject(request.error ?? new Error('The workspace database could not open.'));
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          const read = db.transaction('projects', 'readonly').objectStore('projects').getAll();
+          read.onerror = () => {
+            db.close();
+            reject(read.error ?? new Error('The saved projects could not be read.'));
+          };
+          read.onsuccess = () => {
+            const records = read.result as { title: string; file: Blob }[];
+            Promise.all(
+              records.map(async ({ title, file }) => {
+                const project = JSON.parse(await file.text()) as { tiles: { tile_mm: number } };
+                return [title, project.tiles.tile_mm] as const;
+              })
+            )
+              .then((entries) => {
+                resolve(Object.fromEntries(entries));
+              }, reject)
+              .finally(() => {
+                db.close();
+              });
+          };
+        };
+      })
+  );
 
 test('a second tab cannot overwrite a newer save and can keep its draft as a copy', async ({
   page,
@@ -1447,10 +1502,13 @@ test('a second tab cannot overwrite a newer save and can keep its draft as a cop
   await other.evaluate(() => document.dispatchEvent(new Event('release-save')));
   await expect(other.getByRole('button', { name: 'Load the newer version' })).toBeVisible();
   await expect(other.getByLabel(size, { exact: true })).toHaveValue('7');
-  await other.getByRole('button', { name: 'Keep mine as a copy' }).click();
-  await expect(other.getByRole('button', { name: 'chart-0 (copy)', exact: true })).toBeVisible();
+  await other.getByRole('button', { name: 'Keep mine as a copy' }).press('Enter');
+  // The notice and its focused button have gone, so focus moves to the project.
+  await expect(other.getByRole('button', { name: 'chart-0 (copy)', exact: true })).toBeFocused();
   await expect(other.getByLabel(size, { exact: true })).toHaveValue('7');
   await expect(page.getByLabel(size, { exact: true })).toHaveValue('6');
+  // The stale write never reached the original record; only the copy holds the draft.
+  expect(await storedTiles(page)).toEqual({ 'chart-0': 6, 'chart-0 (copy)': 7 });
 });
 
 test('a view-only save from another tab keeps Files and this tab’s undo history', async ({
@@ -2341,10 +2399,14 @@ test('a Tiles recovery download uses the committed bed after a later save fails'
       form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))
     );
   await expect(settings(page).getByText('40 × 256 mm', { exact: true })).toBeVisible();
+  // A later valid edit must reach the download, so it is not just the last saved file.
+  await page.getByLabel('Tile (mm)', { exact: true }).fill('7');
   const file = await downloadProject(page);
   const document = JSON.parse(await readFile(await file.path(), 'utf8')) as {
+    tiles: { tile_mm: number };
     stencils: { bed_mm: number[] };
   };
+  expect(document.tiles.tile_mm).toBe(7);
   expect(document.stencils.bed_mm).toEqual([120, 345]);
 });
 
@@ -2794,6 +2856,17 @@ test('Undo skips a deleted printer whose bed is already custom', async ({ page, 
   await expect(settings(page).getByText('256 × 256 mm', { exact: true })).toBeVisible();
 });
 
+/** A workspace backup holding one printer profile, named after its id. */
+const printerBackup = (id: string) =>
+  Buffer.from(
+    JSON.stringify({
+      stencilator_workspace: 1,
+      projects: [],
+      profiles: [{ id, name: id, revision: 1, widthMm: 220, depthMm: 220 }],
+      preferences: { defaults: {}, theme: 'auto', defaultProfileId: null }
+    })
+  );
+
 test('skipping an already restored backup leaves another tab’s restore preview valid', async ({
   page,
   context
@@ -2807,15 +2880,6 @@ test('skipping an already restored backup leaves another tab’s restore preview
       }
     };
   });
-  const printerBackup = (id: string) =>
-    Buffer.from(
-      JSON.stringify({
-        stencilator_workspace: 1,
-        projects: [],
-        profiles: [{ id, name: id, revision: 1, widthMm: 220, depthMm: 220 }],
-        preferences: { defaults: {}, theme: 'auto', defaultProfileId: null }
-      })
-    );
   await page.goto('/');
   const options = await backups(page);
   const first = printerBackup('Textured sheet');
@@ -2848,6 +2912,44 @@ test('skipping an already restored backup leaves another tab’s restore preview
   await otherPreview.getByRole('button', { name: 'Import backup' }).click();
   await expect(otherOptions.getByText('Workspace imported.')).toBeVisible();
   await expect(otherOptions.getByText('0 projects · 2 printer profiles')).toBeVisible();
+});
+
+test('a restore preview that cannot be rebuilt after another tab’s import must be chosen again', async ({
+  page,
+  context
+}) => {
+  await page.goto('/');
+  const options = await backups(page);
+  await importBackup(page, printerBackup('Smooth sheet'));
+  const preview = page.getByRole('dialog', { name: 'Preview import' });
+  await expect(preview.getByText('Add', { exact: true })).toBeVisible();
+
+  const other = await context.newPage();
+  await other.goto('/');
+  const otherOptions = await backups(other);
+  await importBackup(other, printerBackup('Textured sheet'));
+  await other
+    .getByRole('dialog', { name: 'Preview import' })
+    .getByRole('button', { name: 'Import backup' })
+    .click();
+  await expect(otherOptions.getByText('Workspace imported.')).toBeVisible();
+
+  // The store refuses the out-of-date plan; every read after that write attempt fails.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Still used for the write.
+    const transaction = IDBDatabase.prototype.transaction;
+    let wrote = false;
+    IDBDatabase.prototype.transaction = function (stores, mode, options) {
+      if (mode === 'readwrite') wrote = true;
+      else if (wrote)
+        throw new DOMException('The workspace could not be read.', 'InvalidStateError');
+      return transaction.call(this, stores, mode, options);
+    };
+  });
+  await preview.getByRole('button', { name: 'Import backup' }).click();
+  await expect(options.getByRole('alert')).toHaveText('Browser storage is unavailable.');
+  await expect(preview).toHaveCount(0);
+  await expect(options.getByRole('button', { name: 'Import backup' })).toHaveCount(0);
 });
 
 test('text and SVG imports marked Tiles build in Free-form and keep their original bytes', async ({

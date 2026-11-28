@@ -110,7 +110,14 @@
           backup = undefined;
           note = words.imported;
         } else {
-          preview = await workspace.previewBackup(data);
+          try {
+            preview = await workspace.previewBackup(data);
+          } catch (error) {
+            // The old plan is out of date. Without a new one, the file has to be chosen again.
+            preview = undefined;
+            backup = undefined;
+            throw error;
+          }
           note = words.updated;
         }
       },
