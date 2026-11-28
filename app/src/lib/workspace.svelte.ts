@@ -384,7 +384,10 @@ export class Workspace {
     this.#record = record;
     this.#loadedRevision = record.revision;
     this.title = record.title;
-    this.bench.profileId = record.profileId;
+    const previous = this.bench.profileId;
+    if (previous && record.profileId === null && !this.activeProfile) {
+      this.bench.unlinkDeletedProfile(previous);
+    } else this.bench.profileId = record.profileId;
   }
 
   #saveDraft(): SaveDraft {
@@ -419,7 +422,8 @@ export class Workspace {
       this.#record = saved;
       this.#savedVersion = version;
       this.#readyBytes = undefined;
-      if (this.bench.profileId === input.profileId) this.bench.profileId = saved.profileId;
+      if (input.profileId && saved.profileId === null)
+        this.bench.unlinkDeletedProfile(input.profileId);
       if (expected === null) {
         this.#requestPersistence();
         await this.#rememberLast(store, input.id);

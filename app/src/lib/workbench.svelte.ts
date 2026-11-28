@@ -645,7 +645,7 @@ export class Workbench {
   rememberHistory(id: string, revision: number): void {
     this.#flush();
     this.#histories.delete(id);
-    this.#histories.set(id, { revision, history: this.#history, edit: this.#snapshot() });
+    this.#histories.set(id, { revision, history: this.#history.copy(), edit: this.#snapshot() });
     // History is only for this session; cap how many inactive artwork/font sets it can hold.
     if (this.#histories.size > 12) {
       const oldest = this.#histories.keys().next().value;
@@ -655,6 +655,18 @@ export class Workbench {
 
   forgetHistory(id: string): void {
     this.#histories.delete(id);
+  }
+
+  unlinkDeletedProfile(id: string): void {
+    const unlink = (edit: Edit): Edit =>
+      edit.profileId === id ? { ...edit, profileId: null } : edit;
+    this.#history.reconcile(unlink);
+    if (this.profileId === id) this.profileId = null;
+    for (const saved of this.#histories.values()) {
+      saved.history.reconcile(unlink);
+      saved.edit = unlink(saved.edit);
+    }
+    this.#syncHistory();
   }
 
   async #openSource(load: () => Promise<Loaded>, options: LoadOptions): Promise<boolean> {

@@ -190,6 +190,9 @@ export function sanitise(value: unknown): Settings {
 
 type NumberRange = readonly [number, number];
 
+/** The engine's accepted stencil thickness in millimetres. */
+export const THICKNESS_MM = [0.2, 20] as const;
+
 /**
  * The engine's accepted settings ranges, which a saved default must meet in every mode.
  * The interface leaves a live out-of-range entry for the engine to explain; a restored or
@@ -220,7 +223,7 @@ const DEFAULT_RANGES: Partial<Record<NumberKey, NumberRange>> = {
   connectorClearanceMm: [0.4, 30],
   beamMm: [0.4, 5],
   warnSpanMm: [1, 200],
-  thicknessMm: [0.2, 20],
+  thicknessMm: THICKNESS_MM,
   bedWidthMm: [50, 2_000],
   bedDepthMm: [50, 2_000]
 };

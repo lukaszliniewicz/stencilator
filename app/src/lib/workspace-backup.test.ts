@@ -778,7 +778,7 @@ describe('workspace backups', () => {
   it('repoints a project to a profile imported as a copy', async () => {
     const existingProfile = profile('pr1', 'Ender', 200, 200);
     const snapshot: WorkspaceSnapshot = {
-      revision: 3,
+      revision: 9,
       projects: [],
       profiles: [existingProfile],
       preferences: preferences({ defaultProfileId: 'pr1' })
@@ -795,9 +795,11 @@ describe('workspace backups', () => {
     const [copied] = plan.profiles;
     assert(copied);
     expect(copied.action).toBe('copy');
+    expect(plan.revision).toBe(9);
+    expect(copied.record.revision).toBe(10);
     const newProfileId = copied.record.id;
     expect(newProfileId).not.toBe('pr1');
-    expect(plan.projects).toMatchObject([{ record: { profileId: newProfileId } }]);
+    expect(plan.projects).toMatchObject([{ record: { profileId: newProfileId, revision: 10 } }]);
     expect(plan.preferences.defaultProfileId).toBe(newProfileId);
     expect(plan.fits).toEqual({ keep: true, restore: true });
   });

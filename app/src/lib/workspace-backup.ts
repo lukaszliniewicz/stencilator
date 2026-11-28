@@ -506,10 +506,11 @@ function sameProfile(a: PrinterProfile, b: PrinterProfile): boolean {
  * changed one under a fresh id, or add a new one. A common origin is not enough:
  * separate saved copies have their own ids, even in different backup files.
  */
-function planRecords<T extends { id: string; origin?: Origin }>(
+function planRecords<T extends { id: string; revision: number; origin?: Origin }>(
   sources: T[],
   existing: T[],
   exportedIds: string[] | undefined,
+  revision: number,
   same: (candidate: T, source: T) => boolean,
   nameOf: (record: T) => string,
   withName: (record: T, name: string) => T,
@@ -548,7 +549,7 @@ function planRecords<T extends { id: string; origin?: Origin }>(
     };
     const action = candidates.length ? 'copy' : 'add';
     const id = action === 'copy' ? crypto.randomUUID() : source.id;
-    const record = withName({ ...incoming, id, revision: 0, origin }, name);
+    const record = withName({ ...incoming, id, revision, origin }, name);
     return { source, record, action };
   });
 }
@@ -794,10 +795,12 @@ export async function decodeBackup(
 }
 
 export function previewRestore(backup: WorkspaceBackup, snapshot: WorkspaceSnapshot): RestorePlan {
+  const revision = snapshot.revision + 1;
   const profiles = planRecords(
     backup.profiles,
     snapshot.profiles,
     backup.exportedIds?.profiles,
+    revision,
     sameProfile,
     (profile) => profile.name,
     (profile, name) => ({ ...profile, name }),
@@ -815,6 +818,7 @@ export function previewRestore(backup: WorkspaceBackup, snapshot: WorkspaceSnaps
     backup.projects,
     snapshot.projects,
     backup.exportedIds?.projects,
+    revision,
     (candidate, source) =>
       sameView(candidate.view, source.view) &&
       candidate.digest === source.digest &&

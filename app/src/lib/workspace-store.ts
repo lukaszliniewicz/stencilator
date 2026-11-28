@@ -213,12 +213,14 @@ async function transact<T>(
     await done;
     return result;
   } catch (error) {
+    // Pending requests receive AbortError when a different request caused the abort.
+    const cause = error instanceof DOMException && error.name === 'AbortError' ? tx.error : null;
     try {
       tx.abort();
     } catch {
       // Already finished or aborted.
     }
-    throw error;
+    throw cause ?? error;
   }
 }
 

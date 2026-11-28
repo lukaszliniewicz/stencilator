@@ -2,6 +2,7 @@
   import PlateIssues from './PlateIssues.svelte';
   import { footprint, printParts } from './print-parts';
   import Segmented from './Segmented.svelte';
+  import { THICKNESS_MM } from './settings';
   import { text } from './text';
   import Viewport from './Viewport.svelte';
   import type { Workbench } from './workbench.svelte';
@@ -29,6 +30,12 @@
   const parts = $derived(printParts(bench));
   const part = $derived(
     parts?.find(({ id }) => id === (bench.bedPart ?? bench.selected)) ?? parts?.[0]
+  );
+  const [minThickness, maxThickness] = THICKNESS_MM;
+  const invalidThickness = $derived(
+    !bench.isFreeform &&
+      part !== undefined &&
+      !(part.height >= minThickness && part.height <= maxThickness)
   );
   const bedW = $derived(bench.settings.bedWidthMm);
   const bedD = $derived(bench.settings.bedDepthMm);
@@ -88,7 +95,7 @@
 
   $effect(() => {
     const selected = part;
-    if (!selected || !bench.ready || shape?.part === selected) return;
+    if (!selected || invalidThickness || !bench.ready || shape?.part === selected) return;
     let active = true;
     failed = false;
     void bench
@@ -183,7 +190,9 @@
         fitted = true;
       }}
     >
-      {#if visible}
+      {#if invalidThickness}
+        <p class="note" role="status">{words.invalidThickness(minThickness, maxThickness)}</p>
+      {:else if visible}
         <svg
           viewBox={world}
           role="img"
@@ -282,7 +291,8 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    background: var(--surface) var(--canvas-grid);
+    background-color: var(--surface);
+    background-image: var(--canvas-grid);
     background-size: 20px 20px;
   }
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const IMAGE = fileURLToPath(new URL('../../fixtures/reference/chart-0.png', import.meta.url));
 const FOX = fileURLToPath(new URL('../../fixtures/pixel-art/fox.png', import.meta.url));
@@ -149,6 +149,8 @@ test('a picture becomes a chart and files', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'What are you making?' })).toBeVisible();
+  await expect(bench(page)).toHaveCSS('background-image', /linear-gradient.*linear-gradient/);
+  await expect(bench(page)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByText(/^Engine \d/)).toBeVisible();
 
   await openPicture(page);
@@ -1024,6 +1026,9 @@ test('a saved project that fails to open can be retried from the Projects dialog
   const font = '**/NotoSans-Bold-*.ttf';
   await page.route(font, (route) => route.fulfill({ status: 503 }));
   await page.reload();
+  const tile = page.getByLabel('Tile (mm)', { exact: true });
+  await tile.fill('6');
+  await saved(page);
   const picker = await projects(page, 'chart-0');
   const letter = picker.getByRole('button', { name: /^Letter/ });
   await letter.click();
@@ -1032,10 +1037,26 @@ test('a saved project that fails to open can be retried from the Projects dialog
   );
   await expect(letter).toBeEnabled();
 
+  // A failed switch must not let later, discarded edits leak into the saved project's history.
+  await page.keyboard.press('Escape');
+  await tile.fill('0');
+  await expect(page.getByRole('region', { name: 'Could not save in this browser' })).toBeVisible();
   await page.unroute(font);
-  await letter.click();
+  await projects(page, 'chart-0');
+  const confirmation = page.waitForEvent('dialog').then(async (prompt) => {
+    expect(prompt.message()).toContain('Leave it without saving these changes?');
+    await prompt.accept();
+  });
+  await Promise.all([letter.click(), confirmation]);
   await expect(picker).not.toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('O');
+
+  await (await projects(page, 'Letter')).getByRole('button', { name: /^chart-0/ }).click();
+  await expect(tile).toHaveValue('6');
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(tile).toHaveValue('5');
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
+  await expect(tile).toHaveValue('6');
 });
 
 for (const [reason, contents] of Object.entries({
@@ -1076,6 +1097,30 @@ test('the dedicated project picker rejects artwork without opening a new project
   await expect(page.getByRole('button', { name: 'chart-0', exact: true })).toBeVisible();
   const picker = await projects(page, 'chart-0');
   await expect(picker.getByRole('listitem')).toHaveCount(1);
+});
+
+test('the Replace picker rejects a valid project file without replacing or importing it', async ({
+  page
+}) => {
+  await page.goto('/');
+  await openPicture(page);
+  await saved(page);
+  const design = await downloadProject(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'Another project.Stencilator',
+    mimeType: 'application/json',
+    buffer: await readFile(await design.path())
+  });
+
+  await expect(page.getByRole('alert')).toHaveText(
+    'Choose an image or SVG to replace the artwork. Use Import a project to open a .stencilator file.'
+  );
+  await expect(page.getByRole('button', { name: 'chart-0', exact: true })).toBeEnabled();
+  await expect((await projects(page, 'chart-0')).getByRole('listitem')).toHaveCount(1);
 });
 
 test('modal backdrop dismissal requires the same uncancelled pointer', async ({ page }) => {
@@ -1888,20 +1933,21 @@ test('the print-bed view frames an overhanging part together with the bed', asyn
   await page.getByRole('button', { name: 'Try the badge' }).click();
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
-  await changeBed(page, '50', '50');
+  await changeBed(page, '50', '200');
   await page.getByRole('button', { name: 'Print bed', exact: true }).click();
   await page.getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
   await bench(page).getByRole('button', { name: 'Top', exact: true }).click();
   const drawing = bench(page).getByRole('img', {
-    name: /Registration frame on a 50 × 50 mm bed/
+    name: /Registration frame on a 50 × 200 mm bed/
   });
   await expect(drawing).toBeVisible();
   const overhang = drawing.locator('use.overhang');
+  const surface = drawing.locator('rect.surface');
   await expect(overhang).toBeVisible();
 
-  const placed = async () =>
-    overhang.evaluate((element) => {
-      const svg = (element as SVGUseElement).ownerSVGElement;
+  const boundsOf = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const svg = (element as SVGGraphicsElement).ownerSVGElement;
       const matrix = svg?.getScreenCTM();
       if (!svg || !matrix) throw new Error('The drawing has no screen matrix.');
       const point = svg.createSVGPoint();
@@ -1932,7 +1978,7 @@ test('the print-bed view frames an overhanging part together with the bed', asyn
     if (!value) throw new Error('The drawing has no viewBox.');
     return value.split(' ').map(Number);
   };
-  const contains = (box: number[], bounds: Awaited<ReturnType<typeof placed>>) => {
+  const contains = (box: number[], bounds: Awaited<ReturnType<typeof boundsOf>>) => {
     const [x, y, width, height] = box;
     expect(x).toBeLessThanOrEqual(bounds.left + 0.01);
     expect(y).toBeLessThanOrEqual(bounds.top + 0.01);
@@ -1940,24 +1986,55 @@ test('the print-bed view frames an overhanging part together with the bed', asyn
     expect((y ?? 0) + (height ?? 0)).toBeGreaterThanOrEqual(bounds.bottom - 0.01);
   };
 
-  const top = await placed();
+  const top = await boundsOf(overhang);
   expect(top.left).toBeCloseTo(-25.25, 0);
-  expect(top.top).toBeCloseTo(-26.75, 0);
+  expect(top.top).toBeCloseTo(48.25, 0);
   expect(top.right).toBeCloseTo(75.25, 0);
-  expect(top.bottom).toBeCloseTo(76.75, 0);
-  contains(await viewBox(), top);
-
-  await bench(page).getByRole('button', { name: 'Angled', exact: true }).click();
-  await expect(overhang).toBeVisible();
-  contains(await viewBox(), await placed());
+  expect(top.bottom).toBeCloseTo(151.75, 0);
+  const topBed = await boundsOf(surface);
+  const together = await viewBox();
+  contains(together, top);
+  contains(together, topBed);
 
   const fitPart = page.getByRole('button', { name: 'Fit part', exact: true });
-  const together = await viewBox();
   await fitPart.click();
   await expect(fitPart).toHaveAttribute('aria-pressed', 'true');
   const closeUp = await viewBox();
-  expect(closeUp).not.toEqual(together);
-  contains(closeUp, await placed());
+  contains(closeUp, top);
+  expect(closeUp[1]).toBeGreaterThan(topBed.top);
+
+  await bench(page).getByRole('button', { name: 'Angled', exact: true }).click();
+  const fitBed = page.getByRole('button', { name: 'Fit bed', exact: true });
+  await fitBed.click();
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'true');
+  const angled = await viewBox();
+  contains(angled, await boundsOf(overhang));
+  contains(angled, await boundsOf(surface));
+});
+
+test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {
+  await page.goto('/');
+  await openPicture(page);
+  await saved(page);
+  await settings(page).getByText('Stencils', { exact: true }).click();
+  const thickness = settings(page).getByLabel('Thickness (mm)');
+  await thickness.fill('0.1');
+  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+
+  const verdict = bench(page).getByText('Fits as drawn', { exact: true });
+  const drawing = bench(page).getByRole('img', { name: /on a .* mm bed/ });
+  const guidance = bench(page).getByText(
+    'Set Thickness between 0.2 and 20 mm to see the footprint.'
+  );
+  await expect(verdict).toBeVisible();
+  await expect(guidance).toBeVisible();
+  await expect(drawing).toHaveCount(0);
+
+  await thickness.fill('0.2');
+  await expect(drawing).toBeVisible();
+  await expect(guidance).toHaveCount(0);
+  await expect(verdict).toBeVisible();
+  await saved(page);
 });
 
 test('the bed viewport ignores horizontal-only wheel movement', async ({ page }) => {
@@ -2171,6 +2248,12 @@ test('a printer profile can be renamed without changing small restored measureme
   await profiles.getByRole('textbox', { name: 'Profile name' }).fill('Fine settings');
   await profiles.getByRole('button', { name: 'Save profile' }).click();
   await expect(profiles.getByRole('option', { name: 'Fine settings' })).toBeAttached();
+
+  await page.reload();
+  await (await projects(page)).getByRole('button', { name: 'Manage printer profiles…' }).click();
+  await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({
+    label: 'Fine settings'
+  });
   await profiles.getByText('Optional slicer settings', { exact: true }).click();
   await expect(profiles.getByLabel('Extrusion line width (mm)')).toHaveValue('0.0005');
   await expect(profiles.getByLabel('Layer height (mm)')).toHaveValue('0.005');
@@ -2241,8 +2324,8 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
     await expect(preview.getByText('230 × 210 mm', { exact: true })).toBeVisible();
     const preferences = preview.getByRole('checkbox', { name: 'Also restore app preferences' });
     await expect(preferences).not.toBeChecked();
-    // Simulate an asynchronous request error before the transaction has its final
-    // quota error. None of the already queued writes should commit.
+    // Abort after the first queued write while the restore's preferences read is pending.
+    // The read reports AbortError, but the transaction owns the quota error.
     await fresh.evaluate(() => {
       // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below and otherwise called with the store as `this`.
       const put = IDBObjectStore.prototype.put;
@@ -2250,17 +2333,12 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
         const request = put.call(this, value, key);
         const tx = this.transaction;
         if (
-          this.name === 'workspace' &&
-          tx.objectStoreNames.contains('projects') &&
-          tx.objectStoreNames.contains('profiles') &&
-          typeof value === 'object' &&
-          value !== null &&
-          'key' in value &&
-          value.key === 'revision'
+          this.name === 'projects' &&
+          tx.objectStoreNames.contains('workspace') &&
+          tx.objectStoreNames.contains('profiles')
         ) {
           IDBObjectStore.prototype.put = put;
           request.addEventListener('success', () => {
-            tx.dispatchEvent(new Event('error'));
             Object.defineProperty(tx, 'error', {
               value: new DOMException('The workspace is full.', 'QuotaExceededError')
             });
@@ -2308,6 +2386,64 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
   } finally {
     await fresh.close();
   }
+});
+
+test('a printer removed in another tab leaves Undo and the applied bed intact', async ({
+  page,
+  context
+}) => {
+  await page.goto('/');
+  await backups(page);
+  await importBackup(
+    page,
+    Buffer.from(
+      JSON.stringify({
+        stencilator_workspace: 1,
+        projects: [],
+        profiles: ['Standard sheet', 'Textured sheet'].map((name) => ({
+          id: name,
+          revision: 1,
+          name,
+          widthMm: 200,
+          depthMm: 210
+        })),
+        preferences: { defaults: {}, theme: 'auto', defaultProfileId: null }
+      })
+    )
+  );
+  await page.getByRole('button', { name: 'Import backup' }).click();
+  await expect(page.getByText('Workspace imported.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await openPicture(page);
+  await saved(page);
+
+  for (const name of ['Standard sheet', 'Textured sheet']) {
+    await settings(page).getByRole('button', { name: 'Change bed…' }).click();
+    const setup = page.getByRole('dialog', { name: 'Printer setup' });
+    await setup.getByRole('combobox', { name: 'Printer profile' }).selectOption({ label: name });
+    await setup.getByRole('button', { name: 'Apply to project' }).click();
+    await saved(page);
+  }
+
+  const other = await context.newPage();
+  await other.goto('/');
+  await settings(other).getByRole('button', { name: 'Manage printer profiles…' }).click();
+  const profiles = other.getByRole('dialog', { name: 'Printer profiles' });
+  await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({
+    label: 'Textured sheet'
+  });
+  other.once('dialog', (prompt) => void prompt.accept());
+  await profiles.getByRole('button', { name: 'Remove profile…' }).click();
+  await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+  await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
+  await saved(page);
+
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(settings(page).getByText('Standard sheet', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
+  await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+  await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
+  await saved(page);
 });
 
 test('skipping an already restored backup leaves another tab’s restore preview valid', async ({

@@ -161,10 +161,12 @@
   function receive(file: File, use: PickerUse): void {
     if (!workspace.checkCanOpen()) return;
     const kind = fileKind(file);
-    if (kind === 'project' || !kind) {
+    if (use === 'replace') {
+      if (kind === 'project') workspace.message = words.replaceChooseArtwork;
+      else if (!kind) workspace.message = text.errors.notArtwork;
+      else if (pickerTarget) void workspace.replace(file, pickerTarget);
+    } else if (kind === 'project' || !kind) {
       void workspace.startFile(file);
-    } else if (use === 'replace') {
-      if (pickerTarget) void workspace.replace(file, pickerTarget);
     } else if (use === 'incoming' && workspace.id && !workspace.starting) {
       incoming = file;
       show('incoming');

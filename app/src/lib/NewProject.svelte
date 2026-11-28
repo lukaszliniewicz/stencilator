@@ -134,7 +134,8 @@
     min-height: 0;
     overflow: auto;
     padding: 20px 14px;
-    background: var(--surface) var(--canvas-grid);
+    background-color: var(--surface);
+    background-image: var(--canvas-grid);
     background-size: 20px 20px;
   }
 

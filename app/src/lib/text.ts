@@ -255,6 +255,8 @@ export const text = {
       `Start a separate project, or replace the artwork in “${name}”.`,
     separate: 'Start new project',
     replaceNow: 'Replace artwork',
+    replaceChooseArtwork:
+      'Choose an image or SVG to replace the artwork. Use Import a project to open a .stencilator file.',
     replaceChanged:
       'The project has changed. Check the current version before replacing its artwork.',
     replaceText: (name: string) => `Replace the artwork in “${name}” with text?`,
@@ -390,6 +392,8 @@ export const text = {
     checking: 'Checking the latest parts against this bed…',
     none: 'There are no parts to fit yet.',
     invalidBed: 'Set both bed dimensions between 50 and 2,000 mm to check fit.',
+    invalidThickness: (min: number, max: number) =>
+      `Set Thickness between ${num(min, 1)} and ${num(max, 1)} mm to see the footprint.`,
     unavailable:
       'A print-bed preview needs a finished part. Dimensions and downloads are in Files.',
     footprint: 'Footprint only · 10 mm grid',
