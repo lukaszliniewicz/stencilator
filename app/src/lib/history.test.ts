@@ -34,6 +34,22 @@ describe('history', () => {
     expect(history.undo()).toBe(1);
   });
 
+  it('drops duplicate steps on both sides of the current state after reconciliation', () => {
+    const history = new History<number>(1, same);
+    for (const state of [2, 3, 4, 5]) history.record(state);
+    history.undo();
+    history.undo();
+
+    history.reconcile((state) => (state === 2 || state === 4 ? 3 : state));
+
+    expect(history.present).toBe(3);
+    expect(history.undo()).toBe(1);
+    expect(history.undo()).toBeUndefined();
+    expect(history.redo()).toBe(3);
+    expect(history.redo()).toBe(5);
+    expect(history.redo()).toBeUndefined();
+  });
+
   it('keeps no more than its limit', () => {
     const history = new History<number>(0, same, 3);
     for (let i = 1; i <= 10; i++) history.record(i);

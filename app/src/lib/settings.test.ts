@@ -5,6 +5,7 @@ import {
   fromProjectSettings,
   guessSizing,
   isSkipped,
+  normaliseDefaults,
   sanitise,
   toProjectSettings,
   toggledStencil,
@@ -96,6 +97,91 @@ describe('settings', () => {
 
   it('leave out-of-range values for the engine to explain', () => {
     expect(sanitise({ canvasWidthMm: -5 }).canvasWidthMm).toBe(-5);
+  });
+
+  it('repair saved defaults before they seed a project', () => {
+    const repaired = normaliseDefaults({
+      cellMm: 3,
+      bedWidthMm: 40,
+      marginMm: 1,
+      thicknessMm: 50,
+      connectorClearanceMm: 1,
+      chamferMm: 3
+    });
+    expect(repaired).toMatchObject({
+      cellMm: 0.1,
+      bedWidthMm: 256,
+      marginMm: 10,
+      thicknessMm: 1.2,
+      connectorClearanceMm: 4,
+      chamferMm: 0
+    });
+    expect(normaliseDefaults(undefined)).toEqual(defaults);
+  });
+
+  it('keep valid explicit saved defaults and replace only what is unusable', () => {
+    const kept = normaliseDefaults({
+      cellMm: 0.2,
+      bedWidthMm: 300,
+      bedDepthMm: 320,
+      tileMm: 12,
+      colours: 32,
+      marginMm: 25,
+      supportKind: 'flat',
+      bridgeWidthMm: 1.8,
+      skipped: ['#202030']
+    });
+    expect(kept).toMatchObject({
+      cellMm: 0.2,
+      bedWidthMm: 300,
+      bedDepthMm: 320,
+      tileMm: 12,
+      colours: 32,
+      marginMm: 25,
+      supportKind: 'flat',
+      bridgeWidthMm: 1.8,
+      skipped: ['#202030']
+    });
+    // Fields left out still take the engine's default.
+    expect(kept.canvasWidthMm).toBe(200);
+    expect(kept.artWidthMm).toBe(200);
+  });
+
+  it.each(['pixels', 'canvas'] as const)('repairs a subpixel tile in %s sizing', (sizing) => {
+    expect(normaliseDefaults({ sizing, dpi: 72, tileMm: 0.1 })).toMatchObject({
+      sizing,
+      dpi: 72,
+      tileMm: 5
+    });
+    expect(normaliseDefaults({ sizing, dpi: 127.6, tileMm: 0.1 }).tileMm).toBe(0.1);
+  });
+
+  it('repairs only canvas sides that cannot fit a tile and both quantised lines', () => {
+    const settings = {
+      dpi: 254,
+      tileMm: 1.1,
+      lineMm: 0.01,
+      canvasWidthMm: 1.29,
+      canvasHeightMm: 1.3
+    };
+    expect(normaliseDefaults({ ...settings, sizing: 'canvas' })).toMatchObject({
+      ...settings,
+      canvasWidthMm: 200
+    });
+    expect(normaliseDefaults({ ...settings, sizing: 'pixels' })).toMatchObject(settings);
+  });
+
+  it('allows a valid large tile even if the default canvas would still be too small', () => {
+    const repaired = normaliseDefaults({
+      dpi: 254,
+      tileMm: 1_000,
+      lineMm: 20,
+      canvasWidthMm: 1,
+      canvasHeightMm: 1_100
+    });
+    expect(repaired.canvasWidthMm).toBeCloseTo(1_040, 9);
+    expect(repaired.tileMm).toBe(1_000);
+    expect(repaired.canvasHeightMm).toBe(1_100);
   });
 
   it('compare by value, with an empty field equal to itself', () => {

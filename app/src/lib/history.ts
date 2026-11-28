@@ -32,6 +32,31 @@ export class History<T> {
     return matches(this.#present) || this.#past.some(matches) || this.#future.some(matches);
   }
 
+  /** Keeps the snapshots with independent Undo and Redo stacks. */
+  copy(): History<T> {
+    const history = new History(this.#present, this.#equal, this.#limit);
+    history.#past = [...this.#past];
+    history.#future = [...this.#future];
+    return history;
+  }
+
+  /** Updates stored states after an external change, dropping steps that have become identical. */
+  reconcile(update: (snapshot: T) => T): void {
+    this.#present = update(this.#present);
+    const rewrite = (stack: T[]): T[] => {
+      const result: T[] = [];
+      let next = this.#present;
+      for (const snapshot of stack.map(update).reverse()) {
+        if (this.#equal(snapshot, next)) continue;
+        result.push(snapshot);
+        next = snapshot;
+      }
+      return result.reverse();
+    };
+    this.#past = rewrite(this.#past);
+    this.#future = rewrite(this.#future);
+  }
+
   record(next: T): void {
     if (this.#equal(next, this.#present)) return;
     this.#past.push(this.#present);
