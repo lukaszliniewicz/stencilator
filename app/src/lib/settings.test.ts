@@ -147,6 +147,43 @@ describe('settings', () => {
     expect(kept.artWidthMm).toBe(200);
   });
 
+  it.each(['pixels', 'canvas'] as const)('repairs a subpixel tile in %s sizing', (sizing) => {
+    expect(normaliseDefaults({ sizing, dpi: 72, tileMm: 0.1 })).toMatchObject({
+      sizing,
+      dpi: 72,
+      tileMm: 5
+    });
+    expect(normaliseDefaults({ sizing, dpi: 127.6, tileMm: 0.1 }).tileMm).toBe(0.1);
+  });
+
+  it('repairs only canvas sides that cannot fit a tile and both quantised lines', () => {
+    const settings = {
+      dpi: 254,
+      tileMm: 1.1,
+      lineMm: 0.01,
+      canvasWidthMm: 1.29,
+      canvasHeightMm: 1.3
+    };
+    expect(normaliseDefaults({ ...settings, sizing: 'canvas' })).toMatchObject({
+      ...settings,
+      canvasWidthMm: 200
+    });
+    expect(normaliseDefaults({ ...settings, sizing: 'pixels' })).toMatchObject(settings);
+  });
+
+  it('allows a valid large tile even if the default canvas would still be too small', () => {
+    const repaired = normaliseDefaults({
+      dpi: 254,
+      tileMm: 1_000,
+      lineMm: 20,
+      canvasWidthMm: 1,
+      canvasHeightMm: 1_100
+    });
+    expect(repaired.canvasWidthMm).toBeCloseTo(1_040, 9);
+    expect(repaired.tileMm).toBe(1_000);
+    expect(repaired.canvasHeightMm).toBe(1_100);
+  });
+
   it('compare by value, with an empty field equal to itself', () => {
     expect(equalSettings(defaults, { ...defaults })).toBe(true);
     expect(equalSettings(defaults, { ...defaults, lineMm: 0.6 })).toBe(false);

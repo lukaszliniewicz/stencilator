@@ -13,7 +13,7 @@ import type { ProjectMode } from '../engine/client';
 import { normaliseDefaults } from './settings';
 import { text } from './text';
 import type { RestoreEntry, RestorePlan } from './workspace-store';
-import { WorkspaceError } from './workspace-store';
+import { sameView, WorkspaceError } from './workspace-store';
 import type {
   Origin,
   PrinterProfile,
@@ -479,16 +479,6 @@ function distinctName(base: string, taken: Set<string>, avoid?: string): string 
       return candidate;
     }
   }
-}
-
-function sameView(a: SavedProject['view'], b: SavedProject['view']): boolean {
-  return (
-    a.view === b.view &&
-    a.plateView === b.plateView &&
-    a.selectedColour === b.selectedColour &&
-    a.bedPart === b.bedPart &&
-    a.comparePaint === b.comparePaint
-  );
 }
 
 function sameProfile(a: PrinterProfile, b: PrinterProfile): boolean {

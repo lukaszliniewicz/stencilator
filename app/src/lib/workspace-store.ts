@@ -33,6 +33,16 @@ export interface ProjectView {
   comparePaint: boolean;
 }
 
+export function sameView(a: ProjectView, b: ProjectView): boolean {
+  return (
+    a.view === b.view &&
+    a.plateView === b.plateView &&
+    a.selectedColour === b.selectedColour &&
+    a.bedPart === b.bedPart &&
+    a.comparePaint === b.comparePaint
+  );
+}
+
 /** A record's original lineage and the specific saved entry it was restored from. */
 export interface Origin {
   id: string;

@@ -3,7 +3,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { ProjectSaveError } from '../engine/client';
 import { baseName, projectFileName } from './names';
 import type { Settings } from './settings';
-import { normaliseDefaults } from './settings';
+import { sanitise } from './settings';
 import { readStored } from './storage';
 import { text } from './text';
 import type { ThemeChoice } from './theme.svelte';
@@ -17,6 +17,7 @@ import {
 } from './workspace-backup';
 import {
   openWorkspace,
+  sameView,
   type PrinterProfile,
   type ProfileWrite,
   type ProjectView,
@@ -29,7 +30,6 @@ import {
 const SAVE_AFTER_MS = 450;
 export const TITLE_LIMIT = 120;
 const words = text.workspace;
-const legacyDefaults = (): Settings => normaliseDefaults(readStored('stencilator.settings'));
 
 export interface ReplacementTarget {
   id: string;
@@ -40,16 +40,6 @@ interface SaveDraft {
   version: number;
   title: string;
   view: ProjectView;
-}
-
-function sameView(a: ProjectView, b: ProjectView): boolean {
-  return (
-    a.view === b.view &&
-    a.plateView === b.plateView &&
-    a.selectedColour === b.selectedColour &&
-    a.bedPart === b.bedPart &&
-    a.comparePaint === b.comparePaint
-  );
 }
 
 /** What this tab should do about a project revision that another tab committed. */
@@ -260,7 +250,7 @@ export class Workspace {
       if (this.#refreshWhenIdle && this.canOpen) void this.refresh();
     });
     $effect(() => {
-      if (!this.pending) return;
+      if (!this.pending && !this.#writing) return;
       const warn = (event: BeforeUnloadEvent): void => {
         event.preventDefault();
       };
@@ -279,7 +269,7 @@ export class Workspace {
       const selected = this.snapshot.projects.find(
         ({ id }) => id === this.snapshot?.preferences.lastProjectId
       );
-      if (selected) await this.#openSaved(selected, false);
+      if (selected) await this.#openSaved(selected, this.snapshot.profiles, false);
     } catch (error) {
       this.storageProblem = workspaceProblem(error);
     } finally {
@@ -342,7 +332,13 @@ export class Workspace {
     try {
       const next = await store.snapshot();
       if (read !== this.#reads || store !== this.#store) return;
+      const previousProfiles = this.snapshot?.profiles ?? [];
       this.snapshot = next;
+      if (previousProfiles.length) {
+        const available = new SvelteSet(next.profiles.map(({ id }) => id));
+        const removed = previousProfiles.map(({ id }) => id).filter((id) => !available.has(id));
+        this.bench.unlinkDeletedProfiles(new SvelteSet(removed));
+      }
       if (useSnapshot && this.#localTheme === theme) this.#localTheme = undefined;
       this.storageProblem = '';
       const saved = this.#record;
@@ -357,7 +353,8 @@ export class Workspace {
       }
       if (change.action === 'conflict') this.conflict = true;
       else if (change.action === 'adopt') this.#adoptRemote(change.record);
-      else await this.#transition(() => this.#openSaved(change.record, false), false);
+      else
+        await this.#transition(() => this.#openSaved(change.record, next.profiles, false), false);
     } catch (error) {
       if (store === this.#store) this.storageProblem = workspaceProblem(error);
     }
@@ -386,7 +383,7 @@ export class Workspace {
     this.title = record.title;
     const previous = this.bench.profileId;
     if (previous && record.profileId === null && !this.activeProfile) {
-      this.bench.unlinkDeletedProfile(previous);
+      this.bench.unlinkDeletedProfiles(new SvelteSet([previous]));
     } else this.bench.profileId = record.profileId;
   }
 
@@ -423,7 +420,7 @@ export class Workspace {
       this.#savedVersion = version;
       this.#readyBytes = undefined;
       if (input.profileId && saved.profileId === null)
-        this.bench.unlinkDeletedProfile(input.profileId);
+        this.bench.unlinkDeletedProfiles(new SvelteSet([input.profileId]));
       if (expected === null) {
         this.#requestPersistence();
         await this.#rememberLast(store, input.id);
@@ -484,15 +481,13 @@ export class Workspace {
   async #canLeave(): Promise<boolean> {
     if (this.#flight) await this.#flight;
     if (!(await this.flush()) && !window.confirm(words.leaveUnsaved(this.title))) return false;
-    if (this.#record && !this.pending && !this.conflict)
-      this.bench.rememberHistory(this.id, this.#record.revision);
+    if (this.#record && !this.pending && !this.conflict) this.bench.rememberHistory(this.#record);
     return true;
   }
 
   #defaults(): Settings {
-    const defaults = this.snapshot
-      ? normaliseDefaults(this.snapshot.preferences.defaults)
-      : legacyDefaults();
+    const defaults =
+      this.snapshot?.preferences.defaults ?? sanitise(readStored('stencilator.settings'));
     const profile = this.defaultProfile;
     return {
       ...defaults,
@@ -514,22 +509,27 @@ export class Workspace {
       }
       if (!(await this.#canLeave())) return false;
       const store = await this.#requireStore();
-      const record = (await store.snapshot()).projects.find((project) => project.id === id);
+      const { projects, profiles } = await store.snapshot();
+      const record = projects.find((project) => project.id === id);
       if (!record) {
         this.message = words.errors.conflict;
         return false;
       }
-      return this.#openSaved(record, true);
+      return this.#openSaved(record, profiles, true);
     });
 
-  async #openSaved(record: SavedProject, remember: boolean): Promise<boolean> {
+  async #openSaved(
+    record: SavedProject,
+    profiles: readonly PrinterProfile[],
+    remember: boolean
+  ): Promise<boolean> {
     const starting = this.starting;
     const sameProject = record.id === this.id;
-    const { id, revision, view, profileId } = record;
+    const { id, profileId } = record;
     if (
       !(await this.bench.open(new File([record.file], projectFileName(record.title)), {
         profileId,
-        resume: { id, revision, view }
+        resume: { record, profiles }
       }))
     )
       return false;
@@ -539,13 +539,18 @@ export class Workspace {
     return true;
   }
 
-  #activate(id: string, title: string, record?: SavedProject): void {
+  #activate(
+    id: string,
+    title: string,
+    record?: SavedProject,
+    savedVersion = this.bench.editVersion
+  ): void {
     this.id = id;
     this.title = title;
     this.#record = record;
     this.#loadedRevision = record?.revision ?? null;
     this.#readyBytes = undefined;
-    this.#savedVersion = record ? this.bench.editVersion : -1;
+    this.#savedVersion = record ? savedVersion : -1;
     this.#sampleVersion = -1;
     this.conflict = false;
     this.saveProblem = '';
@@ -662,13 +667,14 @@ export class Workspace {
     this.#transition(async () => {
       if (this.#flight) await this.#flight;
       const store = await this.#requireStore();
-      const record = (await store.snapshot()).projects.find(({ id }) => id === this.id);
+      const { projects, profiles } = await store.snapshot();
+      const record = projects.find(({ id }) => id === this.id);
       if (!record) {
         this.message = words.errors.conflict;
         return false;
       }
       this.bench.forgetHistory(this.id);
-      return this.#openSaved(record, true);
+      return this.#openSaved(record, profiles, true);
     });
 
   copy = (recovery = false): Promise<boolean> =>
@@ -682,19 +688,22 @@ export class Workspace {
       }
       const id = crypto.randomUUID();
       const title = this.#copyTitle();
+      const version = this.bench.editVersion;
+      const profileId = this.bench.profileId;
       const record = await store.saveProject(
         {
           id,
           title,
           mode: this.bench.settings.projectMode,
           view: this.bench.projectView,
-          profileId: this.bench.profileId,
-          file: await this.#fileFor(this.bench.editVersion)
+          profileId,
+          file: await this.#fileFor(version)
         },
         null
       );
-      this.#activate(id, title, record);
-      this.bench.profileId = record.profileId;
+      this.#activate(id, title, record, version);
+      if (profileId && record.profileId === null)
+        this.bench.unlinkDeletedProfiles(new SvelteSet([profileId]));
       this.bench.resetHistory();
       this.#requestPersistence();
       await this.#rememberLast(store, id);

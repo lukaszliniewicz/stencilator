@@ -11,15 +11,19 @@ The browser's printer profiles, project list and app preferences are kept
 separately. Use **Back up or restore…** for a copy of the workspace.
 If it needs more than one backup file, download all the numbered files and
 import them one at a time, in any order. Select **Also restore app preferences**
-in a restore preview to recover the saved theme, defaults and default printer
-profile; leave it unchecked to keep this browser’s preferences. Invalid saved
-defaults are replaced with engine defaults. An unchanged record already restored
-from a backup is skipped. Separate projects and printer profiles are kept even
-if their contents match. The dialog lists any projects larger than 32 MiB and
-records whose restored form would not fit into a backup file, including projects
-linked to an excluded printer profile. The rest of the workspace can still be
-downloaded. Open each listed project and choose **Download project** to keep a
-separate copy. Keep a separate note of any listed printer profile’s settings.
+in a restore preview to recover the saved theme, defaults and included default
+printer profile. Leave it unchecked to keep this browser’s preferences.
+Unusable saved defaults are adjusted for new projects. An unchanged record
+already restored from a backup is skipped. Separate projects and printer
+profiles are kept even if their contents match.
+
+The dialog lists any projects larger than 32 MiB and records whose restored
+form would not fit into a backup file, including projects linked to an excluded
+printer profile. The rest of the workspace can still be downloaded. Open each
+listed project and choose **Download project** to keep a separate copy. Note the
+settings for any excluded printer profile. If your default printer is excluded,
+recreate its profile from your notes after restoring all the files, then set it
+as the default in **Printer profiles**.
 
 A minimal project that makes plain plates from typed text:
 

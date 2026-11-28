@@ -95,6 +95,46 @@ async function importBackup(page: Page, buffer: Buffer): Promise<void> {
   });
 }
 
+async function restorePrinterProfiles(
+  page: Page,
+  names: readonly string[],
+  [widthMm, depthMm]: readonly [number, number]
+): Promise<void> {
+  await backups(page);
+  await importBackup(
+    page,
+    Buffer.from(
+      JSON.stringify({
+        stencilator_workspace: 1,
+        projects: [],
+        profiles: names.map((name) => ({ id: name, revision: 1, name, widthMm, depthMm })),
+        preferences: { defaults: {}, theme: 'auto', defaultProfileId: null }
+      })
+    )
+  );
+  await page.getByRole('button', { name: 'Import backup' }).click();
+  await expect(page.getByText('Workspace imported.')).toBeVisible();
+  await page.keyboard.press('Escape');
+}
+
+async function applyPrinter(page: Page, name: string): Promise<void> {
+  await settings(page).getByRole('button', { name: 'Change bed…' }).click();
+  const setup = page.getByRole('dialog', { name: 'Printer setup' });
+  await setup.getByRole('combobox', { name: 'Printer profile' }).selectOption({ label: name });
+  await setup.getByRole('button', { name: 'Apply to project' }).click();
+  await saved(page);
+}
+
+async function removePrinter(page: Page, name: string): Promise<void> {
+  await settings(page).getByRole('button', { name: 'Manage printer profiles…' }).click();
+  const profiles = page.getByRole('dialog', { name: 'Printer profiles' });
+  await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({ label: name });
+  page.once('dialog', (prompt) => void prompt.accept());
+  await profiles.getByRole('button', { name: 'Remove profile…' }).click();
+  await expect(profiles.getByRole('option', { name, exact: true })).toHaveCount(0);
+  await profiles.getByRole('button', { name: 'Close', exact: true }).click();
+}
+
 async function savedName(page: Page, click: () => Promise<void>): Promise<string> {
   const download = page.waitForEvent('download');
   await click();
@@ -269,9 +309,32 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
   ).toBeVisible();
 
   const root = page.locator('html');
+  const storedTheme = () =>
+    page.evaluate(
+      () =>
+        new Promise<string | undefined>((resolve, reject) => {
+          const request = indexedDB.open('stencilator-workspace', 1);
+          request.onerror = () => {
+            reject(request.error ?? new Error('The workspace database could not open.'));
+          };
+          request.onsuccess = () => {
+            const db = request.result;
+            const read = db.transaction('workspace').objectStore('workspace').get('preferences');
+            read.onerror = () => {
+              db.close();
+              reject(read.error ?? new Error('The saved preferences could not be read.'));
+            };
+            read.onsuccess = () => {
+              db.close();
+              resolve((read.result as { value: { theme: string } } | undefined)?.value.theme);
+            };
+          };
+        })
+    );
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await saved(page);
+  await expect.poll(storedTheme).toBe('dark');
   await page.evaluate(() => {
     localStorage.setItem('stencilator.theme', JSON.stringify('auto'));
   });
@@ -280,6 +343,7 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('auto');
   await expect(root).toHaveAttribute('data-theme', 'auto');
+  await expect.poll(storedTheme).toBe('auto');
   await page.evaluate(() => {
     localStorage.setItem('stencilator.theme', JSON.stringify('dark'));
   });
@@ -326,6 +390,20 @@ test('the open shortcut stays in the app during a project transition', async ({ 
   await expect(page.getByRole('alert')).toHaveText(OPEN_BUSY);
   await request.release();
   await expect(page.getByRole('button', { name: 'chart-0', exact: true })).toBeEnabled();
+});
+
+test('the Projects dialog routes both open shortcuts to the project picker', async ({ page }) => {
+  await page.goto('/');
+  for (const modifier of ['Control', 'Meta']) {
+    const dialog = await projects(page);
+    await dialog.getByRole('searchbox').focus();
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press(`${modifier}+o`);
+    const picker = await chooser;
+    expect(await picker.element().getAttribute('aria-label')).toBe('Stencilator project file');
+    await picker.setFiles([]);
+    await expect(dialog).not.toBeVisible();
+  }
 });
 
 test('a theme write failure keeps the local choice through a workspace refresh', async ({
@@ -632,6 +710,66 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await expect(supports.getByRole('button', { name: /Old removal/ })).toHaveCount(0);
   await expect(two).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('duplicating a project saves a support that finishes while the copy is writing', async ({
+  page
+}) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  await openText(page);
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  const supports = page.getByRole('region', { name: 'Island supports' });
+  await supports.getByRole('button', { name: 'Raised', exact: true }).click();
+  await expect(page.getByText('2 raised connectors', { exact: true })).toBeVisible();
+  const first = supports.getByRole('button', { name: /^1 · Connector/ });
+  await first.click();
+  await supports.getByRole('button', { name: 'Move ends' }).click();
+  const endX = supports.getByLabel('End 1 X (mm)');
+  const moved = String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000);
+  await endX.fill(moved);
+  await saved(page);
+
+  await check.hold();
+  await supports.getByRole('button', { name: 'Apply support' }).click();
+  await check.held();
+  // Hold the duplicate after its file has been captured, before it can reach IndexedDB.
+  await page.evaluate(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    crypto.subtle.digest = async (algorithm, data) => {
+      crypto.subtle.digest = digest;
+      document.documentElement.dataset.copyDigest = 'held';
+      await new Promise<void>((resolve) => {
+        document.addEventListener(
+          'release-copy-digest',
+          () => {
+            resolve();
+          },
+          { once: true }
+        );
+      });
+      return digest(algorithm, data);
+    };
+  });
+  await openProjectActions(page);
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-copy-digest', 'held');
+  await check.release();
+  const restored = page.getByText('Restore suggestions', { exact: true });
+  await expect(restored).toBeVisible();
+  await page.evaluate(() => document.dispatchEvent(new Event('release-copy-digest')));
+
+  const copy = page.getByRole('button', { name: 'Text stencil (copy)', exact: true });
+  await expect(copy).toBeEnabled();
+  await saved(page);
+  const design = await downloadProject(page);
+  expect(await readFile(await design.path(), 'utf8')).toContain('"support_edits"');
+  await page.reload();
+  await expect(copy).toBeEnabled();
+  await expect(restored).toBeVisible();
+  await first.click();
+  await supports.getByRole('button', { name: 'Move ends' }).click();
+  await expect(endX).toHaveValue(moved);
 });
 
 test('the keyed 3D preview and print files follow the chosen paint order', async ({ page }) => {
@@ -1608,6 +1746,50 @@ test('settings and theme remembered by v0.1.0 carry over to a new workspace', as
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
+test('Tile grid repairs undersized tile and canvas defaults restored for Pixel art', async ({
+  page
+}) => {
+  await page.goto('/');
+  await backups(page);
+  await importBackup(
+    page,
+    Buffer.from(
+      JSON.stringify({
+        stencilator_workspace: 1,
+        projects: [],
+        profiles: [],
+        preferences: {
+          defaults: {
+            sizing: 'pixels',
+            tileMm: 0.1,
+            dpi: 72,
+            canvasWidthMm: 1,
+            canvasHeightMm: 1
+          },
+          theme: 'auto',
+          defaultProfileId: null
+        }
+      })
+    )
+  );
+  const preview = page.getByRole('dialog', { name: 'Preview import' });
+  await preview.getByRole('checkbox', { name: 'Also restore app preferences' }).check();
+  await preview.getByRole('button', { name: 'Import backup' }).click();
+  await expect(page.getByText('Workspace imported.')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Tile grid', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose artwork…' }).click();
+  await (await chooser).setFiles(IMAGE);
+  await expect(page.getByRole('img', { name: /^The chart, / })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Fit to canvas' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(page.getByLabel('Tile (mm)', { exact: true })).toHaveValue('5');
+});
+
 test('starting a separate project with an incoming picture uses the workspace mode', async ({
   page
 }) => {
@@ -1769,6 +1951,52 @@ test('a new view saves automatically after a view-only save fails', async ({ pag
   await saved(page);
   await page.reload();
   await expect(next).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('an in-flight write keeps the unload warning after returning to the saved view', async ({
+  page
+}) => {
+  await page.goto('/');
+  await openPicture(page);
+  await saved(page);
+  const chart = page.getByRole('button', { name: 'Chart', exact: true });
+  await expect(chart).toHaveAttribute('aria-pressed', 'true');
+
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Called with its original receiver.
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+      const request = put.call(this, value, key);
+      const project = value as { view?: { view: string } } | null;
+      if (this.name !== 'projects' || project?.view?.view !== 'stencil') return request;
+      IDBObjectStore.prototype.put = put;
+      const chartButton = [...document.querySelectorAll('button')].find(
+        ({ textContent }) => textContent.trim() === 'Chart'
+      );
+      if (!chartButton) throw new Error('The chart view button is missing.');
+      const root = document.documentElement;
+      this.transaction.addEventListener('complete', () => {
+        root.dataset.stencilWriteCommitted = 'yes';
+      });
+      chartButton.click();
+      // Check the listener after the view updates, before the transaction completes.
+      queueMicrotask(() => {
+        root.dataset.chartSelected = chartButton.getAttribute('aria-pressed') ?? '';
+        root.dataset.writeStillPending = String(root.dataset.stencilWriteCommitted !== 'yes');
+        const unload = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(unload);
+        root.dataset.unloadPrevented = String(unload.defaultPrevented);
+      });
+      return request;
+    };
+  });
+  await page.getByRole('button', { name: 'Stencil', exact: true }).click();
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-chart-selected', 'true');
+  await expect(root).toHaveAttribute('data-write-still-pending', 'true');
+  await expect(root).toHaveAttribute('data-unload-prevented', 'true');
+  await expect(root).toHaveAttribute('data-stencil-write-committed', 'yes');
+  await saved(page);
 });
 
 test('a failed view-only save clears its notice when the view returns to the saved one', async ({
@@ -2141,6 +2369,16 @@ test('zero optional printer measurements name the invalid field and allow blank 
   await profiles.getByRole('button', { name: 'Save profile' }).click();
   await expect(profiles.getByRole('option', { name: 'Fine printer' })).toBeAttached();
   await expect(profiles.getByRole('alert')).toHaveCount(0);
+
+  await page.reload();
+  await (await projects(page)).getByRole('button', { name: 'Manage printer profiles…' }).click();
+  await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({
+    label: 'Fine printer'
+  });
+  await profiles.getByText('Optional slicer settings', { exact: true }).click();
+  await expect(profiles.getByLabel('Nozzle diameter (mm)')).toHaveValue('0.005');
+  await expect(profiles.getByLabel('Extrusion line width (mm)')).toHaveValue('');
+  await expect(profiles.getByLabel('Layer height (mm)')).toHaveValue('');
 });
 
 test('printer setup cannot apply a bed while remote artwork is reopening', async ({
@@ -2393,47 +2631,15 @@ test('a printer removed in another tab leaves Undo and the applied bed intact', 
   context
 }) => {
   await page.goto('/');
-  await backups(page);
-  await importBackup(
-    page,
-    Buffer.from(
-      JSON.stringify({
-        stencilator_workspace: 1,
-        projects: [],
-        profiles: ['Standard sheet', 'Textured sheet'].map((name) => ({
-          id: name,
-          revision: 1,
-          name,
-          widthMm: 200,
-          depthMm: 210
-        })),
-        preferences: { defaults: {}, theme: 'auto', defaultProfileId: null }
-      })
-    )
-  );
-  await page.getByRole('button', { name: 'Import backup' }).click();
-  await expect(page.getByText('Workspace imported.')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await restorePrinterProfiles(page, ['Standard sheet', 'Textured sheet'], [200, 210]);
   await openPicture(page);
   await saved(page);
-
-  for (const name of ['Standard sheet', 'Textured sheet']) {
-    await settings(page).getByRole('button', { name: 'Change bed…' }).click();
-    const setup = page.getByRole('dialog', { name: 'Printer setup' });
-    await setup.getByRole('combobox', { name: 'Printer profile' }).selectOption({ label: name });
-    await setup.getByRole('button', { name: 'Apply to project' }).click();
-    await saved(page);
-  }
+  await applyPrinter(page, 'Standard sheet');
+  await applyPrinter(page, 'Textured sheet');
 
   const other = await context.newPage();
   await other.goto('/');
-  await settings(other).getByRole('button', { name: 'Manage printer profiles…' }).click();
-  const profiles = other.getByRole('dialog', { name: 'Printer profiles' });
-  await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({
-    label: 'Textured sheet'
-  });
-  other.once('dialog', (prompt) => void prompt.accept());
-  await profiles.getByRole('button', { name: 'Remove profile…' }).click();
+  await removePrinter(other, 'Textured sheet');
   await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
   await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
   await saved(page);
@@ -2444,6 +2650,103 @@ test('a printer removed in another tab leaves Undo and the applied bed intact', 
   await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
   await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
   await saved(page);
+});
+
+for (const revised of [false, true]) {
+  test(`reopening an inactive project after unlinking its printer ${revised ? 'uses a newer design' : 'keeps Undo and Redo'}`, async ({
+    page,
+    context
+  }) => {
+    await page.goto('/');
+    await restorePrinterProfiles(page, ['Printer A'], [200, 210]);
+    await openPicture(page);
+    await saved(page);
+    await renameProject(page, 'First project');
+    await applyPrinter(page, 'Printer A');
+
+    const tile = page.getByLabel('Tile (mm)', { exact: true });
+    for (const value of ['6', '7']) {
+      await tile.fill(value);
+      await saved(page);
+    }
+    const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
+    const redo = page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' });
+    await undo.click();
+    await expect(tile).toHaveValue('6');
+    await expect(redo).toBeEnabled();
+    await saved(page);
+
+    await page.getByRole('button', { name: 'New project', exact: true }).click();
+    await openPicture(page);
+    await renameProject(page, 'Second project');
+
+    if (revised) {
+      const other = await context.newPage();
+      await other.goto('/');
+      await (
+        await projects(other, 'Second project')
+      )
+        .getByRole('button', { name: /^First project/ })
+        .click();
+      await other.getByLabel('Tile (mm)', { exact: true }).fill('8');
+      await saved(other);
+      await removePrinter(other, 'Printer A');
+    } else {
+      await removePrinter(page, 'Printer A');
+    }
+    await (
+      await projects(page, 'Second project')
+    )
+      .getByRole('button', { name: /^First project/ })
+      .click();
+    await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+    await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
+    if (revised) {
+      await expect(tile).toHaveValue('8');
+      await expect(undo).toBeDisabled();
+      await expect(redo).toBeDisabled();
+    } else {
+      await expect(tile).toHaveValue('6');
+      await expect(undo).toBeEnabled();
+      await redo.click();
+      await expect(tile).toHaveValue('7');
+      await undo.click();
+      await expect(tile).toHaveValue('6');
+      await undo.click();
+      await expect(tile).toHaveValue('5');
+    }
+  });
+}
+
+test('Undo skips a deleted printer whose bed is already custom', async ({ page, context }) => {
+  const write = await controlWorkerRequest(page, 'projectFile');
+  await page.goto('/');
+  await restorePrinterProfiles(page, ['Printer A', 'Printer B'], [256, 256]);
+  await openPicture(page);
+  await saved(page);
+  await applyPrinter(page, 'Printer A');
+  await applyPrinter(page, 'Printer B');
+
+  const other = await context.newPage();
+  await other.goto('/');
+  await removePrinter(other, 'Printer A');
+  await settings(page).getByRole('button', { name: 'Change bed…' }).click();
+  const setup = page.getByRole('dialog', { name: 'Printer setup' });
+  await expect(setup.getByRole('option', { name: 'Printer A' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await write.hold();
+  const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
+  await undo.click();
+  await write.held();
+  await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+  // The obsolete step is already gone while the resulting draft cannot reach storage.
+  await expect(undo).toBeDisabled();
+  await write.release();
+  await saved(page);
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
+  await expect(settings(page).getByText('Printer B', { exact: true })).toBeVisible();
+  await expect(settings(page).getByText('256 × 256 mm', { exact: true })).toBeVisible();
 });
 
 test('skipping an already restored backup leaves another tab’s restore preview valid', async ({
@@ -2748,14 +3051,21 @@ test('two restores can be backed up as separate files when the workspace outgrow
     files.push(await downloaded.path());
   }
   await expect(dialog.getByText('Backup downloaded.')).toBeVisible();
+  const downloadedIds: string[] = [];
   for (const [index, path] of files.entries()) {
-    await importBackup(page, await readFile(path));
+    const bytes = await readFile(path);
+    const backup = JSON.parse(bytes.toString('utf8')) as { profiles: { id: string }[] };
+    downloadedIds.push(...backup.profiles.map(({ id }) => id));
+    await importBackup(page, bytes);
     const preview = page.getByRole('dialog', { name: 'Preview import' });
     await expect(preview.getByText('Skip: already here', { exact: true })).toHaveCount(
       index === 0 ? 500 : 100
     );
     await preview.getByRole('button', { name: 'Back to backup options' }).click();
   }
+  expect(downloadedIds.sort()).toEqual(
+    [...profiles(0), ...profiles(300)].map(({ id }) => id).sort()
+  );
 });
 
 test('a workspace connection opened after a blocked request is closed', async ({ page }) => {
@@ -2812,7 +3122,9 @@ test('an older tab stops writing when another connection upgrades the database',
   );
   const recovery = page.getByRole('region', { name: 'This tab needs to reload' });
   await expect(recovery).toBeVisible();
+  await page.clock.install();
   await page.getByLabel('Tile (mm)', { exact: true }).fill('7');
+  await page.clock.runFor(1_000);
   const file = page.waitForEvent('download');
   await recovery.getByRole('button', { name: 'Download project' }).click();
   expect((await readFile(await (await file).path())).toString()).toContain('"tile_mm": 7');
@@ -2820,6 +3132,30 @@ test('an older tab stops writing when another connection upgrades the database',
   const reopened = await context.newPage();
   await reopened.goto('/');
   await expect(reopened.getByRole('region', { name: 'This tab needs to reload' })).toBeVisible();
+  const stored = await reopened.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const request = indexedDB.open('stencilator-workspace', 2);
+        request.onerror = () => {
+          reject(request.error ?? new Error('The upgraded workspace database could not open.'));
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          const read = db.transaction('projects').objectStore('projects').getAll();
+          read.onerror = () => {
+            db.close();
+            reject(read.error ?? new Error('The project could not be read.'));
+          };
+          read.onsuccess = () => {
+            db.close();
+            const [project] = read.result as { file: Blob }[];
+            if (project) void project.file.text().then(resolve, reject);
+            else reject(new Error('The saved project is missing from the upgraded database.'));
+          };
+        };
+      })
+  );
+  expect(stored).toContain('"tile_mm": 5');
 });
 
 test('an unavailable 3D view offers to download the project and reload', async ({ page }) => {

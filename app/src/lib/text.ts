@@ -309,7 +309,7 @@ export const text = {
     back: 'Back to backup options',
     preferences: 'Also restore app preferences',
     preferencesHint:
-      'Includes theme, defaults and the default printer profile. Invalid saved defaults are replaced with engine defaults.',
+      'Includes theme, defaults and the default printer profile if it is in the backup. Unusable defaults are adjusted for new projects.',
     restoreChoiceTooLarge:
       'This choice would make the restored workspace too large to back up safely. Change the preference option to continue.',
     previewProjects: 'Projects',

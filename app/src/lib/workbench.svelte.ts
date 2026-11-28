@@ -1,6 +1,6 @@
 /** The open project, live previews, editing history and downloads. */
 import { untrack } from 'svelte';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
   Engine,
   type ArtworkEdits,
@@ -42,6 +42,7 @@ import {
   fromProjectSettings,
   guessSizing,
   isSkipped,
+  normaliseDefaults,
   sanitise,
   toProjectSettings,
   toggledStencil,
@@ -49,7 +50,12 @@ import {
 } from './settings';
 import { readStored } from './storage';
 import { text } from './text';
-import type { ProjectView } from './workspace-store';
+import {
+  sameView,
+  type PrinterProfile,
+  type ProjectView,
+  type SavedProject
+} from './workspace-store';
 
 export type View = ProjectView['view'];
 export type Screen = 'bench' | 'files';
@@ -101,7 +107,13 @@ interface LoadOptions {
   preset?: Preset;
   replace?: boolean;
   profileId: string | null;
-  resume?: { id: string; revision: number; view: ProjectView };
+  resume?: { record: SavedProject; profiles: readonly PrinterProfile[] };
+}
+
+interface SavedHistory {
+  record: Omit<SavedProject, 'file'>;
+  history: History<Edit>;
+  edit: Edit;
 }
 
 const message = (error: unknown): string =>
@@ -139,10 +151,7 @@ export class Workbench {
   readonly #draw = latest((index: number) => this.#engine.plateDrawing(index));
   readonly #paths = latest<undefined, Coat[]>(() => this.#engine.paintPaths());
   #history: History<Edit>;
-  readonly #histories = new SvelteMap<
-    string,
-    { revision: number; history: History<Edit>; edit: Edit }
-  >();
+  readonly #histories = new SvelteMap<string, SavedHistory>();
   #recordTimer: ReturnType<typeof setTimeout> | undefined;
   #buildSerial = 0;
   #nextFontRevision = 0;
@@ -642,10 +651,25 @@ export class Workbench {
       return { project: await this.#engine.open(file, kind), file, kind };
     }, options);
 
-  rememberHistory(id: string, revision: number): void {
+  rememberHistory(project: SavedProject): void {
     this.#flush();
+    const { id, revision, title, editedAt, digest, mode, view, profileId, origin } = project;
     this.#histories.delete(id);
-    this.#histories.set(id, { revision, history: this.#history.copy(), edit: this.#snapshot() });
+    this.#histories.set(id, {
+      record: {
+        id,
+        revision,
+        title,
+        editedAt,
+        digest,
+        mode,
+        view,
+        profileId,
+        ...(origin ? { origin } : {})
+      },
+      history: this.#history.copy(),
+      edit: this.#snapshot()
+    });
     // History is only for this session; cap how many inactive artwork/font sets it can hold.
     if (this.#histories.size > 12) {
       const oldest = this.#histories.keys().next().value;
@@ -657,16 +681,43 @@ export class Workbench {
     this.#histories.delete(id);
   }
 
-  unlinkDeletedProfile(id: string): void {
+  unlinkDeletedProfiles(ids: ReadonlySet<string>): void {
+    if (!ids.size) return;
     const unlink = (edit: Edit): Edit =>
-      edit.profileId === id ? { ...edit, profileId: null } : edit;
+      edit.profileId !== null && ids.has(edit.profileId) ? { ...edit, profileId: null } : edit;
     this.#history.reconcile(unlink);
-    if (this.profileId === id) this.profileId = null;
+    if (this.profileId !== null && ids.has(this.profileId)) this.profileId = null;
     for (const saved of this.#histories.values()) {
       saved.history.reconcile(unlink);
       saved.edit = unlink(saved.edit);
     }
     this.#syncHistory();
+  }
+
+  #takeHistory({ record, profiles }: NonNullable<LoadOptions['resume']>): SavedHistory | undefined {
+    const cached = this.#histories.get(record.id);
+    if (!cached) return;
+    const previous = cached.record;
+    // Removing a printer advances the affected project's revision and clears the link.
+    // Keep its edits only if the linked printer is gone and the rest of the record agrees.
+    const removedPrinter = previous.profileId;
+    const unlinked =
+      previous.revision < record.revision &&
+      removedPrinter !== null &&
+      record.profileId === null &&
+      previous.digest === record.digest &&
+      previous.editedAt === record.editedAt &&
+      previous.title === record.title &&
+      previous.mode === record.mode &&
+      sameView(previous.view, record.view) &&
+      previous.origin?.id === record.origin?.id &&
+      previous.origin?.sourceId === record.origin?.sourceId &&
+      previous.origin?.name === record.origin?.name &&
+      previous.origin?.importedAs === record.origin?.importedAs &&
+      !profiles.some(({ id }) => id === removedPrinter);
+    if (unlinked) this.unlinkDeletedProfiles(new SvelteSet([removedPrinter]));
+    this.#histories.delete(record.id);
+    return unlinked || previous.revision === record.revision ? cached : undefined;
   }
 
   async #openSource(load: () => Promise<Loaded>, options: LoadOptions): Promise<boolean> {
@@ -682,10 +733,8 @@ export class Workbench {
       const { project, file, kind } = await load();
       const { source, pictureBytes, fonts } = project;
       const { resume, replace, preset } = options;
-      const remembered = resume && this.#histories.get(resume.id);
-      const cached = remembered?.revision === resume?.revision ? remembered : undefined;
-      if (resume) this.#histories.delete(resume.id);
-      const view = resume?.view ?? (replace ? this.projectView : undefined);
+      const cached = resume && this.#takeHistory(resume);
+      const view = resume?.record.view ?? (replace ? this.projectView : undefined);
       let keepHistory = false;
       if (replace && kind === 'picture' && this.artwork?.kind === 'picture') {
         this.#flush();
@@ -741,6 +790,8 @@ export class Workbench {
           this.settings.mode = 'colour';
           this.settings.colours = Math.max(2, this.settings.colours);
         }
+        // A preset can change the sizing, so check the settings that will actually seed it.
+        if (!replace && options.defaults) this.settings = normaliseDefaults(this.settings);
       }
       if (this.settings.projectMode === 'tiles' && this.view === 'result') this.view = 'chart';
 

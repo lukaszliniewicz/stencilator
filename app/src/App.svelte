@@ -232,15 +232,16 @@
   }
 
   function keydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || modal) return;
+    if (event.defaultPrevented) return;
     const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey;
     const key = event.key.toLowerCase();
     if (shortcut && key === 'o') {
       event.preventDefault();
-      choose('incoming');
+      if (modal === 'projects') void chooseProject();
+      else if (!modal) choose('incoming');
       return;
     }
-    if (workspace.busy) return;
+    if (modal || workspace.busy) return;
     if (event.key === 'Escape' && bench.supportDraft) {
       event.preventDefault();
       bench.cancelSupport();

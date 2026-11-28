@@ -243,15 +243,17 @@ const DEFAULT_ZERO_OR_RANGES: Partial<Record<NumberKey, NumberRange>> = {
 const inRange = (value: number, [min, max]: NumberRange): boolean =>
   Number.isFinite(value) && value >= min && value <= max;
 
-/** Whole micrometres, rounding as the engine does, for its thickness comparisons. */
-function micrometres(mm: number): number {
-  const scaled = mm * 1_000;
-  const lower = Math.floor(scaled);
-  const fraction = scaled - lower;
+/** Match the engine's rounding for device pixels and whole micrometres. */
+function roundTiesEven(value: number): number {
+  const lower = Math.floor(value);
+  const fraction = value - lower;
   if (fraction < 0.5) return lower;
   if (fraction > 0.5) return lower + 1;
   return lower % 2 === 0 ? lower : lower + 1;
 }
+
+const micrometres = (mm: number): number => roundTiesEven(mm * 1_000);
+const MM_PER_INCH = 25.4;
 
 /**
  * Saved defaults with unusable values replaced, so new projects can always be saved.
@@ -269,6 +271,19 @@ export function normaliseDefaults(raw: unknown): Settings {
   }
   for (const [key, range] of Object.entries(DEFAULT_ZERO_OR_RANGES) as [NumberKey, NumberRange][]) {
     if (settings[key] !== 0 && !inRange(settings[key], range)) settings[key] = fallback[key];
+  }
+  const dpi = Math.round(settings.dpi);
+  const pixels = (mm: number): number => (mm / MM_PER_INCH) * dpi;
+  if (roundTiesEven(pixels(settings.tileMm)) < 1) settings.tileMm = fallback.tileMm;
+  if (settings.sizing === 'canvas') {
+    const tile = roundTiesEven(pixels(settings.tileMm));
+    const line = settings.lineMm > 0 ? Math.max(1, roundTiesEven(pixels(settings.lineMm))) : 0;
+    const minimum = tile + 2 * line;
+    for (const axis of ['canvasWidthMm', 'canvasHeightMm'] as const) {
+      // The engine rounds the tile and lines but floors the available canvas.
+      if (Math.floor(pixels(settings[axis]) + 1e-9) < minimum)
+        settings[axis] = Math.max(fallback[axis], (minimum / dpi) * MM_PER_INCH);
+    }
   }
   // A raised connector needs 0.2 mm of clearance above the plate itself. Compare whole
   // micrometres, as the engine does, so a value it accepts is never changed by rounding.
