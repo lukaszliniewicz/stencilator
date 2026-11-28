@@ -51,6 +51,18 @@ export interface Origin {
   /** The name in the incoming backup. Older restores could keep an ancestor's name here. */
   name: string;
   importedAs: string;
+  /** The source's earlier allocated name if it was renamed. Absent on older restores. */
+  sourceRenamedFrom?: string | null;
+}
+
+export function sameOrigin(a: Origin | undefined, b: Origin | undefined): boolean {
+  return (
+    a?.id === b?.id &&
+    a?.sourceId === b?.sourceId &&
+    a?.name === b?.name &&
+    a?.importedAs === b?.importedAs &&
+    a?.sourceRenamedFrom === b?.sourceRenamedFrom
+  );
 }
 
 /** A saved project, with its `.stencilator` bytes and a fingerprint of them. */
@@ -261,7 +273,7 @@ export interface WorkspaceStore {
 
 class Store implements WorkspaceStore {
   readonly #db: IDBDatabase;
-  readonly #channel: BroadcastChannel;
+  readonly #channel: BroadcastChannel | undefined;
   #closed = false;
 
   constructor(
@@ -271,8 +283,9 @@ class Store implements WorkspaceStore {
     onClose: (store: WorkspaceStore) => void
   ) {
     this.#db = db;
-    this.#channel = new BroadcastChannel(CHANNEL);
-    this.#channel.onmessage = onChange;
+    this.#channel =
+      typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : undefined;
+    if (this.#channel) this.#channel.onmessage = onChange;
     db.onversionchange = () => {
       this.close();
       onVersionChange();
@@ -286,7 +299,7 @@ class Store implements WorkspaceStore {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.#channel.close();
+    this.#channel?.close();
     this.#db.onversionchange = null;
     this.#db.onclose = null;
     this.#db.close();
@@ -294,7 +307,7 @@ class Store implements WorkspaceStore {
 
   #broadcast(): void {
     if (this.#closed) return;
-    this.#channel.postMessage('changed');
+    this.#channel?.postMessage('changed');
   }
 
   async snapshot(): Promise<WorkspaceSnapshot> {
@@ -621,7 +634,16 @@ export function openWorkspace(
         reject(new WorkspaceError('upgrade', 'The workspace uses a newer storage version.'));
         return;
       }
-      resolve(new Store(db, onChange, onVersionChange, onClose));
+      try {
+        resolve(new Store(db, onChange, onVersionChange, onClose));
+      } catch (error) {
+        db.close();
+        reject(
+          error instanceof Error
+            ? error
+            : new Error('The workspace could not be opened.', { cause: error })
+        );
+      }
     };
     request.onerror = () => {
       const error = request.error;

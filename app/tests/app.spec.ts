@@ -2292,6 +2292,8 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   await page.getByRole('button', { name: 'Try the fox' }).click();
   await page.getByLabel('Tile (mm)', { exact: true }).fill('20');
   await changeBed(page, '500', '500');
+  await saved(page);
+  await page.reload();
   await page.getByRole('button', { name: 'Print bed', exact: true }).click();
   const fit = bench(page).getByRole('region', { name: 'Print-bed fit' });
   await expect(fit.getByText('Fits as drawn', { exact: true })).toBeVisible();
@@ -2302,6 +2304,48 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   await expect(fit.getByText(/Too large for this bed/).first()).toBeVisible();
   await fit.getByRole('button', { name: 'Change size…' }).click();
   await expect(settings(page).getByRole('heading', { name: 'Tile sizing' })).toBeFocused();
+});
+
+test('a Tiles recovery download uses the committed bed after a later save fails', async ({
+  page
+}) => {
+  await page.goto('/');
+  await openPicture(page);
+  await saved(page);
+  await changeBed(page, '120', '345');
+  await saved(page);
+
+  // Let the worker write a newer design, then fail its IndexedDB transaction.
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after the failed write.
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (stores, mode, options) {
+      if (mode === 'readwrite') {
+        IDBDatabase.prototype.transaction = transaction;
+        throw new DOMException('The workspace is full.', 'QuotaExceededError');
+      }
+      return transaction.call(this, stores, mode, options);
+    };
+  });
+  await changeBed(page, '130', '355');
+  const failed = page.getByRole('region', { name: 'Could not save in this browser' });
+  await expect(failed).toContainText('The browser ran out of storage space.');
+  await settings(page).getByRole('button', { name: 'Change bed…', exact: true }).click();
+  const printer = page.getByRole('dialog', { name: 'Printer setup' });
+  await printer.getByLabel('Bed width (mm)').fill('40');
+  await printer.getByLabel('Bed depth (mm)').fill('256');
+  // Bypass browser validation here to exercise production's invalid-draft recovery.
+  await printer
+    .locator('form')
+    .evaluate((form) =>
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))
+    );
+  await expect(settings(page).getByText('40 × 256 mm', { exact: true })).toBeVisible();
+  const file = await downloadProject(page);
+  const document = JSON.parse(await readFile(await file.path(), 'utf8')) as {
+    stencils: { bed_mm: number[] };
+  };
+  expect(document.stencils.bed_mm).toEqual([120, 345]);
 });
 
 test('Tiles repairs an invalid legacy bed before it seeds a new project', async ({ page }) => {
@@ -2407,6 +2451,7 @@ test('printer setup cannot apply a bed while remote artwork is reopening', async
       form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))
     );
   await expect(printer).toBeVisible();
+  await expect(printer.getByText('256 × 256 mm', { exact: true })).toBeVisible();
   await opening.release();
   await expect(apply).toBeEnabled();
   await apply.click();
@@ -3096,6 +3141,19 @@ test('a workspace connection opened after a blocked request is closed', async ({
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'This tab needs to reload' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-late-open', 'closed');
+});
+
+test('projects can save and reopen without a browser change channel', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined, configurable: true });
+  });
+  await page.goto('/');
+  await openPicture(page);
+  await page.getByLabel('Tile (mm)', { exact: true }).fill('6');
+  await saved(page);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'chart-0', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('Tile (mm)', { exact: true })).toHaveValue('6');
 });
 
 test('an older tab stops writing when another connection upgrades the database', async ({

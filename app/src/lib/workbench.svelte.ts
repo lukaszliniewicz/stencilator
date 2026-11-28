@@ -5,6 +5,7 @@ import {
   Engine,
   type ArtworkEdits,
   type ArtworkSource,
+  type BedSize,
   type ChartFormat,
   type ChartSummary,
   type Coat,
@@ -51,6 +52,7 @@ import {
 import { readStored } from './storage';
 import { text } from './text';
 import {
+  sameOrigin,
   sameView,
   type PrinterProfile,
   type ProjectView,
@@ -710,10 +712,7 @@ export class Workbench {
       previous.title === record.title &&
       previous.mode === record.mode &&
       sameView(previous.view, record.view) &&
-      previous.origin?.id === record.origin?.id &&
-      previous.origin?.sourceId === record.origin?.sourceId &&
-      previous.origin?.name === record.origin?.name &&
-      previous.origin?.importedAs === record.origin?.importedAs &&
+      sameOrigin(previous.origin, record.origin) &&
       !profiles.some(({ id }) => id === removedPrinter);
     if (unlinked) this.unlinkDeletedProfiles(new SvelteSet([removedPrinter]));
     this.#histories.delete(record.id);
@@ -953,22 +952,23 @@ export class Workbench {
 
   validateProject = (file: Blob): Promise<ProjectMode | null> => this.#engine.validateProject(file);
 
-  async projectBytes(strict: boolean): Promise<Blob> {
+  async projectBytes(strict: boolean, savedBed?: BedSize): Promise<Blob> {
     const edit = this.#snapshot();
     const bytes = await this.#engine.projectFile(
       toProjectSettings(edit.settings),
       this.#edits(edit),
-      strict
+      strict,
+      savedBed
     );
     return new Blob([bytes.slice()], { type: 'application/json' });
   }
 
-  saveProject = (title: string, file?: Blob): Promise<void> => {
+  saveProject = (title: string, file?: Blob, savedBed?: BedSize): Promise<void> => {
     if (!this.canSaveProject) return Promise.resolve();
     return this.#save(
       projectFileName(title),
       'application/json',
-      () => file ?? this.projectBytes(false)
+      () => file ?? this.projectBytes(false, savedBed)
     );
   };
 

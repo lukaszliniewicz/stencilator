@@ -2,6 +2,7 @@
 import type {
   About,
   ArtworkEdits,
+  BedSize,
   ChartFormat,
   ChartSummary,
   Coat,
@@ -31,6 +32,7 @@ export type {
   ArtworkSize,
   ArtworkSource,
   BedFit,
+  BedSize,
   ChartFormat,
   ChartSummary,
   Coat,
@@ -179,8 +181,19 @@ export class Engine {
     return this.#call({ kind: 'threeMf' });
   }
 
-  projectFile(settings: ProjectSettings, edits: ArtworkEdits, strict = false): Promise<Uint8Array> {
-    return this.#call({ kind: 'projectFile', settings, edits, strict });
+  projectFile(
+    settings: ProjectSettings,
+    edits: ArtworkEdits,
+    strict = false,
+    savedBed?: BedSize
+  ): Promise<Uint8Array> {
+    return this.#call({
+      kind: 'projectFile',
+      settings,
+      edits,
+      strict,
+      ...(savedBed ? { savedBed } : {})
+    });
   }
 
   /** Returns the mode or null for an invalid file; rejects if validation is unavailable. */

@@ -1,6 +1,6 @@
 /** Keeps the live workbench and its saved browser record in step. */
 import { SvelteSet } from 'svelte/reactivity';
-import { ProjectSaveError } from '../engine/client';
+import { ProjectSaveError, type BedSize } from '../engine/client';
 import { baseName, projectFileName } from './names';
 import type { Settings } from './settings';
 import { sanitise } from './settings';
@@ -132,6 +132,7 @@ export class Workspace {
   #loadedRevision = $state<number | null>(null);
   #readyBytes = $state.raw<{ version: number; file: Blob }>();
   #savedVersion = $state(-1);
+  #savedBed: BedSize | undefined;
   #sampleVersion = $state(-1);
   #failedDraft = $state.raw<SaveDraft>();
   #writing = $state(false);
@@ -391,6 +392,10 @@ export class Workspace {
     return { version: this.bench.editVersion, title: this.title, view: this.bench.projectView };
   }
 
+  #currentBed(): BedSize {
+    return [this.bench.settings.bedWidthMm, this.bench.settings.bedDepthMm];
+  }
+
   async #write(): Promise<boolean> {
     let draft = this.#saveDraft();
     this.#writing = true;
@@ -411,6 +416,7 @@ export class Workspace {
         profileId: this.bench.profileId
       };
       const expected = this.#record?.revision ?? null;
+      const bed = this.#currentBed();
       const file =
         expected === null || this.#savedVersion !== version
           ? await this.#fileFor(version)
@@ -418,6 +424,7 @@ export class Workspace {
       const saved = await store.saveProject({ ...input, ...(file ? { file } : {}) }, expected);
       this.#record = saved;
       this.#savedVersion = version;
+      if (file) this.#savedBed = bed;
       this.#readyBytes = undefined;
       if (input.profileId && saved.profileId === null)
         this.bench.unlinkDeletedProfiles(new SvelteSet([input.profileId]));
@@ -543,14 +550,15 @@ export class Workspace {
     id: string,
     title: string,
     record?: SavedProject,
-    savedVersion = this.bench.editVersion
+    saved = { version: this.bench.editVersion, bed: this.#currentBed() }
   ): void {
     this.id = id;
     this.title = title;
     this.#record = record;
     this.#loadedRevision = record?.revision ?? null;
     this.#readyBytes = undefined;
-    this.#savedVersion = record ? savedVersion : -1;
+    this.#savedVersion = record ? saved.version : -1;
+    this.#savedBed = record ? saved.bed : undefined;
     this.#sampleVersion = -1;
     this.conflict = false;
     this.saveProblem = '';
@@ -656,7 +664,7 @@ export class Workspace {
           ? this.#readyBytes.file
           : undefined;
     // Separators in a project name do not have to be separators in a download name.
-    return this.bench.saveProject(this.#downloadTitle(), cached);
+    return this.bench.saveProject(this.#downloadTitle(), cached, this.#savedBed);
   };
 
   #downloadTitle(): string {
@@ -690,6 +698,7 @@ export class Workspace {
       const title = this.#copyTitle();
       const version = this.bench.editVersion;
       const profileId = this.bench.profileId;
+      const bed = this.#currentBed();
       const record = await store.saveProject(
         {
           id,
@@ -701,7 +710,7 @@ export class Workspace {
         },
         null
       );
-      this.#activate(id, title, record, version);
+      this.#activate(id, title, record, { version, bed });
       if (profileId && record.profileId === null)
         this.bench.unlinkDeletedProfiles(new SvelteSet([profileId]));
       this.bench.resetHistory();

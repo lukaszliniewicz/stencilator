@@ -6,6 +6,7 @@ export type Sizing = 'pixels' | 'canvas';
 export type ChartFormat = 'png' | 'jpeg' | 'pdf';
 export type ProjectMode = 'tiles' | 'freeform';
 export type BedFit = 'as-drawn' | 'quarter-turn' | 'too-large';
+export type BedSize = [widthMm: number, depthMm: number];
 export type SupportKind = 'flat' | 'raised';
 export type Mark = 'none' | 'number' | 'ral';
 export type SupportIssue = 'landings' | 'span' | 'conflict' | 'suggestion';
@@ -60,7 +61,7 @@ export interface ProjectSettings {
   };
   stencils: {
     thickness_mm: number;
-    bed_mm: [number, number];
+    bed_mm: BedSize;
     merges: [string, string][];
     skipped: string[];
     stencil_canvas_colour: boolean;
@@ -246,7 +247,13 @@ export type Request =
   | { kind: 'frameFile' }
   | { kind: 'platesZip' }
   | { kind: 'threeMf' }
-  | { kind: 'projectFile'; settings: ProjectSettings; edits: ArtworkEdits; strict?: boolean }
+  | {
+      kind: 'projectFile';
+      settings: ProjectSettings;
+      edits: ArtworkEdits;
+      strict?: boolean;
+      savedBed?: BedSize;
+    }
   | { kind: 'validateProject'; bytes: ArrayBuffer };
 
 /** What each kind of request answers with. */

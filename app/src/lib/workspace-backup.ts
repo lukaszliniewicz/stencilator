@@ -13,7 +13,7 @@ import type { ProjectMode } from '../engine/client';
 import { normaliseDefaults } from './settings';
 import { text } from './text';
 import type { RestoreEntry, RestorePlan } from './workspace-store';
-import { sameView, WorkspaceError } from './workspace-store';
+import { sameOrigin, sameView, WorkspaceError } from './workspace-store';
 import type {
   Origin,
   PrinterProfile,
@@ -120,6 +120,20 @@ function jsonStringBytes(value: string): number {
 /** A string's JSON content bytes, excluding the quotes the blank field already carries. */
 const contentBytes = (value: string): number => jsonStringBytes(value) - 2;
 
+/** The allocation an authored rename replaced, if any. */
+function renamedFrom(origin: Origin | undefined, savedName: string): string | null {
+  return origin && origin.importedAs !== savedName ? origin.importedAs : null;
+}
+
+/** A re-export with the same source id carries its rename provenance into the next restore. */
+function sourceRename(
+  { id, origin }: { id: string; origin?: Origin },
+  savedName: string
+): string | null {
+  const inherited = (origin?.sourceId ?? origin?.id) === id ? origin?.sourceRenamedFrom : null;
+  return renamedFrom(origin, savedName) ?? inherited ?? null;
+}
+
 /**
  * The bytes a saved record adds to a backup file: its JSON, the comma after it, and a
  * project's base64 file. A restored record keeps its saved name in the record itself and
@@ -140,8 +154,21 @@ function backupRecordBytes(record: SavedProject | PrinterProfile): number {
     name = record.name;
     base.name = '';
   }
-  const names = [name, record.origin?.name ?? '', record.origin?.importedAs ?? ''];
-  if (record.origin) base.origin = { ...record.origin, name: '', importedAs: '' };
+  const { origin } = record;
+  const names = [
+    name,
+    origin?.name ?? '',
+    origin?.importedAs ?? '',
+    origin?.sourceRenamedFrom ?? ''
+  ];
+  if (origin) {
+    base.origin = {
+      ...origin,
+      name: '',
+      importedAs: '',
+      ...(typeof origin.sourceRenamedFrom === 'string' ? { sourceRenamedFrom: '' } : {})
+    };
+  }
   const encodedNames = names.reduce((sum, value) => (value ? sum + contentBytes(value) : sum), 0);
   return jsonBytes(base) + encodedNames + fileBytes + 1;
 }
@@ -165,7 +192,16 @@ function futureRecordBytes(record: SavedProject | PrinterProfile): number {
     base.name = '';
   }
   base.id = '';
-  base.origin = { id: '', sourceId: '', name: '', importedAs: '' };
+  // A restore gets a fresh workspace revision, which can require more digits.
+  base.revision = Number.MAX_SAFE_INTEGER;
+  const from = sourceRename(record, name);
+  base.origin = {
+    id: '',
+    sourceId: '',
+    name: '',
+    importedAs: '',
+    sourceRenamedFrom: from === null ? null : ''
+  };
   const allocated = contentBytes(name) + COPY_SUFFIX_HEADROOM;
   const originId = record.origin?.id ?? record.id;
   return (
@@ -175,6 +211,7 @@ function futureRecordBytes(record: SavedProject | PrinterProfile): number {
     allocated +
     contentBytes(name) +
     allocated +
+    (from === null ? 0 : contentBytes(from)) +
     Math.max(contentBytes(record.id), RESTORED_ID_LENGTH) +
     contentBytes(originId) +
     contentBytes(record.id)
@@ -274,13 +311,23 @@ function decodeOrigin(value: unknown): Origin | undefined {
   const name = asString(obj.name);
   const importedAs = asString(obj.importedAs);
   const sourceId = asString(obj.sourceId);
+  const sourceRenamedFrom = obj.sourceRenamedFrom === null ? null : asString(obj.sourceRenamedFrom);
   if (!id || id.length > MAX_ID_LENGTH || name === undefined || importedAs === undefined) {
     throw new WorkspaceError('invalid');
   }
   if (obj.sourceId !== undefined && (!sourceId || sourceId.length > MAX_ID_LENGTH)) {
     throw new WorkspaceError('invalid');
   }
-  return { id, name, importedAs, ...(sourceId ? { sourceId } : {}) };
+  if (obj.sourceRenamedFrom !== undefined && sourceRenamedFrom === undefined) {
+    throw new WorkspaceError('invalid');
+  }
+  return {
+    id,
+    name,
+    importedAs,
+    ...(sourceId ? { sourceId } : {}),
+    ...(sourceRenamedFrom === undefined ? {} : { sourceRenamedFrom })
+  };
 }
 
 async function decodeProjects(
@@ -423,6 +470,15 @@ function decodePreferences(raw: unknown): Omit<WorkspacePreferences, 'lastProjec
   return { defaults: normaliseDefaults(defaults), theme, defaultProfileId };
 }
 
+function isCopyName(savedName: string, allocated: string): boolean {
+  if (!allocated.startsWith(savedName)) return false;
+  const suffix = allocated.slice(savedName.length);
+  const number = Number(suffix.replace(/\D/g, '') || '1');
+  return (
+    number >= 1 && Number.isSafeInteger(number) && suffix === text.workspace.copySuffix(number)
+  );
+}
+
 /** The saved name, allowing an unchanged name allocated to avoid a clash during restore. */
 function matchesSavedName<T extends { id: string; origin?: Origin }>(
   candidate: T,
@@ -431,32 +487,34 @@ function matchesSavedName<T extends { id: string; origin?: Origin }>(
 ): boolean {
   const savedName = nameOf(source);
   const currentName = nameOf(candidate);
-  if (currentName === savedName) return true;
-
   const { origin } = candidate;
+  const exact = currentName === savedName;
+  const direct = (origin?.sourceId ?? origin?.id) === source.id;
+  const from = sourceRename(source, savedName);
+  if (exact && candidate.id === source.id && sameOrigin(origin, source.origin)) return true;
+
+  if (direct && origin?.sourceRenamedFrom !== undefined) {
+    const currentFrom = renamedFrom(origin, currentName);
+    if (currentFrom !== null) return exact && currentFrom === from;
+    return (
+      origin.name === savedName &&
+      origin.sourceRenamedFrom === from &&
+      (exact || isCopyName(savedName, currentName))
+    );
+  }
+  if (exact) return true;
   if (
     origin?.importedAs !== currentName ||
-    (origin.sourceId !== undefined && origin.sourceId !== source.id) ||
-    !currentName.startsWith(savedName)
+    (origin.sourceId !== undefined && !direct) ||
+    !isCopyName(savedName, currentName)
   ) {
     return false;
   }
 
-  // Older restores of copies could store the ancestor's name. In either case, the
-  // allocated name must be the incoming saved name followed by one restore suffix.
-  const suffix = currentName.slice(savedName.length);
-  const number = Number(suffix.replace(/\D/g, '') || '1');
-  if (number < 1 || !Number.isSafeInteger(number) || suffix !== text.workspace.copySuffix(number))
-    return false;
-  const direct = (origin.sourceId ?? origin.id) === source.id;
+  // Older restores did not record the rename provenance and could keep the ancestor's name.
   const earlier = source.origin;
-  const earlierName = earlier?.importedAs;
-  // A record whose own name no longer matches the name it was imported as is an authored
-  // rename, not the allocation that origin describes. Do not let it match the earlier
-  // import under that allocation, even if its contents are unchanged.
-  const renamed = earlierName !== undefined && earlierName !== savedName;
   return (
-    (direct && origin.name === savedName && !(renamed && origin.importedAs === earlierName)) ||
+    (direct && origin.name === savedName && origin.importedAs !== from) ||
     (earlier?.id === origin.id && earlier.name === origin.name && earlier.importedAs === savedName)
   );
 }
@@ -524,18 +582,14 @@ function planRecords<T extends { id: string; revision: number; origin?: Origin }
     const identical = matches.find((record) => record.id === source.id) ?? matches[0];
     if (identical) return { source, record: identical, action: 'skip' };
 
-    const name = distinctName(
-      sourceName,
-      taken,
-      source.origin && source.origin.importedAs !== sourceName
-        ? source.origin.importedAs
-        : undefined
-    );
+    const sourceRenamedFrom = sourceRename(source, sourceName);
+    const name = distinctName(sourceName, taken, sourceRenamedFrom ?? undefined);
     const origin: Origin = {
       id: source.origin?.id ?? source.id,
       sourceId: source.id,
       name: sourceName,
-      importedAs: name
+      importedAs: name,
+      sourceRenamedFrom
     };
     const action = candidates.length ? 'copy' : 'add';
     const id = action === 'copy' ? crypto.randomUUID() : source.id;

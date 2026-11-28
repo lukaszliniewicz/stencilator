@@ -80,16 +80,23 @@ class FakeTransaction {
     const request = new FakeRequest();
     this.#pending++;
     queueMicrotask(() => {
-      if (this.#finished) return;
       try {
+        if (this.#finished) {
+          request.error = new DOMException('The transaction was aborted.', 'AbortError');
+          request.onerror?.();
+          return;
+        }
         request.result = structuredClone(work());
         request.onsuccess?.();
       } catch (error) {
         request.error = error;
+        this.error = error;
         request.onerror?.();
+        this.onerror?.();
+        this.abort();
       } finally {
         this.#pending--;
-        this.#schedule();
+        if (!this.#finished) this.#schedule();
       }
     });
     return request;
@@ -196,6 +203,41 @@ const write = (id: string) => ({
   file: new Blob(['artwork'], { type: 'application/json' })
 });
 
+it('the test database rolls back an earlier write when a queued request fails', async () => {
+  const db = new FakeDatabase();
+  db.createObjectStore('profiles', { keyPath: 'id' });
+  const tx = db.transaction(['profiles']);
+  const profiles = tx.objectStore('profiles');
+  const finished = new Promise<'committed' | 'aborted'>((resolve) => {
+    tx.oncomplete = () => {
+      resolve('committed');
+    };
+    tx.onabort = () => {
+      resolve('aborted');
+    };
+  });
+  let firstSucceeded = false;
+  profiles.put({ id: 'earlier' }).onsuccess = () => {
+    firstSucceeded = true;
+  };
+  const failed = profiles.put(null);
+  const pending = profiles.get('earlier');
+  const read = new Promise<unknown>((resolve) => {
+    pending.onsuccess = () => {
+      resolve(pending.result);
+    };
+    pending.onerror = () => {
+      resolve(pending.error);
+    };
+  });
+
+  expect(await finished).toBe('aborted');
+  expect(firstSucceeded).toBe(true);
+  expect(tx.error).toBe(failed.error);
+  expect(await read).toMatchObject({ name: 'AbortError' });
+  expect(db.store('profiles').size).toBe(0);
+});
+
 describe('the saved workspace', () => {
   let store: WorkspaceStore;
 
@@ -211,6 +253,27 @@ describe('the saved workspace', () => {
   afterEach(() => {
     store.close();
     vi.unstubAllGlobals();
+  });
+
+  it('closes the database and rejects if the change channel fails to start', async () => {
+    const failure = new DOMException('Cannot open the channel.', 'SecurityError');
+    vi.stubGlobal('indexedDB', fakeIndexedDb());
+    vi.stubGlobal('BroadcastChannel', function BrokenChannel() {
+      throw failure;
+    });
+    const close = vi.spyOn(FakeDatabase.prototype, 'close');
+    try {
+      await expect(
+        openWorkspace(
+          () => undefined,
+          () => undefined,
+          () => undefined
+        )
+      ).rejects.toBe(failure);
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it('remembers an existing project without advancing the revision', async () => {

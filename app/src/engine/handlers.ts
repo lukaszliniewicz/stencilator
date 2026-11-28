@@ -8,6 +8,7 @@ import { ProjectSaveError } from './protocol';
 import type {
   ArtworkEdits,
   ArtworkSource,
+  BedSize,
   Coat,
   FrameReport,
   FreeformStage,
@@ -39,6 +40,7 @@ interface Workspace {
   artwork: Wasm.Artwork | undefined;
   labelled: { key: string; labels: Wasm.Labels } | undefined;
   fontRevision: number;
+  lastSerialisedBed?: BedSize;
 }
 
 const file = (bytes: Uint8Array): Answer => ({ value: bytes, transfer: [bytes.buffer] });
@@ -78,7 +80,8 @@ function takePreview(preview: Wasm.RasterPreview): RasterPreview {
 function applyActiveSettings(
   project: Wasm.Project,
   settings: ProjectSettings,
-  use: 'preview' | 'save' | 'save-with-last-bed'
+  use: 'preview' | 'save' | 'save-with-last-bed',
+  savedBed?: BedSize
 ): void {
   const previous = settingsOf(project);
   const active =
@@ -91,7 +94,8 @@ function applyActiveSettings(
             // Thickness affects STL files, but an unfinished value should not block the chart.
             thickness_mm:
               use === 'preview' ? previous.stencils.thickness_mm : settings.stencils.thickness_mm,
-            bed_mm: use === 'save' ? settings.stencils.bed_mm : previous.stencils.bed_mm
+            bed_mm:
+              use === 'save' ? settings.stencils.bed_mm : (savedBed ?? previous.stencils.bed_mm)
           }
         }
       : { ...settings, tiles: previous.tiles };
@@ -101,7 +105,8 @@ function applyActiveSettings(
 function applySaveSettings(
   project: Wasm.Project,
   settings: ProjectSettings,
-  strict: boolean
+  strict: boolean,
+  savedBed?: BedSize
 ): void {
   try {
     // Keep the exact Rust seed on every write.
@@ -115,7 +120,7 @@ function applySaveSettings(
       if (strict) throw new ProjectSaveError({ kind: 'settings' }, { cause: error });
       if (settings.mode !== 'tiles') throw activeError;
       // A legacy bed can block a project download even though Tiles can still export stencils.
-      applyActiveSettings(project, settings, 'save-with-last-bed');
+      applyActiveSettings(project, settings, 'save-with-last-bed', savedBed);
     }
     if (strict) {
       const mode = settings.mode === 'tiles' ? 'freeform' : 'tiles';
@@ -409,7 +414,12 @@ export function createHandlers(
         // Save a snapshot copy, so a queued autosave never disturbs the live preview.
         const snapshot = w.project.clone();
         try {
-          applySaveSettings(snapshot, request.settings, request.strict === true);
+          applySaveSettings(
+            snapshot,
+            request.settings,
+            request.strict === true,
+            request.savedBed ?? w.lastSerialisedBed
+          );
           const changed = await applyEdits(
             snapshot,
             { fontRevision: w.fontRevision },
@@ -420,7 +430,9 @@ export function createHandlers(
           if (snapshot.kind !== 'picture' && (changed || !w.artwork)) {
             new engine.Artwork(snapshot, await drawingFonts()).free();
           }
-          return file(snapshot.file());
+          const bytes = snapshot.file();
+          w.lastSerialisedBed = settingsOf(snapshot).stencils.bed_mm;
+          return file(bytes);
         } catch (error) {
           if (!request.strict || error instanceof ProjectSaveError) throw error;
           throw new ProjectSaveError({ kind: 'artwork' }, { cause: error });

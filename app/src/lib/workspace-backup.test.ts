@@ -647,21 +647,21 @@ describe('workspace backups', () => {
       profiles: [],
       preferences: preferences()
     };
-    const [first] = previewRestore(
-      { version: 1, projects: [original], profiles: [], preferences: preferences() },
-      empty
-    ).projects;
+    const originalBackup = {
+      version: 1 as const,
+      projects: [original],
+      profiles: [],
+      preferences: preferences()
+    };
+    const [first] = previewRestore(originalBackup, empty).projects;
     assert(first);
     expect(first).toMatchObject({ action: 'add', record: { id: 'p1', title: 'Fox (copy)' } });
 
     // The original backup still recognises its unchanged import.
     const withCopy: WorkspaceSnapshot = { ...empty, projects: [unrelated, first.record] };
-    expect(
-      previewRestore(
-        { version: 1, projects: [original], profiles: [], preferences: preferences() },
-        withCopy
-      ).projects
-    ).toMatchObject([{ action: 'skip', record: first.record }]);
+    expect(previewRestore(originalBackup, withCopy).projects).toMatchObject([
+      { action: 'skip', record: first.record }
+    ]);
 
     // Renaming the imported copy back to the original name and backing that up is a new
     // saved name, not a replay of the import that allocated “Fox (copy)”.
@@ -679,6 +679,43 @@ describe('workspace backups', () => {
     withCopy.projects.push(changed.record);
     expect(previewRestore(renamedBackup, withCopy).projects).toMatchObject([
       { action: 'skip', record: changed.record }
+    ]);
+
+    // The distinction must survive a backup round trip after removing the earlier import.
+    const laterBackup = await decodeBackup(
+      await encodeBackup({ ...withCopy, projects: [changed.record] }),
+      validateProject
+    );
+    const [later] = laterBackup.projects;
+    assert(later);
+    expect(later.origin?.sourceRenamedFrom).toBe('Fox (copy)');
+    const remaining = { ...withCopy, projects: [unrelated, later] };
+    expect(previewRestore(laterBackup, remaining).projects).toMatchObject([
+      { action: 'skip', record: later }
+    ]);
+    expect(previewRestore(renamedBackup, remaining).projects).toMatchObject([
+      { action: 'skip', record: later }
+    ]);
+    expect(previewRestore(originalBackup, remaining).projects).toMatchObject([
+      { action: 'copy', record: { title: 'Fox (copy)' } }
+    ]);
+
+    // A rename restored into an empty workspace can keep the exact name and id.
+    const emptyWorkspace: WorkspaceSnapshot = { ...empty, projects: [] };
+    const [exact] = previewRestore(renamedBackup, emptyWorkspace).projects;
+    assert(exact);
+    expect(exact.record).toMatchObject({ id: 'p1', title: 'Fox' });
+    emptyWorkspace.projects.push(exact.record);
+    expect(previewRestore(originalBackup, emptyWorkspace).projects).toMatchObject([
+      { action: 'copy', record: { title: 'Fox (copy)' } }
+    ]);
+    const reexport = await decodeBackup(await encodeBackup(emptyWorkspace), validateProject);
+    const anotherWorkspace: WorkspaceSnapshot = { ...empty, projects: [] };
+    const [restoredAgain] = previewRestore(reexport, anotherWorkspace).projects;
+    assert(restoredAgain);
+    anotherWorkspace.projects.push(restoredAgain.record);
+    expect(previewRestore(originalBackup, anotherWorkspace).projects).toMatchObject([
+      { action: 'copy', record: { title: 'Fox (copy)' } }
     ]);
   });
 
@@ -744,6 +781,13 @@ describe('workspace backups', () => {
         empty
       ).profiles
     ).toMatchObject([{ action: 'skip', record: changed.record }]);
+    empty.profiles = [unrelated, changed.record];
+    expect(
+      previewRestore(
+        { version: 1, projects: [], profiles: [original], preferences: preferences() },
+        empty
+      ).profiles
+    ).toMatchObject([{ action: 'copy', record: { name: 'Ender (copy)' } }]);
   });
 
   it('copies a changed record and adds a new one with a distinct title', async () => {
@@ -1068,6 +1112,32 @@ describe('workspace backups', () => {
       projects: [{ id: 'p1' }],
       profiles: [{ id: shared.id }]
     });
+  });
+
+  it('reserves enough room for a restored record when its revision gains a digit', () => {
+    // This ASCII name fits the 160 MiB reserve with a one-digit revision at its
+    // current metadata size. It exceeds the limit when the revision becomes 10.
+    const name = 'p'.repeat(55_923_671);
+    const snapshot: WorkspaceSnapshot = {
+      revision: 9,
+      projects: [],
+      profiles: [],
+      preferences: preferences()
+    };
+    const limit = profile('p', name, 200, 200, { revision: 9 });
+    expect(planBackups({ ...snapshot, profiles: [limit] }).excluded.map(({ id }) => id)).toEqual([
+      'p'
+    ]);
+
+    // Five fewer characters leave 15 bytes for revision growth across the reserved name fields.
+    const fits = { ...limit, name: name.slice(0, -5) };
+    const planned = planBackups({ ...snapshot, profiles: [fits] });
+    expect(planned.excluded).toHaveLength(0);
+    const [part] = planned.parts;
+    assert(part);
+    expect(previewRestore({ version: 1, ...part }, snapshot).profiles).toMatchObject([
+      { action: 'add', record: { id: 'p', revision: 10 } }
+    ]);
   });
 
   it('exports the other records and names an oversized profile and its linked project', async () => {

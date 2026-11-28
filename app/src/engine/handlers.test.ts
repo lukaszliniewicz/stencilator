@@ -264,7 +264,7 @@ describe('the engine in WebAssembly', () => {
       });
 
     const previousBed: [number, number] = [120, 345];
-    await reopen(await save(withBed(previousBed), true));
+    await save(withBed(previousBed), true);
     const invalid = withBed([40, 256]);
     await expect(save(invalid, true)).rejects.toMatchObject({
       name: 'ProjectSaveError',
