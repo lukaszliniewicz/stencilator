@@ -112,18 +112,12 @@ pub(crate) fn mesh_attached(slabs: &[Slab], attachments: &[Attachment]) -> Resul
             for roof in roofs {
                 let feet = alignment.as_ref().map_or_else(|| roof.base.clone(), |a| a.shapes(&roof.base));
                 covered.extend(feet);
-                corners.extend(roof.faces.iter().map(|face| {
-                    face.map(|[x, y, h]| {
-                        if let Some(a) = &alignment
-                            && h == z
-                        {
-                            let p = a.point(Point::new(x, y));
-                            [p.x, p.y, h]
-                        } else {
-                            [x, y, h]
-                        }
-                    })
-                }));
+                for face in &roof.faces {
+                    match &alignment {
+                        Some(a) => a.roof_face(face, z, &mut corners),
+                        None => corners.push(*face),
+                    }
+                }
             }
             cap(&difference(below, &clean(&covered)), z, true, &mut corners)?;
         }
@@ -174,6 +168,30 @@ impl Alignment {
             .collect();
         clean(&aligned)
     }
+
+    /// A roof face that meets the slabs at height `z`, aligned there as their outlines are:
+    /// its corners merged, and its edge along the foot outline split at the corners that
+    /// alignment adds to that outline, so that it meets the slab's walls edge for edge.
+    fn roof_face(&self, face: &Corners, z: i32, out: &mut Vec<Corners>) {
+        let face = face.map(|[x, y, h]| {
+            if h == z {
+                let p = self.point(Point::new(x, y));
+                [p.x, p.y, h]
+            } else {
+                [x, y, h]
+            }
+        });
+        // A sloped face meets the slab along at most one edge, its third corner above it.
+        let Some(i) = (0..3).find(|&i| face[i][2] == z && face[(i + 1) % 3][2] == z) else {
+            out.push(face);
+            return;
+        };
+        let (a, b, apex) = (face[i], face[(i + 1) % 3], face[(i + 2) % 3]);
+        let added = on_edge(&self.kept, Point::new(a[0], a[1]), Point::new(b[0], b[1]));
+        let chain: Vec<[i32; 3]> =
+            std::iter::once(a).chain(added.into_iter().map(|p| [p.x, p.y, z])).chain(std::iter::once(b)).collect();
+        out.extend(chain.windows(2).map(|pair| [pair[0], pair[1], apex]));
+    }
 }
 
 /// The first cross-section whose boundaries meet at a point after alignment.
@@ -199,19 +217,24 @@ fn align_contour(contour: &Contour, merged: &BTreeMap<Point, Point>, kept: &[Poi
     for (i, &a) in moved.iter().enumerate() {
         let b = moved[(i + 1) % moved.len()];
         out.push(a);
-        let mut on: Vec<(i128, Point)> = corners_between(kept, a.x.min(b.x) - ALIGN_UM, a.x.max(b.x) + ALIGN_UM)
-            .iter()
-            .filter(|c| c.y >= a.y.min(b.y) - ALIGN_UM && c.y <= a.y.max(b.y) + ALIGN_UM)
-            .filter_map(|&c| near_edge(a, b, c).map(|along| (along, c)))
-            .collect();
-        on.sort_unstable_by_key(|&(along, c)| (along, c.x, c.y));
-        out.extend(on.into_iter().map(|(_, c)| c));
+        out.extend(on_edge(kept, a, b));
     }
     out.dedup();
     while out.len() > 1 && out.first() == out.last() {
         out.pop();
     }
     out
+}
+
+/// The kept corners that alignment adds to edge `a`-`b`, in order along it.
+fn on_edge(kept: &[Point], a: Point, b: Point) -> Vec<Point> {
+    let mut on: Vec<(i128, Point)> = corners_between(kept, a.x.min(b.x) - ALIGN_UM, a.x.max(b.x) + ALIGN_UM)
+        .iter()
+        .filter(|c| c.y >= a.y.min(b.y) - ALIGN_UM && c.y <= a.y.max(b.y) + ALIGN_UM)
+        .filter_map(|&c| near_edge(a, b, c).map(|along| (along, c)))
+        .collect();
+    on.sort_unstable_by_key(|&(along, c)| (along, c.x, c.y));
+    on.into_iter().map(|(_, c)| c).collect()
 }
 
 fn distance2(a: Point, b: Point) -> i64 {
@@ -616,6 +639,33 @@ mod tests {
         assert!(aligned[0][0][0].contains(&Point::new(5000, 2)), "{:?}", aligned[0]);
         // Moving by 2 µm changes the area by no more than a sliver.
         assert!((area_mm2(&aligned[0]) - area_mm2(&below)).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_roof_meets_its_foot_where_alignment_adds_a_corner_to_the_outline() {
+        // A plate corner 2 µm outside the foot's front edge: near enough for alignment to
+        // add it to the foot outline, too far for the T-junction repair to find it.
+        let plate = vec![vec![vec![
+            Point::new(-5000, -5000),
+            Point::new(500, -5000),
+            Point::new(500, -2),
+            Point::new(5000, -2),
+            Point::new(5000, 5000),
+            Point::new(-5000, 5000),
+        ]]];
+        let foot = vec![vec![rectangle(0, 0, 1000, 1000)]];
+        let slabs = [Slab { z0: 0, z1: 1000, shapes: plate }, Slab { z0: 1000, z1: 2000, shapes: foot.clone() }];
+        // A pyramid standing on the foot, open underneath.
+        let corners = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]];
+        let faces = (0..4)
+            .map(|i| {
+                let ([ax, ay], [bx, by]) = (corners[i], corners[(i + 1) % 4]);
+                [[ax, ay, 2000], [bx, by, 2000], [500, 500, 3000]]
+            })
+            .collect();
+        let roof = Attachment { z: 2000, base: foot, faces };
+        let report = inspect(&mesh_attached(&slabs, &[roof]).unwrap());
+        assert!(report.is_closed() && report.pieces == 1, "{report:?}");
     }
 
     #[test]
