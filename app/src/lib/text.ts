@@ -581,6 +581,8 @@ export const text = {
     apply: 'Apply support',
     cancel: 'Cancel',
     checking: 'Checking landings…',
+    unchanged: (i: number, raised: boolean, problem: string) =>
+      `${raised ? 'Connector' : 'Flat bridge'} ${num(i + 1)} was not changed. ${problem}`,
     bothEnds: 'Enter both ends within the plate.',
     tooMany:
       'This project already has 512 support edits. Remove a manual addition or restore suggestions.',

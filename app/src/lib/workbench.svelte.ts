@@ -507,6 +507,8 @@ export class Workbench {
 
   closeSupport = (): void => {
     this.#support = undefined;
+    // A check that is still running finishes and reports on the plate instead.
+    if (!this.checkingSupport) this.supportProblem = '';
   };
 
   editSupport = (support?: SupportDrawing): void => {
@@ -635,12 +637,22 @@ export class Workbench {
         raised && { ...raised }
       );
       if (this.#supportRequest !== request) return;
-      if (issue) this.supportProblem = text.supports.issues[issue];
+      if (issue) this.#refuseSupport(support, text.supports.issues[issue]);
       else this.#storeSupport(support, ends, raised);
     } catch (error) {
-      if (this.#supportRequest === request) this.supportProblem = message(error);
+      if (this.#supportRequest === request) this.#refuseSupport(support, message(error));
     } finally {
       if (this.#supportRequest === request) this.checkingSupport = false;
+    }
+  }
+
+  /** Says why a check failed, naming the bridge if its editor was closed in the meantime. */
+  #refuseSupport(support: SupportDrawing | undefined, problem: string): void {
+    this.supportProblem = problem;
+    if (!support || this.supportDraft || this.selectedSupport === support) return;
+    const index = this.drawing?.supports?.indexOf(support) ?? -1;
+    if (index >= 0) {
+      this.supportProblem = text.supports.unchanged(index, support.raised !== undefined, problem);
     }
   }
 

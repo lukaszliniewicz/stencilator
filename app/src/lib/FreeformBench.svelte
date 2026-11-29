@@ -22,6 +22,7 @@
   let islands = $state(true);
   let webs = $state(true);
   let openings = $state(true);
+  let addSupport: HTMLButtonElement | undefined = $state();
 
   const width = $derived(room?.width ?? 0);
   const summary = $derived(bench.freeform);
@@ -204,6 +205,7 @@
           type="button"
           class="button"
           disabled={!bench.ready || bench.checkingSupport}
+          bind:this={addSupport}
           onclick={() => {
             bench.editSupport();
           }}
@@ -216,11 +218,15 @@
               .clickBridge}
           </p>
         {/if}
+        {#if bench.supportProblem && !bench.selectedSupport}
+          <!-- A check that finished after its bridge editor was closed. -->
+          <p class="notice" role="alert">{bench.supportProblem}</p>
+        {/if}
       </div>
     {/if}
   {/if}
   {#if bench.supportDraft}
-    <SupportPlacement {bench} />
+    <SupportPlacement {bench} fallback={() => addSupport} />
   {/if}
   <p class="status" role="status">
     {#if bench.opening}
@@ -229,6 +235,8 @@
       {stage}
     {:else if bench.supportDraft}
       {bench.supportEndsSet ? text.supports.placed : text.supports.placing(bench.supportDraft.next)}
+    {:else if bench.checkingSupport}
+      {text.supports.checking}
     {:else if summary}
       {words.summary(
         summary.widthMm,
@@ -304,6 +312,11 @@
     min-height: 32px;
     padding-inline: 8px;
     font-size: 11px;
+  }
+
+  .bridge-bar .notice {
+    flex: 1 1 100%;
+    max-width: 60ch;
   }
 
   .overlays {

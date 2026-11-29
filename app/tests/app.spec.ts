@@ -856,6 +856,75 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   expect(problems).toEqual([]);
 });
 
+/** Starts a text project with raised supports and shows its plate. */
+async function showRaisedPlate(page: Page): Promise<void> {
+  await openText(page);
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await openSection(settings(page), 'Island supports');
+  await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
+  await showView(page, 'Plate');
+}
+
+test('placing a bridge hands focus back when it is cancelled', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const add = bench(page).getByRole('button', { name: 'Add support', exact: true });
+  const cancel = bench(page).getByRole('button', { name: 'Cancel', exact: true });
+  await expect(add).toBeEnabled();
+  await add.press('Enter');
+  await cancel.press('Enter');
+  await expect(add).toBeFocused();
+  await add.press('Enter');
+  await expect(cancel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+
+  // A control that stays in view gets focus back itself.
+  const supports = page.getByRole('region', { name: 'Island supports' });
+  const listed = supports.getByRole('button', { name: 'Add support', exact: true });
+  await listed.press('Enter');
+  await cancel.press('Enter');
+  await expect(listed).toBeFocused();
+
+  // Moving the ends closes the bridge editor, so focus goes to the plate's Add support.
+  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+  await expect(first).toBeEnabled();
+  await first.press('Enter');
+  await bridgeDialog(page).getByRole('button', { name: 'Move ends', exact: true }).press('Enter');
+  await expect(cancel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test('a resize that fails after its editor is closed is reported on the plate', async ({
+  page
+}) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+  const popover = bridgeDialog(page);
+  const alert = bench(page).getByRole('alert');
+  await first.click();
+  await popover.getByLabel('Width (mm)').fill('5');
+  await check.hold();
+  await popover.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await check.held();
+  await popover.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(bench(page).getByRole('status')).toHaveText('Checking landings…');
+  await check.release();
+  await expect(alert).toHaveText(
+    'Connector 1 was not changed. The support must cross one opening between two separate pieces of the plate.'
+  );
+  // The bridge kept its dimensions, and opening it again starts afresh.
+  await first.click();
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.2');
+  await expect(alert).toHaveCount(0);
+});
+
 /** Starts a text project and moves one raised support's end, ready for Apply support. */
 async function moveRaisedSupport(page: Page) {
   await openText(page);
