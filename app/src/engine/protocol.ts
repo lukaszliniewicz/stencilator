@@ -9,7 +9,7 @@ export type BedFit = 'as-drawn' | 'quarter-turn' | 'too-large';
 export type BedSize = [widthMm: number, depthMm: number];
 export type SupportKind = 'flat' | 'raised';
 export type Mark = 'none' | 'number' | 'ral';
-export type SupportIssue = 'landings' | 'span' | 'conflict' | 'suggestion';
+export type SupportIssue = 'landings' | 'span' | 'conflict' | 'clearance' | 'suggestion';
 export type Point = [number, number];
 /** Whole micrometres from the plate's bottom-left. */
 export type Ends = [Point, Point];
@@ -19,12 +19,22 @@ export interface SupportEdit {
   kind: SupportKind;
   original?: Ends;
   ends?: Ends;
+  raised?: RaisedOverrides;
 }
 
-interface RaisedSettings {
+export type RoofProfile = 'flat' | 'triangular' | 'teardrop';
+
+export interface RaisedDimensions {
   width_mm: number;
   clearance_mm: number;
   beam_mm: number;
+  roof: RoofProfile;
+}
+
+export type RaisedOverrides = Partial<RaisedDimensions>;
+
+interface RaisedSettings extends Omit<RaisedDimensions, 'roof'> {
+  roof?: RoofProfile;
   warn_mm: number;
 }
 
@@ -194,9 +204,11 @@ export interface PlateDrawing {
 export interface SupportDrawing {
   ends: Ends;
   path: string;
+  feet_path?: string;
   span_mm: number;
   edit?: number;
   issue?: SupportIssue;
+  raised?: RaisedSettings;
 }
 
 export interface Coat {
@@ -241,7 +253,13 @@ export type Request =
   | { kind: 'stencilsZip'; thicknessMm: number; skip: number[] }
   | { kind: 'freeform'; settings: ProjectSettings; edits: ArtworkEdits }
   | { kind: 'plateDrawing'; index: number }
-  | { kind: 'supportIssue'; index: number; ends: Ends; edit: number | undefined }
+  | {
+      kind: 'supportIssue';
+      index: number;
+      ends: Ends;
+      edit: number | undefined;
+      raised?: RaisedOverrides;
+    }
   | { kind: 'paintPaths' }
   | { kind: 'plateFile'; index: number }
   | { kind: 'frameFile' }

@@ -5,6 +5,9 @@ import type {
   Mode,
   ProjectMode,
   ProjectSettings,
+  RaisedDimensions,
+  RaisedOverrides,
+  RoofProfile,
   Sizing,
   SourceInfo,
   SupportEdit,
@@ -41,6 +44,7 @@ export interface Settings {
   connectorClearanceMm: number;
   beamMm: number;
   warnSpanMm: number;
+  connectorRoof: RoofProfile;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   paintOrder: string[];
@@ -86,6 +90,7 @@ const DEFAULTS: Readonly<Settings> = {
   connectorClearanceMm: 4,
   beamMm: 1,
   warnSpanMm: 40,
+  connectorRoof: 'flat',
   supportEdits: [],
   registrationClearanceMm: null,
   paintOrder: [],
@@ -170,6 +175,10 @@ export function sanitise(value: unknown): Settings {
     connectorClearanceMm: number('connectorClearanceMm'),
     beamMm: number('beamMm'),
     warnSpanMm: number('warnSpanMm'),
+    connectorRoof:
+      stored.connectorRoof === 'triangular' || stored.connectorRoof === 'teardrop'
+        ? stored.connectorRoof
+        : DEFAULTS.connectorRoof,
     supportEdits: [],
     registrationClearanceMm: null,
     paintOrder: [],
@@ -192,6 +201,12 @@ type NumberRange = readonly [number, number];
 
 /** The engine's accepted stencil thickness in millimetres. */
 export const THICKNESS_MM = [0.2, 20] as const;
+
+const CONNECTOR_RANGES = {
+  connectorWidthMm: [0.6, 5],
+  connectorClearanceMm: [0.4, 30],
+  beamMm: [0.4, 5]
+} as const;
 
 /**
  * The engine's accepted settings ranges, which a saved default must meet in every mode.
@@ -219,9 +234,7 @@ const DEFAULT_RANGES: Partial<Record<NumberKey, NumberRange>> = {
   minWebMm: [0.1, 5],
   minOpeningMm: [0.1, 5],
   bridgeWidthMm: [0.6, 5],
-  connectorWidthMm: [0.6, 5],
-  connectorClearanceMm: [0.4, 30],
-  beamMm: [0.4, 5],
+  ...CONNECTOR_RANGES,
   warnSpanMm: [1, 200],
   thicknessMm: THICKNESS_MM,
   bedWidthMm: [50, 2_000],
@@ -318,7 +331,11 @@ export function equalSettings(a: Settings, b: Settings): boolean {
             edit.paint === other?.paint &&
             edit.kind === other.kind &&
             same(edit.original, other.original) &&
-            same(edit.ends, other.ends)
+            same(edit.ends, other.ends) &&
+            edit.raised?.width_mm === other.raised?.width_mm &&
+            edit.raised?.clearance_mm === other.raised?.clearance_mm &&
+            edit.raised?.beam_mm === other.raised?.beam_mm &&
+            edit.raised?.roof === other.raised?.roof
           );
         })
       : same(a[key], b[key])
@@ -327,6 +344,39 @@ export function equalSettings(a: Settings, b: Settings): boolean {
 
 /** An empty input needs a range error from the engine, rather than JSON's null. */
 const entered = (value: number): number => (Number.isFinite(value) ? value : -1);
+
+export function raisedDimensions(s: Settings): RaisedDimensions {
+  return {
+    width_mm: s.connectorWidthMm,
+    clearance_mm: s.connectorClearanceMm,
+    beam_mm: s.beamMm,
+    roof: s.connectorRoof
+  };
+}
+
+export function raisedOverrides(
+  value: RaisedDimensions,
+  defaults: RaisedDimensions
+): RaisedOverrides | undefined {
+  const overrides = {
+    ...(value.width_mm !== defaults.width_mm ? { width_mm: entered(value.width_mm) } : {}),
+    ...(value.clearance_mm !== defaults.clearance_mm
+      ? { clearance_mm: entered(value.clearance_mm) }
+      : {}),
+    ...(value.beam_mm !== defaults.beam_mm ? { beam_mm: entered(value.beam_mm) } : {}),
+    ...(value.roof !== defaults.roof ? { roof: value.roof } : {})
+  };
+  return Object.keys(overrides).length ? overrides : undefined;
+}
+
+export function raisedDimensionsFit(value: RaisedDimensions, thickness: number): boolean {
+  return (
+    inRange(value.width_mm, CONNECTOR_RANGES.connectorWidthMm) &&
+    inRange(value.clearance_mm, CONNECTOR_RANGES.connectorClearanceMm) &&
+    inRange(value.beam_mm, CONNECTOR_RANGES.beamMm) &&
+    micrometres(value.clearance_mm) - micrometres(thickness) >= 200
+  );
+}
 const whole = (value: number): number => {
   const n = Math.round(value);
   return n >= 0 && n <= 0xffffffff ? n : 0;
@@ -352,7 +402,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     width_mm: entered(s.connectorWidthMm),
     clearance_mm: entered(s.connectorClearanceMm),
     beam_mm: entered(s.beamMm),
-    warn_mm: entered(s.warnSpanMm)
+    warn_mm: entered(s.warnSpanMm),
+    ...(s.connectorRoof !== 'flat' ? { roof: s.connectorRoof } : {})
   };
   const customFlat = Number.isFinite(s.bridgeWidthMm) && s.bridgeWidthMm !== DEFAULTS.bridgeWidthMm;
   const customRaised =
@@ -360,7 +411,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     (s.connectorWidthMm !== DEFAULTS.connectorWidthMm ||
       s.connectorClearanceMm !== DEFAULTS.connectorClearanceMm ||
       s.beamMm !== DEFAULTS.beamMm ||
-      s.warnSpanMm !== DEFAULTS.warnSpanMm);
+      s.warnSpanMm !== DEFAULTS.warnSpanMm ||
+      s.connectorRoof !== DEFAULTS.connectorRoof);
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -441,6 +493,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     connectorClearanceMm: raised?.clearance_mm ?? DEFAULTS.connectorClearanceMm,
     beamMm: raised?.beam_mm ?? DEFAULTS.beamMm,
     warnSpanMm: raised?.warn_mm ?? DEFAULTS.warnSpanMm,
+    connectorRoof: raised?.roof ?? DEFAULTS.connectorRoof,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     paintOrder: f.paint_order ?? [],

@@ -59,6 +59,14 @@ impl Mesh {
 
 type Corners = [[i32; 3]; 3];
 
+/// A sloped solid joined to a slab at its lower face. The faces omit the
+/// underside over `base`, where the slab also omits its top cap.
+pub(crate) struct Attachment {
+    pub z: i32,
+    pub base: Shapes,
+    pub faces: Vec<Corners>,
+}
+
 /// Largest distance, in micrometres, at which a vertex counts as lying on an edge. Points
 /// where edges cross are snapped to the grid and can sit one unit off the edge.
 const ON_EDGE_TOLERANCE: i128 = 1;
@@ -74,13 +82,18 @@ pub const ALIGN_UM: i32 = 3;
 /// [`Error::Geometry`] when there are no slabs, when the slabs leave gaps or have no
 /// height, or when the surface cannot be closed, which would be a fault in the engine.
 pub fn mesh_slabs(slabs: &[Slab]) -> Result<Mesh, Error> {
+    mesh_attached(slabs, &[])
+}
+
+pub(crate) fn mesh_attached(slabs: &[Slab], attachments: &[Attachment]) -> Result<Mesh, Error> {
     let Some(top) = slabs.last() else { return Err(fault("the plate has no layers")) };
     if slabs.windows(2).any(|pair| pair[0].z1 != pair[1].z0) || slabs.iter().any(|slab| slab.z1 <= slab.z0) {
         return Err(fault("the layers of the plate do not stack"));
     }
     let mut cleaned: Vec<Shapes> = slabs.iter().map(|slab| clean(&slab.shapes)).collect();
-    if cleaned.len() > 1 {
-        cleaned = align(&cleaned);
+    let alignment = (cleaned.len() > 1).then(|| Alignment::new(&cleaned));
+    if let Some(alignment) = &alignment {
+        cleaned = cleaned.iter().map(|shapes| alignment.shapes(shapes)).collect();
     }
     let empty: Shapes = Vec::new();
     let mut corners: Vec<Corners> = Vec::new();
@@ -91,7 +104,29 @@ pub fn mesh_slabs(slabs: &[Slab]) -> Result<Mesh, Error> {
         let below = level.checked_sub(1).map_or(&empty, |i| &cleaned[i]);
         let above = cleaned.get(level).unwrap_or(&empty);
         let z = slabs.get(level).map_or(top.z1, |slab| slab.z0);
-        cap(&difference(below, above), z, true, &mut corners)?;
+        let mut roofs = attachments.iter().filter(|roof| roof.z == z).peekable();
+        if roofs.peek().is_none() {
+            cap(&difference(below, above), z, true, &mut corners)?;
+        } else {
+            let mut covered = above.clone();
+            for roof in roofs {
+                let feet = alignment.as_ref().map_or_else(|| roof.base.clone(), |a| a.shapes(&roof.base));
+                covered.extend(feet);
+                corners.extend(roof.faces.iter().map(|face| {
+                    face.map(|[x, y, h]| {
+                        if let Some(a) = &alignment
+                            && h == z
+                        {
+                            let p = a.point(Point::new(x, y));
+                            [p.x, p.y, h]
+                        } else {
+                            [x, y, h]
+                        }
+                    })
+                }));
+            }
+            cap(&difference(below, &clean(&covered)), z, true, &mut corners)?;
+        }
         cap(&difference(above, below), z, false, &mut corners)?;
     }
     let mut mesh = weld(&corners)?;
@@ -99,44 +134,53 @@ pub fn mesh_slabs(slabs: &[Slab]) -> Result<Mesh, Error> {
     Ok(mesh)
 }
 
-/// The slabs' shapes with every corner within [`ALIGN_UM`] of another merged into one, and
-/// every corner that close to the inside of an edge added to that edge, across all slabs, so
-/// that outlines meant to meet do so exactly.
-fn align(slabs: &[Shapes]) -> Vec<Shapes> {
-    let mut corners: Vec<Point> = slabs.iter().flatten().flatten().flatten().copied().collect();
-    corners.sort_unstable_by_key(|p| (p.x, p.y));
-    corners.dedup();
-    // Each corner goes to the first kept corner near it, in order of x; kept corners stay
-    // sorted by x because they are taken in that order.
-    let tolerance2 = i64::from(ALIGN_UM) * i64::from(ALIGN_UM);
-    let mut kept: Vec<Point> = Vec::new();
-    let mut merged: BTreeMap<Point, Point> = BTreeMap::new();
-    for &c in &corners {
-        let near = corners_between(&kept, c.x - ALIGN_UM, c.x).iter().copied().find(|&k| distance2(k, c) <= tolerance2);
-        match near {
-            Some(k) => {
-                merged.insert(c, k);
+/// Across all slabs, merge nearby corners and split nearby edges so that
+/// outlines meant to meet do so exactly.
+struct Alignment {
+    kept: Vec<Point>,
+    merged: BTreeMap<Point, Point>,
+}
+
+impl Alignment {
+    fn new(slabs: &[Shapes]) -> Self {
+        let mut corners: Vec<Point> = slabs.iter().flatten().flatten().flatten().copied().collect();
+        corners.sort_unstable_by_key(|p| (p.x, p.y));
+        corners.dedup();
+        let tolerance2 = i64::from(ALIGN_UM) * i64::from(ALIGN_UM);
+        let mut kept: Vec<Point> = Vec::new();
+        let mut merged = BTreeMap::new();
+        // A corner goes to the first kept corner near it, in order of x.
+        for c in corners {
+            let near =
+                corners_between(&kept, c.x - ALIGN_UM, c.x).iter().copied().find(|&k| distance2(k, c) <= tolerance2);
+            match near {
+                Some(k) => {
+                    merged.insert(c, k);
+                }
+                None => kept.push(c),
             }
-            None => kept.push(c),
         }
+        Self { kept, merged }
     }
-    kept.sort_unstable_by_key(|p| (p.x, p.y));
-    slabs
-        .iter()
-        .map(|shapes| {
-            let aligned: Shapes = shapes
-                .iter()
-                .map(|shape| shape.iter().map(|contour| align_contour(contour, &merged, &kept)).collect())
-                .collect();
-            clean(&aligned)
-        })
-        .collect()
+
+    fn point(&self, point: Point) -> Point {
+        self.merged.get(&point).copied().unwrap_or(point)
+    }
+
+    fn shapes(&self, shapes: &Shapes) -> Shapes {
+        let aligned = shapes
+            .iter()
+            .map(|shape| shape.iter().map(|contour| align_contour(contour, &self.merged, &self.kept)).collect())
+            .collect();
+        clean(&aligned)
+    }
 }
 
 /// The first cross-section whose boundaries meet at a point after alignment.
 /// Extruding that section would make an edge shared by more than two walls.
 pub(crate) fn first_pinched_section(sections: &[Shapes]) -> Option<usize> {
-    align(sections).iter().position(|shapes| {
+    let alignment = Alignment::new(sections);
+    sections.iter().map(|shapes| alignment.shapes(shapes)).position(|shapes| {
         let mut seen = BTreeSet::new();
         shapes.iter().flatten().flatten().any(|&point| !seen.insert(point))
     })
@@ -562,7 +606,9 @@ mod tests {
         let below = vec![vec![rectangle(0, 0, 10_000, 10_000)]];
         let above =
             vec![vec![vec![Point::new(2, 2), Point::new(5000, 2), Point::new(5000, 5000), Point::new(0, 5000)]]];
-        let aligned = align(&[below.clone(), above]);
+        let sections = [below.clone(), above];
+        let alignment = Alignment::new(&sections);
+        let aligned = sections.map(|section| alignment.shapes(&section));
         // The near corners become one; the corner near the edge joins the edge, so both
         // outlines pass through the very same point.
         assert!(aligned[1][0][0].contains(&Point::new(0, 0)), "{:?}", aligned[1]);

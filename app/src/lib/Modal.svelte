@@ -12,6 +12,13 @@
   let heading: HTMLHeadingElement | undefined = $state();
   const id = $props.id();
 
+  function close(): void {
+    if (busy) return;
+    // Close while the dialog is still connected so the browser restores focus.
+    dialog?.close();
+    dismiss();
+  }
+
   $effect(() => {
     const node = dialog;
     if (!node) return;
@@ -32,7 +39,7 @@
       else startedOutside.delete(event.pointerId);
     };
     const up = (event: PointerEvent): void => {
-      if (startedOutside.delete(event.pointerId) && outside(event) && !busy) dismiss();
+      if (startedOutside.delete(event.pointerId) && outside(event)) close();
     };
     const cancel = (event: PointerEvent): void => {
       startedOutside.delete(event.pointerId);
@@ -61,7 +68,7 @@
   aria-busy={busy}
   oncancel={(event) => {
     event.preventDefault();
-    if (!busy) dismiss();
+    close();
   }}
 >
   <header>
@@ -71,7 +78,7 @@
       class="icon-button"
       aria-label={text.workspace.close}
       disabled={busy}
-      onclick={dismiss}
+      onclick={close}
     >
       <span aria-hidden="true">×</span>
     </button>

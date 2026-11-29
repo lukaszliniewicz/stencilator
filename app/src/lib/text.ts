@@ -31,7 +31,7 @@ export const text = {
   privacy: 'Everything happens in this browser. Nothing is uploaded.',
   engine: (version: string) => `Engine ${version}`,
 
-  theme: { label: 'Theme', light: 'Light', dark: 'Dark', auto: 'Auto' },
+  theme: { label: 'Theme', light: 'Light', dark: 'Dark', auto: 'System' },
 
   picture: {
     heading: 'Picture',
@@ -179,9 +179,10 @@ export const text = {
     newProject: 'New project',
     recent: 'Recent projects',
     projects: 'Projects in this browser',
-    projectActions: 'Project actions',
+    current: 'Current project',
     search: 'Find a project by name',
     noProjects: 'No saved projects here yet.',
+    temporarySample: 'This sample is temporary until you keep it or make an edit.',
     noMatches: 'No projects match that name.',
     chooserTitle: 'What are you making?',
     chooserBody:
@@ -430,7 +431,6 @@ export const text = {
     frame:
       'The off-centre key seats every plate facing the same way. Keep the frame in place as you change plates.',
     web: 'The line between tile openings is the material holding the stencil together. Check it is wide enough to print.',
-    tileDetails: 'Tile openings & lines',
     plateDetails: 'Plate & registration',
     finishDetails: 'Detail & finishing',
     chartDetails: 'Chart resolution',
@@ -545,9 +545,24 @@ export const text = {
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
     width: 'Width (mm)',
     clearance: 'Above work (mm)',
-    beamSettings: 'Beam settings',
+    beamSettings: 'Raised bridge defaults',
     beam: 'Thickness (mm)',
     warn: 'Warn beyond (mm)',
+    roof: 'Roof profile',
+    roofs: { flat: 'Flat beam', triangular: 'Triangular', teardrop: 'Teardrop' },
+    roofNote:
+      'Triangular and teardrop roofs slope up from both feet so there is no horizontal span over the opening. They make the bridge taller.',
+    footprint: 'Solid feet · dashed beam above',
+    clickBridge: 'Select a bridge to edit it.',
+    dimensions: 'Bridge dimensions',
+    applyThis: 'Apply to this bridge',
+    applyAll: 'Apply to all raised bridges',
+    allHelp:
+      'Applies these dimensions to every raised bridge in the project, including future suggestions.',
+    useDefaults: 'Use project dimensions',
+    dimensionRange:
+      'Use a width of 0.6–5 mm and a thickness of 0.4–5 mm. Clearance must be 0.4–30 mm and at least 0.2 mm above the top of the plate.',
+    coordinates: 'Enter end coordinates',
     onPlate: (paint: number) => `Supports on plate ${num(paint + 1)}`,
     item: (i: number, raised: boolean) => `${num(i + 1)} · ${raised ? 'Connector' : 'Flat bridge'}`,
     span: (value: number) => `${num(value, 2)} mm span`,
@@ -559,7 +574,7 @@ export const text = {
     discardRemoval: 'Discard old removal',
     restore: 'Restore suggestions',
     placement:
-      'Click two ends in Top view, or enter their positions from the bottom-left of the plate.',
+      'Place both ends on the plate. Each outlined foot must fit entirely on solid material.',
     placing: (end: number) => `Place end ${num(end + 1)} on solid material`,
     placed: 'Adjust the ends or choose Apply support to check their positions.',
     coordinate: (end: number, axis: 'X' | 'Y') => `End ${num(end + 1)} ${axis} (mm)`,
@@ -573,6 +588,7 @@ export const text = {
       landings: 'Each end needs room for its full landing on solid material.',
       span: 'The support must cross one opening between two separate pieces of the plate.',
       conflict: 'This support would touch another manual support.',
+      clearance: 'Leave at least 0.2 mm between the bridge clearance and the top of the plate.',
       suggestion:
         'This saved removal no longer matches a suggested support. Review the new suggestions.'
     },

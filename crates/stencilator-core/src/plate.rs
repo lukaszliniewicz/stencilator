@@ -17,7 +17,10 @@ use serde::{Serialize, Serializer};
 mod finishing;
 mod supports;
 pub use finishing::{FinishSettings, Mark, MarkReport};
-pub use supports::{Ends, MAX_SUPPORT_EDITS, RaisedSettings, SupportDrawing, SupportEdit, SupportIssue, SupportKind};
+pub use supports::{
+    Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
+    SupportKind,
+};
 
 use crate::Error;
 use crate::artwork::LabelMap;
@@ -27,7 +30,7 @@ use crate::geometry::{
     BedFit, Corners, Point, Shape, Shapes, UM_PER_MM, area_mm2, bed_fit, bounds, difference, mm, offset, rectangle,
     svg_path, translate, um, union,
 };
-use crate::mesh::{Mesh, mesh_slabs};
+use crate::mesh::{Mesh, mesh_attached};
 use crate::ral;
 use crate::registration::{FRAME_FILE, FRAME_NAME, Frame, Registration};
 use crate::stencil::{RECOMMENDED_MIN_WEB_MM, check_thickness, encode_stl};
@@ -437,6 +440,7 @@ impl Plate {
                 self.colour,
                 &settings.support_edits,
                 0,
+                um(settings.thickness_mm),
             );
             self.add_flat_bridges(outline)
         });
@@ -450,6 +454,7 @@ impl Plate {
                 self.colour,
                 &settings.support_edits,
                 um(settings.finish.chamfer_mm),
+                um(settings.thickness_mm),
             );
         }
         Ok(())
@@ -478,7 +483,21 @@ impl Plate {
 
     /// Check two new ends against the current plate, ignoring the edited support itself.
     pub fn support_issue(&self, ends: Ends, edit: Option<usize>) -> Option<SupportIssue> {
-        self.supports.issue(&self.surface(), ends, edit)
+        self.support_issue_with(ends, edit, None).ok().flatten()
+    }
+
+    /// Check new ends and optional local dimensions against this plate.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Settings`] if a proposed dimension is out of range.
+    pub fn support_issue_with(
+        &self,
+        ends: Ends,
+        edit: Option<usize>,
+        raised: Option<RaisedOverrides>,
+    ) -> Result<Option<SupportIssue>, Error> {
+        self.supports.issue(&self.surface(), ends, edit, raised)
     }
 
     /// The name, such as `plate-03-c02f34`: the paint's number counted from 1, padded so
@@ -504,8 +523,8 @@ impl Plate {
         check_thickness(thickness_mm)?;
         let thickness = um(thickness_mm);
         let mut slabs = self.finish.slabs(&self.solid, thickness)?;
-        self.supports.extend_slabs(&mut slabs, thickness)?;
-        mesh_slabs(&slabs)
+        let roofs = self.supports.extend_slabs(&mut slabs, thickness)?;
+        mesh_attached(&slabs, &roofs)
     }
 
     /// The plate as binary STL in millimetres.
@@ -959,6 +978,7 @@ mod tests {
                 kind: SupportKind::Raised,
                 original: Some(support.ends),
                 ends: (i == 0).then_some(ends),
+                raised: None,
             })
             .collect();
         let moved = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
@@ -998,6 +1018,7 @@ mod tests {
                 kind: SupportKind::Raised,
                 original: None,
                 ends: Some([[12_000, 15_000], [69_900, 15_000]]),
+                raised: None,
             }],
             ..PlateSettings::default()
         };
@@ -1012,6 +1033,50 @@ mod tests {
         let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
         assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
         assert_eq!(mesh.max_mm[2], 13.0);
+    }
+
+    #[test]
+    fn shaped_roofs_close_diagonal_connectors_at_the_reported_height() {
+        let art = map(120, 120, |x, y| {
+            (10..110).contains(&x) && (10..110).contains(&y) && !((40..80).contains(&x) && (40..80).contains(&y))
+        });
+        let ends = [[8_000, 13_500], [15_000, 15_000]];
+        let mut settings =
+            PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..PlateSettings::default() };
+        let plain = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
+        let openings = plain.openings.clone();
+        let mut previous_height = 0.0;
+        for roof in [RoofProfile::Triangular, RoofProfile::Teardrop] {
+            let raised = RaisedOverrides {
+                width_mm: Some(0.901),
+                clearance_mm: Some(5.3),
+                beam_mm: Some(0.7),
+                roof: Some(roof),
+            };
+            assert_eq!(plain.support_issue_with(ends, None, Some(raised)).unwrap(), None);
+            settings.support_edits = vec![SupportEdit {
+                paint: Colour(INK),
+                kind: SupportKind::Raised,
+                original: None,
+                ends: Some(ends),
+                raised: Some(raised),
+            }];
+            let plate = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
+            let (report, problems) = inspect_plate(plate, &settings).unwrap();
+            let drawing = plate_drawing(plate, &problems);
+            let support = drawing.supports.iter().find(|s| s.edit == Some(0)).unwrap();
+            assert_eq!(support.issue, None);
+            assert_eq!(support.feet_path.matches('M').count(), 2);
+            assert_eq!(support.raised.unwrap().width_mm.to_bits(), 0.901f64.to_bits());
+            assert_eq!(support.span_mm.to_bits(), 0.0f64.to_bits());
+            assert_eq!(plate.openings, openings);
+            let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
+            assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+            let height = report.height_with_supports_mm.unwrap();
+            assert!((mesh.max_mm[2] - height).abs() < 1e-9);
+            assert!(height > previous_height);
+            previous_height = height;
+        }
     }
 
     #[test]

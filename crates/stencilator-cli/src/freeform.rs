@@ -3,15 +3,15 @@
 
 use std::path::{Path, PathBuf};
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde_json::{Value, json};
 use stencilator_core::artwork::{LabelMap, label_drawing, label_picture};
 use stencilator_core::colour::Rgb;
 use stencilator_core::drawing::{parse_svg, text_drawing};
 use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
-    Mark, Plate, PlateReport, RaisedSettings, Spot, SupportKind, build_plates, check_plate, plate_files, plates_3mf,
-    registration_frame, reports_json,
+    Mark, Plate, PlateReport, RaisedSettings, RoofProfile, Spot, SupportKind, build_plates, check_plate, plate_files,
+    plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
 use stencilator_core::registration::{Frame, FrameReport};
@@ -25,6 +25,13 @@ const LISTED: usize = 3;
 
 /// Below this share of a paint's area traced, detail is being lost.
 const TRACED_ENOUGH: f64 = 0.95;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ConnectorRoof {
+    Flat,
+    Triangular,
+    Teardrop,
+}
 
 #[derive(Args)]
 pub(crate) struct FreeformArgs {
@@ -104,6 +111,9 @@ pub(crate) struct FreeformArgs {
     /// Thickness of a raised beam [default: 1]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     beam_thickness: Option<f64>,
+    /// Ceiling profile above a raised connector's clearance.
+    #[arg(long, value_enum, help_heading = "Plates")]
+    connector_roof: Option<ConnectorRoof>,
     /// Warn about free spans longer than this [default: 40]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     warn_span: Option<f64>,
@@ -274,11 +284,18 @@ impl FreeformArgs {
             }
         }
         let dimensions = [self.connector_clearance, self.beam_thickness, self.warn_span];
-        if dimensions.iter().any(Option::is_some) {
+        if dimensions.iter().any(Option::is_some) || self.connector_roof.is_some() {
             let raised = f.raised_connectors.as_mut().ok_or("Add --raised-connectors to set beam dimensions.")?;
             raised.clearance_mm = self.connector_clearance.unwrap_or(raised.clearance_mm);
             raised.beam_mm = self.beam_thickness.unwrap_or(raised.beam_mm);
             raised.warn_mm = self.warn_span.unwrap_or(raised.warn_mm);
+            if let Some(roof) = self.connector_roof {
+                raised.roof = match roof {
+                    ConnectorRoof::Flat => RoofProfile::Flat,
+                    ConnectorRoof::Triangular => RoofProfile::Triangular,
+                    ConnectorRoof::Teardrop => RoofProfile::Teardrop,
+                };
+            }
         }
         Ok(())
     }

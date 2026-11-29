@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import type { SupportDrawing } from '../engine/client';
   import NumberField from './NumberField.svelte';
   import Segmented from './Segmented.svelte';
   import type { Settings } from './settings';
@@ -9,18 +7,16 @@
 
   let { bench, placeSupport }: { bench: Workbench; placeSupport: () => void } = $props();
   const words = text.supports;
-  const ends = [0, 1] as const;
   const choices = (['none', 'flat', 'raised'] as const).map((value) => ({
     value,
     label: words.kinds[value]
   }));
-  let coordinates: HTMLDivElement | undefined = $state();
+  const roofs = ['flat', 'triangular', 'teardrop'] as const;
   const kind = $derived(bench.supportKind);
   const raised = $derived(kind === 'raised');
   const plate = $derived(bench.selectedPlate);
-  const selected = $derived(bench.selectedSupport);
-  const draft = $derived(bench.supportDraft);
   const supports = $derived(bench.drawing?.supports ?? []);
+  const editing = $derived(!!bench.supportDraft || bench.checkingSupport);
   const hasEdits = $derived(
     bench.settings.supportEdits.some((edit) => edit.paint === plate?.colour && edit.kind === kind)
   );
@@ -30,26 +26,10 @@
     ).length
   );
   const set =
-    (
-      key: keyof Pick<
-        Settings,
-        'connectorWidthMm' | 'connectorClearanceMm' | 'bridgeWidthMm' | 'beamMm' | 'warnSpanMm'
-      >
-    ) =>
-    (value: number): void => {
+    <K extends keyof Settings>(key: K) =>
+    (value: Settings[K]): void => {
       bench.change(key, value);
     };
-
-  async function edit(event: MouseEvent, support?: SupportDrawing): Promise<void> {
-    bench.editSupport(support);
-    if (!bench.supportDraft) return;
-    if (event.detail > 0) {
-      placeSupport();
-      return;
-    }
-    await tick();
-    coordinates?.querySelector('input')?.focus();
-  }
 </script>
 
 <Segmented
@@ -61,33 +41,22 @@
 />
 {#if kind !== 'none'}
   <p class="note">{words.note}</p>
-  <div class="fields">
-    {#if raised}
-      <NumberField
-        label={words.width}
-        value={bench.settings.connectorWidthMm}
-        step={0.1}
-        onchange={set('connectorWidthMm')}
-      />
-      <NumberField
-        label={words.clearance}
-        value={bench.settings.connectorClearanceMm}
-        step={0.1}
-        onchange={set('connectorClearanceMm')}
-      />
-    {:else}
-      <NumberField
-        label={words.width}
-        value={bench.settings.bridgeWidthMm}
-        step={0.1}
-        onchange={set('bridgeWidthMm')}
-      />
-    {/if}
-  </div>
   {#if raised}
     <details>
       <summary>{words.beamSettings}</summary>
       <div class="fields">
+        <NumberField
+          label={words.width}
+          value={bench.settings.connectorWidthMm}
+          step={0.1}
+          onchange={set('connectorWidthMm')}
+        />
+        <NumberField
+          label={words.clearance}
+          value={bench.settings.connectorClearanceMm}
+          step={0.1}
+          onchange={set('connectorClearanceMm')}
+        />
         <NumberField
           label={words.beam}
           value={bench.settings.beamMm}
@@ -99,9 +68,29 @@
           value={bench.settings.warnSpanMm}
           onchange={set('warnSpanMm')}
         />
+        <label class="roof">
+          <span class="label">{words.roof}</span>
+          <select
+            class="field-input"
+            value={bench.settings.connectorRoof}
+            onchange={(event) => {
+              bench.change('connectorRoof', event.currentTarget.value as Settings['connectorRoof']);
+            }}
+          >
+            {#each roofs as roof (roof)}<option value={roof}>{words.roofs[roof]}</option>{/each}
+          </select>
+        </label>
       </div>
+      {#if bench.settings.connectorRoof !== 'flat'}<p class="note">{words.roofNote}</p>{/if}
     </details>
     <p class="note">{words.trial}</p>
+  {:else}
+    <NumberField
+      label={words.width}
+      value={bench.settings.bridgeWidthMm}
+      step={0.1}
+      onchange={set('bridgeWidthMm')}
+    />
   {/if}
   {#if bench.current && missingPaintEdits}
     <p class="notice">{words.missingPaints(missingPaintEdits)}</p>
@@ -110,16 +99,17 @@
     <div class="editor">
       <h3 class="label">{words.onPlate(plate.paint)}</h3>
       {#if supports.length}
-        <ul>
+        <ul class="quiet-scroll">
           {#each supports as support, i (support)}
             <li>
               <button
                 type="button"
                 class="support"
-                disabled={!bench.ready || !!draft}
-                aria-pressed={selected === support}
+                disabled={!bench.ready || editing}
+                aria-haspopup="dialog"
                 onclick={() => {
                   bench.selectSupport(support);
+                  placeSupport();
                 }}
               >
                 <strong>{words.item(i, raised)}</strong>
@@ -128,7 +118,9 @@
                     ? words.oldRemoval
                     : support.issue
                       ? words.unplaced(1)
-                      : words.span(support.span_mm)}
+                      : support.raised?.roof
+                        ? words.roofs[support.raised.roof]
+                        : words.span(support.span_mm)}
                 </span>
               </button>
             </li>
@@ -137,91 +129,29 @@
       {:else if bench.drawing}
         <p class="note">{words.none}</p>
       {/if}
-      {#if draft}
-        <p class="note">{words.placement}</p>
-        <div class="fields" bind:this={coordinates}>
-          {#each ends as end (end)}
-            <NumberField
-              label={words.coordinate(end, 'X')}
-              value={draft.ends[end][0] / 1000}
-              step={0.1}
-              disabled={bench.checkingSupport}
-              onchange={(value: number) => {
-                bench.setSupportCoordinate(end, 0, value);
-              }}
-            />
-            <NumberField
-              label={words.coordinate(end, 'Y')}
-              value={draft.ends[end][1] / 1000}
-              step={0.1}
-              disabled={bench.checkingSupport}
-              onchange={(value: number) => {
-                bench.setSupportCoordinate(end, 1, value);
-              }}
-            />
-          {/each}
-        </div>
-        <div class="actions">
+      <div class="button-row">
+        <button
+          type="button"
+          class="button primary"
+          disabled={!bench.ready || editing}
+          onclick={() => {
+            bench.editSupport();
+            placeSupport();
+          }}
+        >
+          {words.add}
+        </button>
+        {#if hasEdits}
           <button
             type="button"
-            class="button primary"
-            disabled={bench.checkingSupport || !bench.ready}
-            onclick={bench.applySupport}
+            class="button"
+            disabled={!bench.ready || editing}
+            onclick={bench.restoreSupports}
           >
-            {bench.checkingSupport ? words.checking : words.apply}
+            {words.restore}
           </button>
-          <button type="button" class="button" onclick={bench.cancelSupport}>{words.cancel}</button>
-        </div>
-      {:else}
-        {#if selected}
-          <div class="actions">
-            {#if selected.issue !== 'suggestion'}
-              <button
-                type="button"
-                class="button"
-                disabled={!bench.ready}
-                onclick={(event) => void edit(event, selected)}
-              >
-                {words.move}
-              </button>
-            {/if}
-            <button
-              type="button"
-              class="button"
-              disabled={!bench.ready}
-              onclick={() => {
-                bench.removeSupport(selected);
-              }}
-            >
-              {selected.issue === 'suggestion' ? words.discardRemoval : words.remove}
-            </button>
-          </div>
-          {#if selected.issue}<p class="notice">{words.issues[selected.issue]}</p>{/if}
         {/if}
-        <div class="actions">
-          <button
-            type="button"
-            class="button primary"
-            disabled={!bench.ready}
-            onclick={(event) => void edit(event)}
-          >
-            {words.add}
-          </button>
-          {#if hasEdits}
-            <button
-              type="button"
-              class="button"
-              disabled={!bench.ready}
-              onclick={bench.restoreSupports}
-            >
-              {words.restore}
-            </button>
-          {/if}
-        </div>
-      {/if}
-      {#if bench.supportProblem}
-        <p class="notice" role="alert">{bench.supportProblem}</p>
-      {/if}
+      </div>
     </div>
   {/if}
 {/if}
@@ -231,7 +161,7 @@
     border-top: 1px solid var(--line);
     padding-top: 12px;
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
 
   .fields {
@@ -241,13 +171,20 @@
     align-items: end;
   }
 
+  .roof {
+    display: grid;
+    grid-column: span 2;
+    gap: 6px;
+  }
+
   summary {
     cursor: pointer;
     font-size: 13px;
   }
 
-  details[open] .fields {
-    margin-top: 10px;
+  details[open] .fields,
+  details[open] .note {
+    margin-top: 8px;
   }
 
   ul {
@@ -274,19 +211,13 @@
     font-size: 12px;
   }
 
-  .support[aria-pressed='true'] {
+  .support:hover:not(:disabled) {
     background: var(--tint);
     border-color: var(--tint-line);
   }
 
   .invalid {
     color: var(--warn-text);
-  }
-
-  .actions {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
   }
 
   .button {

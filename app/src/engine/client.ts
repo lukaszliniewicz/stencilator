@@ -16,6 +16,7 @@ import type {
   PlateDrawing,
   ProjectMode,
   ProjectSettings,
+  RaisedOverrides,
   Replies,
   Reply,
   RequestOf,
@@ -50,7 +51,10 @@ export type {
   ProjectFont,
   ProjectMode,
   ProjectSettings,
+  RaisedDimensions,
+  RaisedOverrides,
   RasterPreview,
+  RoofProfile,
   Sizing,
   SourceInfo,
   SupportDrawing,
@@ -156,9 +160,10 @@ export class Engine {
   supportIssue(
     index: number,
     ends: Ends,
-    edit: number | undefined
+    edit: number | undefined,
+    raised?: RaisedOverrides
   ): Promise<SupportIssue | undefined> {
-    return this.#call({ kind: 'supportIssue', index, ends, edit });
+    return this.#call({ kind: 'supportIssue', index, ends, edit, ...(raised ? { raised } : {}) });
   }
 
   paintPaths(): Promise<Coat[]> {

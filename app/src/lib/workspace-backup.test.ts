@@ -1115,9 +1115,9 @@ describe('workspace backups', () => {
   });
 
   it('reserves enough room for a restored record when its revision gains a digit', () => {
-    // This ASCII name fits the 160 MiB reserve with a one-digit revision at its
-    // current metadata size. It exceeds the limit when the revision becomes 10.
-    const name = 'p'.repeat(55_923_671);
+    // With the current default preferences, this ASCII name fits the 160 MiB
+    // budget only if the one-digit revision has no room to grow.
+    const name = 'p'.repeat(55_923_663);
     const snapshot: WorkspaceSnapshot = {
       revision: 9,
       projects: [],

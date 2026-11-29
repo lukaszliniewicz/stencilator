@@ -339,7 +339,12 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
     assert_eq!(project.freeform.finish.mark, stencilator_core::plate::Mark::Number);
     assert_eq!(
         project.freeform.raised_connectors.unwrap(),
-        stencilator_core::plate::RaisedSettings { width_mm: 1.4, clearance_mm: 4.2, beam_mm: 1.2, warn_mm: 40.0 }
+        stencilator_core::plate::RaisedSettings {
+            width_mm: 1.4,
+            clearance_mm: 4.2,
+            beam_mm: 1.2,
+            ..stencilator_core::plate::RaisedSettings::default()
+        }
     );
 }
 

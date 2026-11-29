@@ -8,7 +8,7 @@ use crate::Error;
 use crate::bridges::suggestions;
 use crate::colour::Rgb;
 use crate::geometry::{Corners, Point, Shape, Shapes, bounds, difference, intersection, mm, offset, svg_path, um};
-use crate::mesh::{ALIGN_UM, Slab};
+use crate::mesh::{ALIGN_UM, Attachment, Slab};
 use crate::project::Colour;
 
 /// Maximum number of manually edited supports in a project.
@@ -16,6 +16,27 @@ pub const MAX_SUPPORT_EDITS: usize = 512;
 const STEP: i32 = 200;
 const SHORT_SPAN: i32 = 30_000;
 const MAX_REACH: i32 = 8_000;
+
+/// The shape above a raised connector's clearance, along its span.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum RoofProfile {
+    /// A flat beam, with stepped shoulders on long spans.
+    #[default]
+    Flat,
+    /// Two 45-degree slopes meeting at the middle.
+    Triangular,
+    /// Rounded shoulders leading into a 45-degree peak.
+    Teardrop,
+}
+
+impl RoofProfile {
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's field predicate takes a reference")]
+    pub(crate) fn is_flat(&self) -> bool {
+        *self == Self::Flat
+    }
+}
 
 /// Settings for raised connectors. All dimensions are trial settings.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -26,15 +47,18 @@ pub struct RaisedSettings {
     pub width_mm: f64,
     /// Minimum clearance below the beam, from the work face at z = 0.
     pub clearance_mm: f64,
-    /// Vertical thickness of the beam, above the clearance and any steps.
+    /// Vertical thickness of the beam or roof.
     pub beam_mm: f64,
     /// Report free spans longer than this.
     pub warn_mm: f64,
+    /// Shape of the ceiling across the opening.
+    #[serde(skip_serializing_if = "RoofProfile::is_flat")]
+    pub roof: RoofProfile,
 }
 
 impl Default for RaisedSettings {
     fn default() -> Self {
-        Self { width_mm: 1.2, clearance_mm: 4.0, beam_mm: 1.0, warn_mm: 40.0 }
+        Self { width_mm: 1.2, clearance_mm: 4.0, beam_mm: 1.0, warn_mm: 40.0, roof: RoofProfile::Flat }
     }
 }
 
@@ -63,6 +87,37 @@ impl RaisedSettings {
     }
 }
 
+/// Local dimensions for one raised connector. Omitted values follow the project settings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct RaisedOverrides {
+    /// Width of the beam and feet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_mm: Option<f64>,
+    /// Minimum clearance from the work face.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearance_mm: Option<f64>,
+    /// Vertical thickness of the beam or roof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam_mm: Option<f64>,
+    /// Shape of the ceiling across the opening.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roof: Option<RoofProfile>,
+}
+
+impl RaisedOverrides {
+    fn apply(self, base: RaisedSettings) -> RaisedSettings {
+        RaisedSettings {
+            width_mm: self.width_mm.unwrap_or(base.width_mm),
+            clearance_mm: self.clearance_mm.unwrap_or(base.clearance_mm),
+            beam_mm: self.beam_mm.unwrap_or(base.beam_mm),
+            roof: self.roof.unwrap_or(base.roof),
+            ..base
+        }
+    }
+}
+
 /// Supports for one way of printing and painting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
@@ -78,7 +133,7 @@ pub enum SupportKind {
 pub type Ends = [[i32; 2]; 2];
 
 /// Remove or move a suggestion at these exact ends, or add a new support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
 pub struct SupportEdit {
     /// Source paint, independent of the coat order and of any RAL match.
@@ -91,6 +146,9 @@ pub struct SupportEdit {
     /// The edited ends, if any. A removal has only the original ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Ends>,
+    /// Dimensions that this raised connector does not inherit from the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised: Option<RaisedOverrides>,
 }
 
 pub(super) fn check_edits(edits: &[SupportEdit]) -> Result<(), Error> {
@@ -104,6 +162,12 @@ pub(super) fn check_edits(edits: &[SupportEdit]) -> Result<(), Error> {
         if edit.original.into_iter().chain(edit.ends).flatten().flatten().any(|v| !(-(1 << 30)..=1 << 30).contains(&v))
         {
             return Err(Error::Settings("A support coordinate is too far from the plate.".to_owned()));
+        }
+        if let Some(raised) = edit.raised {
+            if edit.kind != SupportKind::Raised || edit.ends.is_none() {
+                return Err(Error::Settings("Only a placed raised connector can have its own dimensions.".to_owned()));
+            }
+            raised.apply(RaisedSettings::default()).check()?;
         }
     }
     Ok(())
@@ -119,6 +183,8 @@ pub enum SupportIssue {
     Span,
     /// The support would meet another manual support.
     Conflict,
+    /// The connector needs room above the top of the plate.
+    Clearance,
     /// The saved removal no longer matches an automatic suggestion.
     Suggestion,
 }
@@ -130,6 +196,7 @@ impl SupportIssue {
             Self::Landings => "landings",
             Self::Span => "span",
             Self::Conflict => "conflict",
+            Self::Clearance => "clearance",
             Self::Suggestion => "suggestion",
         }
     }
@@ -149,20 +216,27 @@ impl Beam {
         Self { ends, length, width }
     }
 
-    fn section(self, from: f64, to: f64) -> Shape {
+    #[allow(clippy::cast_possible_truncation, reason = "the ends were checked against the plate's bounds")]
+    fn point(self, along: f64, across: f64) -> Point {
         let [[x0, y0], [x1, y1]] = self.ends;
         let ux = (f64::from(x1) - f64::from(x0)) / self.length;
         let uy = (f64::from(y1) - f64::from(y0)) / self.length;
+        Point::new(
+            (f64::from(x0) + ux * along - uy * across).round_ties_even() as i32,
+            (f64::from(y0) + uy * along + ux * across).round_ties_even() as i32,
+        )
+    }
+
+    fn sides(self, along: f64) -> [Point; 2] {
         let half = f64::from(self.width / 2);
         let other = f64::from(self.width) - half;
-        #[allow(clippy::cast_possible_truncation, reason = "the ends were checked against the plate's bounds")]
-        let point = |along: f64, across: f64| {
-            Point::new(
-                (f64::from(x0) + ux * along - uy * across).round_ties_even() as i32,
-                (f64::from(y0) + uy * along + ux * across).round_ties_even() as i32,
-            )
-        };
-        vec![vec![point(from, -half), point(to, -half), point(to, other), point(from, other)]]
+        [self.point(along, -half), self.point(along, other)]
+    }
+
+    fn section(self, from: f64, to: f64) -> Shape {
+        let [a, d] = self.sides(from);
+        let [b, c] = self.sides(to);
+        vec![vec![a, b, c, d]]
     }
 
     fn outline(self) -> Shape {
@@ -188,6 +262,17 @@ struct Placed {
     pieces: [usize; 2],
     gap: i32,
     edit: Option<usize>,
+    raised: Option<RaisedSettings>,
+}
+
+impl Placed {
+    fn free_span(&self) -> i32 {
+        match self.raised.map(|raised| raised.roof) {
+            None => self.gap,
+            Some(RoofProfile::Flat) => self.gap - 2 * reach(self.gap),
+            Some(_) => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,6 +280,7 @@ struct Unplaced {
     ends: Ends,
     edit: usize,
     issue: SupportIssue,
+    raised: Option<RaisedSettings>,
 }
 
 /// A suggested or manually edited support in the top view.
@@ -204,6 +290,9 @@ pub struct SupportDrawing {
     pub ends: Ends,
     /// The projected beam or bridge, as a path in millimetres with y down.
     pub path: String,
+    /// The two footprints where the feet meet the plate, in the same coordinates.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub feet_path: String,
     /// The free span of the beam, or the gap crossed by a flat bridge.
     pub span_mm: f64,
     /// Where the edit is stored in the project, if this is a manual support.
@@ -212,6 +301,9 @@ pub struct SupportDrawing {
     /// Why the support was left out of the plate, if it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue: Option<SupportIssue>,
+    /// Effective dimensions for a raised connector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raised: Option<RaisedSettings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -227,6 +319,16 @@ impl Spec {
 
     fn landing(self) -> i32 {
         if self.raised.is_some() { self.width } else { self.width / 2 }
+    }
+
+    fn customised(self, raised: Option<RaisedOverrides>) -> Self {
+        match (self.raised, raised) {
+            (Some(base), Some(overrides)) => {
+                let raised = overrides.apply(base);
+                Self { width: um(raised.width_mm), raised: Some(raised) }
+            }
+            _ => self,
+        }
     }
 }
 
@@ -281,6 +383,7 @@ fn padded(shape: Shape) -> Shapes {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Supports {
     spec: Option<Spec>,
+    thickness: i32,
     placed: Vec<Placed>,
     unplaced: Vec<Unplaced>,
     pub(super) loose: Vec<usize>,
@@ -288,16 +391,24 @@ pub(super) struct Supports {
 }
 
 impl Supports {
-    pub(super) fn build(spec: Spec, surface: &Surface<'_>, paint: Rgb, edits: &[SupportEdit], chamfer: i32) -> Self {
-        let mut supports = Self { spec: Some(spec), ..Self::default() };
+    pub(super) fn build(
+        spec: Spec,
+        surface: &Surface<'_>,
+        paint: Rgb,
+        edits: &[SupportEdit],
+        chamfer: i32,
+        thickness: i32,
+    ) -> Self {
+        let mut supports = Self { spec: Some(spec), thickness, ..Self::default() };
         let kind = spec.kind();
         let relevant: Vec<_> =
             edits.iter().enumerate().filter(|(_, edit)| edit.paint.0 == paint && edit.kind == kind).collect();
         for &(i, edit) in &relevant {
             let Some(ends) = edit.ends else { continue };
-            match supports.manual(spec, surface, ends, Some(i)) {
+            let local = spec.customised(edit.raised);
+            match supports.manual(local, surface, ends, Some(i)) {
                 Ok(placed) => supports.placed.push(placed),
-                Err(issue) => supports.unplaced.push(Unplaced { ends, edit: i, issue }),
+                Err(issue) => supports.unplaced.push(Unplaced { ends, edit: i, issue, raised: local.raised }),
             }
         }
 
@@ -311,22 +422,22 @@ impl Supports {
             if unmatched.remove(&ends) {
                 continue;
             }
-            let shape = bridge.shape();
+            let beam = Beam::new(ends, spec.width);
+            let shape = if spec.raised.is_some_and(|r| !r.roof.is_flat()) { beam.outline() } else { bridge.shape() };
             if manual.iter().any(|shape2| !intersection(&vec![shape.clone()], shape2).is_empty()) {
                 continue;
             }
-            let beam = Beam::new(ends, spec.width);
             if kind == SupportKind::Raised
                 && beam.feet(landing).into_iter().any(|foot| !difference(&vec![foot], surface.top).is_empty())
             {
                 continue;
             }
             let gap = if kind == SupportKind::Raised { beam.span(landing) } else { bridge.gap };
-            supports.placed.push(Placed { beam, shape, pieces: bridge.pieces, gap, edit: None });
+            supports.placed.push(Placed { beam, shape, pieces: bridge.pieces, gap, edit: None, raised: spec.raised });
         }
         for (edit, saved) in &relevant {
             if let Some(ends) = saved.original.filter(|ends| unmatched.contains(ends)) {
-                supports.unplaced.push(Unplaced { ends, edit: *edit, issue: SupportIssue::Suggestion });
+                supports.unplaced.push(Unplaced { ends, edit: *edit, issue: SupportIssue::Suggestion, raised: None });
             }
         }
         // Preserve the original flat-bridge report for existing projects.
@@ -345,6 +456,9 @@ impl Supports {
         ends: Ends,
         edit: Option<usize>,
     ) -> Result<Placed, SupportIssue> {
+        if spec.raised.is_some_and(|raised| raised.check_clearance(self.thickness).is_err()) {
+            return Err(SupportIssue::Clearance);
+        }
         let beam = Beam::new(ends, spec.width);
         let pieces = surface.check(beam, spec.landing())?;
         let shape = beam.outline();
@@ -357,11 +471,22 @@ impl Supports {
         {
             return Err(SupportIssue::Conflict);
         }
-        Ok(Placed { beam, shape, pieces, gap: beam.span(spec.landing()), edit })
+        Ok(Placed { beam, shape, pieces, gap: beam.span(spec.landing()), edit, raised: spec.raised })
     }
 
-    pub(super) fn issue(&self, surface: &Surface<'_>, ends: Ends, edit: Option<usize>) -> Option<SupportIssue> {
-        self.spec.and_then(|spec| self.manual(spec, surface, ends, edit).err())
+    pub(super) fn issue(
+        &self,
+        surface: &Surface<'_>,
+        ends: Ends,
+        edit: Option<usize>,
+        raised: Option<RaisedOverrides>,
+    ) -> Result<Option<SupportIssue>, Error> {
+        let Some(spec) = self.spec else { return Ok(None) };
+        let spec = spec.customised(raised);
+        if let Some(raised) = spec.raised {
+            raised.check()?;
+        }
+        Ok(self.manual(spec, surface, ends, edit).err())
     }
 
     fn check_pieces(&mut self, count: usize) {
@@ -421,12 +546,18 @@ impl Supports {
     }
 
     pub(super) fn long_spans(&self, warn: i32) -> usize {
-        self.placed.iter().filter(|p| free_span(p.gap) > warn).count()
+        self.placed.iter().filter(|p| p.free_span() > warn).count()
     }
 
     pub(super) fn height(&self) -> Option<i32> {
-        let raised = self.spec?.raised?;
-        self.placed.iter().map(|p| um(raised.clearance_mm) + reach(p.gap) + um(raised.beam_mm)).max()
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let raised = p.raised?;
+                let rise = if raised.roof.is_flat() { reach(p.gap) } else { peak(p.beam, raised.roof) };
+                Some(um(raised.clearance_mm) + rise + um(raised.beam_mm))
+            })
+            .max()
     }
 
     pub(super) fn drawing(&self, height: i32) -> Vec<SupportDrawing> {
@@ -435,33 +566,39 @@ impl Supports {
             .map(|p| SupportDrawing {
                 ends: p.beam.ends,
                 path: svg_path(std::slice::from_ref(&p.shape), height),
-                span_mm: mm(if self.spec.is_some_and(|s| s.raised.is_some()) { free_span(p.gap) } else { p.gap }),
+                feet_path: p.raised.map_or_else(String::new, |_| svg_path(&p.beam.feet(p.beam.width), height)),
+                span_mm: mm(p.free_span()),
                 edit: p.edit,
                 issue: None,
+                raised: p.raised,
             })
             .chain(self.unplaced.iter().map(|p| SupportDrawing {
                 ends: p.ends,
                 path: String::new(),
+                feet_path: String::new(),
                 span_mm: 0.0,
                 edit: Some(p.edit),
                 issue: Some(p.issue),
+                raised: p.raised,
             }))
             .collect()
     }
 
-    pub(super) fn extend_slabs(&self, slabs: &mut Vec<Slab>, thickness: i32) -> Result<(), Error> {
-        let Some(spec) = self.spec else { return Ok(()) };
-        let Some(raised) = spec.raised else { return Ok(()) };
-        if self.placed.is_empty() {
-            return Ok(());
-        }
-        raised.check_clearance(thickness)?;
-        let clearance = um(raised.clearance_mm);
-        let beam = um(raised.beam_mm);
-        let mut levels = vec![thickness, clearance];
+    pub(super) fn extend_slabs(&self, slabs: &mut Vec<Slab>, thickness: i32) -> Result<Vec<Attachment>, Error> {
+        let mut roofs = Vec::new();
+        let mut levels = vec![thickness];
         for p in &self.placed {
-            levels.extend((clearance..clearance + reach(p.gap)).step_by(STEP as usize));
-            levels.extend([clearance + reach(p.gap), clearance + reach(p.gap) + beam]);
+            let Some(raised) = p.raised else { continue };
+            raised.check_clearance(thickness)?;
+            let clearance = um(raised.clearance_mm);
+            let top = clearance + reach(p.gap);
+            levels.push(clearance);
+            if raised.roof.is_flat() {
+                levels.extend((clearance..top).step_by(STEP as usize));
+                levels.extend([top, top + um(raised.beam_mm)]);
+            } else {
+                roofs.push(roof(p.beam, raised));
+            }
         }
         levels.sort_unstable();
         levels.dedup();
@@ -469,19 +606,28 @@ impl Supports {
             let [z0, z1] = [z[0], z[1]];
             let mut shapes = Shapes::new();
             for p in &self.placed {
+                let Some(raised) = p.raised else { continue };
+                let clearance = um(raised.clearance_mm);
+                if !raised.roof.is_flat() {
+                    if z0 < clearance {
+                        shapes.extend(p.beam.feet(p.beam.width));
+                    }
+                    continue;
+                }
                 let top = clearance + reach(p.gap);
+                let beam = um(raised.beam_mm);
                 if (top..top + beam).contains(&z0) {
                     shapes.push(p.shape.clone());
                 } else if z0 < top {
                     // Another connector's beam may end partway through this
                     // one's step. Its feet still grow on the 0.2 mm grid.
                     let extension = if z0 < clearance { 0 } else { (z0 - clearance) / STEP * STEP + STEP };
-                    shapes.extend(p.beam.feet(spec.width + extension));
+                    shapes.extend(p.beam.feet(p.beam.width + extension));
                 }
             }
             slabs.push(Slab { z0, z1, shapes });
         }
-        Ok(())
+        Ok(roofs)
     }
 }
 
@@ -489,8 +635,62 @@ fn reach(gap: i32) -> i32 {
     ((gap - SHORT_SPAN).max(0) / (2 * STEP) * STEP).min(MAX_REACH)
 }
 
-fn free_span(gap: i32) -> i32 {
-    gap - 2 * reach(gap)
+// The two profiles close along the span, so every part of the inside edge
+// is supported by material to its side. The arc meets the slope at 45°.
+fn shoulder_radius(half_gap: f64, profile: RoofProfile) -> f64 {
+    if profile == RoofProfile::Teardrop && half_gap >= 100.0 { half_gap } else { 0.0 }
+}
+
+#[allow(clippy::cast_possible_truncation, reason = "the rise is bounded by the already checked plate diagonal")]
+fn peak(beam: Beam, profile: RoofProfile) -> i32 {
+    let half_gap = beam.length / 2.0 - f64::from(beam.width);
+    (half_gap + shoulder_radius(half_gap, profile) * (std::f64::consts::SQRT_2 - 1.0)).ceil() as i32
+}
+
+fn roof(beam: Beam, raised: RaisedSettings) -> Attachment {
+    let depth = f64::from(beam.width);
+    let clearance = um(raised.clearance_mm);
+    let thickness = um(raised.beam_mm);
+    let half_gap = beam.length / 2.0 - depth;
+    let radius = shoulder_radius(half_gap, raised.roof);
+    let mut left = vec![(0.0, clearance), (depth, clearance)];
+    if radius > 0.0 {
+        for step in 1..=4 {
+            let angle = f64::from(step) * std::f64::consts::FRAC_PI_4 / 4.0;
+            #[allow(clippy::cast_possible_truncation, reason = "the rise is bounded by the plate diagonal")]
+            let rise = (radius * libm::sin(angle)).round_ties_even() as i32;
+            left.push((depth + radius * (1.0 - libm::cos(angle)), clearance + rise));
+        }
+    }
+    let stations = left
+        .iter()
+        .copied()
+        .chain(std::iter::once((beam.length / 2.0, clearance + peak(beam, raised.roof))))
+        .chain(left.iter().rev().map(|&(x, z)| (beam.length - x, z)))
+        .map(|(x, z)| {
+            let [a, b] = beam.sides(x);
+            [[a.x, a.y, z], [b.x, b.y, z], [a.x, a.y, z + thickness], [b.x, b.y, z + thickness]]
+        })
+        .collect::<Vec<_>>();
+    let mut faces = Vec::new();
+    let mut quad = |a, b, c, d| faces.extend([[a, b, c], [a, c, d]]);
+    let last = stations.len() - 1;
+    let [lower_near, lower_far, upper_near, upper_far] = stations[0];
+    quad(lower_near, upper_near, upper_far, lower_far);
+    for (i, pair) in stations.windows(2).enumerate() {
+        let [lower_near, lower_far, upper_near, upper_far] = pair[0];
+        let [next_lower_near, next_lower_far, next_upper_near, next_upper_far] = pair[1];
+        quad(lower_near, next_lower_near, next_upper_near, upper_near);
+        quad(lower_far, upper_far, next_upper_far, next_lower_far);
+        quad(upper_near, next_upper_near, next_upper_far, upper_far);
+        // Leave both feet open to the vertical part that was meshed as slabs.
+        if i > 0 && i + 1 < last {
+            quad(lower_near, lower_far, next_lower_far, next_lower_near);
+        }
+    }
+    let [lower_near, lower_far, upper_near, upper_far] = stations[last];
+    quad(lower_near, lower_far, upper_far, upper_near);
+    Attachment { z: clearance, base: beam.feet(beam.width).into(), faces }
 }
 
 #[cfg(test)]
@@ -503,7 +703,7 @@ mod tests {
         let width = um(raised.width_mm);
         let placed = |y, gap| {
             let beam = Beam::new([[0, y], [2 * width + gap, y]], width);
-            Placed { beam, shape: beam.outline(), pieces: [0, 1], gap, edit: None }
+            Placed { beam, shape: beam.outline(), pieces: [0, 1], gap, edit: None, raised: Some(raised) }
         };
         let supports = Supports {
             spec: Some(Spec { width, raised: Some(raised) }),

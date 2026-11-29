@@ -10,6 +10,7 @@
     choosePreset,
     pick,
     importProject,
+    onStarted,
     resume
   }: {
     workspace: Workspace;
@@ -17,6 +18,7 @@
     choosePreset: (preset: Preset) => void;
     pick: () => void;
     importProject: () => void;
+    onStarted: () => void;
     resume: () => void;
   } = $props();
   const words = text.workspace;
@@ -89,7 +91,9 @@
           type="button"
           class="button"
           disabled={busy}
-          onclick={() => void workspace.startSample(preset)}
+          onclick={async () => {
+            if (await workspace.startSample(preset)) onStarted();
+          }}
         >
           {preset === 'freeform' ? text.freeform.example : words.tryFox}
         </button>
@@ -98,7 +102,9 @@
             type="button"
             class="button"
             disabled={busy}
-            onclick={() => void workspace.startText()}
+            onclick={async () => {
+              if (await workspace.startText()) onStarted();
+            }}
           >
             {text.freeform.type}
           </button>

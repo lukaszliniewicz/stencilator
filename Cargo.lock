@@ -1449,6 +1449,7 @@ dependencies = [
 name = "stencilator-wasm"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
  "stencilator-core",
  "wasm-bindgen",
 ]

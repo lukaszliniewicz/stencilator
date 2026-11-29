@@ -4,6 +4,7 @@
   import ColourField from './ColourField.svelte';
   import NumberField from './NumberField.svelte';
   import Segmented from './Segmented.svelte';
+  import SidebarSection from './SidebarSection.svelte';
   import SupportControls from './SupportControls.svelte';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
@@ -12,7 +13,8 @@
   interface Props {
     bench: Workbench;
     workspace: Workspace;
-    sizeHeading?: HTMLElement | undefined;
+    sizeHeading?: HTMLButtonElement | undefined;
+    sizeOpen?: boolean;
     changeBed: () => void;
     manageProfiles: () => void;
     placeSupport: () => void;
@@ -22,6 +24,7 @@
     bench,
     workspace,
     sizeHeading = $bindable(),
+    sizeOpen = $bindable(false),
     changeBed,
     manageProfiles,
     placeSupport
@@ -67,16 +70,9 @@
   }));
 </script>
 
-{#snippet help(label: string, body: string)}
-  <details class="help">
-    <summary aria-label={text.help.about(label)}>?</summary>
-    <p class="note">{body}</p>
-  </details>
-{/snippet}
-
 <div class="panel">
-  <section class="mode" aria-labelledby="project-mode-heading">
-    <h2 id="project-mode-heading" class="group">{text.project.mode}</h2>
+  <SidebarSection title={text.project.mode} help={text.help.artwork}>
+    {#snippet summary()}{text.project.modes[s.projectMode]}{/snippet}
     <Segmented
       label={text.project.mode}
       options={projectModes}
@@ -91,12 +87,11 @@
           ? text.project.freeformNote
           : text.project.tilesNote}
     </p>
-    {@render help(text.project.mode, text.help.artwork)}
-  </section>
+  </SidebarSection>
 
   {#if bench.isFreeform}
-    <section aria-labelledby="size-heading">
-      <h2 id="size-heading" class="group" tabindex="-1" bind:this={sizeHeading}>{free.size}</h2>
+    <SidebarSection title={free.size} bind:heading={sizeHeading} bind:open={sizeOpen}>
+      {#snippet summary()}{free.sizes[s.sizeMode]}{/snippet}
       <Segmented
         label={free.size}
         options={sizes}
@@ -134,12 +129,15 @@
       {#if bench.current && bench.valid && result}
         <p class="note">{text.help.resulting(result.widthMm, result.heightMm)}</p>
       {/if}
-    </section>
+    </SidebarSection>
   {:else}
-    <section aria-labelledby="size-heading">
-      <h2 id="size-heading" class="group" tabindex="-1" bind:this={sizeHeading}>
-        {text.help.sizing}
-      </h2>
+    <SidebarSection
+      title={text.help.sizing}
+      help={(s.sizing === 'pixels' ? text.help.pixels : text.help.canvas) + ' ' + text.help.web}
+      bind:heading={sizeHeading}
+      bind:open={sizeOpen}
+    >
+      {#snippet summary()}{text.settings.sizings[s.sizing]}{/snippet}
       <Segmented
         label={text.settings.sizing}
         options={SIZINGS}
@@ -167,7 +165,6 @@
             : text.settings.pixelNoteEmpty}
         </p>
       {/if}
-      {@render help(text.help.sizing, s.sizing === 'pixels' ? text.help.pixels : text.help.canvas)}
       <div class="pair">
         <NumberField
           label={text.settings.tile}
@@ -182,7 +179,6 @@
           onchange={set('lineMm')}
         />
       </div>
-      {@render help(text.help.tileDetails, text.help.web)}
       {#if bench.current && bench.valid && result}
         <p class="note">{text.help.resulting(result.widthMm, result.heightMm)}</p>
       {/if}
@@ -194,12 +190,11 @@
           <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
         {/if}
       {/if}
-    </section>
+    </SidebarSection>
   {/if}
 
   {#if showPaintReduction}
-    <section aria-labelledby="paints-settings-heading">
-      <h2 id="paints-settings-heading" class="group">{text.settings.paints}</h2>
+    <SidebarSection title={text.settings.paints}>
       <Segmented
         label={text.settings.mode}
         options={MODES}
@@ -221,11 +216,11 @@
         value={s.background}
         onchange={set('background')}
       />
-    </section>
+    </SidebarSection>
   {/if}
 
-  <section aria-labelledby="printer-heading">
-    <h2 id="printer-heading" class="group">{text.printer.title}</h2>
+  <SidebarSection title={text.printer.title}>
+    {#snippet summary()}{workspace.activeProfile?.name ?? text.printer.custom}{/snippet}
     <p>
       <strong>{workspace.activeProfile?.name ?? text.printer.custom}</strong> ·
       <span class="mono">{text.bed.size(s.bedWidthMm, s.bedDepthMm)}</span>
@@ -235,20 +230,19 @@
       <button type="button" class="quiet" onclick={changeBed}>{text.printer.change}</button>
       <button type="button" class="quiet" onclick={manageProfiles}>{text.printer.manage}</button>
     </div>
-  </section>
+  </SidebarSection>
 
   {#if bench.isFreeform}
-    <section aria-labelledby="supports-heading">
-      <h2 id="supports-heading" class="group">{text.supports.heading}</h2>
-      {@render help(text.supports.heading, text.help.supports)}
+    <SidebarSection title={text.supports.heading} help={text.help.supports}>
+      {#snippet summary()}{text.supports.kinds[bench.supportKind]}{/snippet}
       <SupportControls {bench} {placeSupport} />
-    </section>
+    </SidebarSection>
   {/if}
 
-  <details class="section">
-    <summary class="group">
-      {bench.isFreeform ? text.help.plateDetails : text.settings.stencils}
-    </summary>
+  <SidebarSection
+    title={bench.isFreeform ? text.help.plateDetails : text.settings.stencils}
+    help={bench.isFreeform ? text.help.frame : undefined}
+  >
     <div class="pair">
       <NumberField
         label={text.settings.thickness}
@@ -271,7 +265,6 @@
         />
         {text.registration.enable}
       </label>
-      {@render help(text.registration.heading, text.help.frame)}
       {#if s.registrationClearanceMm !== null}
         <div class="pair">
           <NumberField
@@ -284,11 +277,10 @@
         <p class="note">{text.registration.fitNote}</p>
       {/if}
     {/if}
-  </details>
+  </SidebarSection>
 
   {#if bench.isFreeform}
-    <details class="section">
-      <summary class="group">{text.help.finishDetails}</summary>
+    <SidebarSection title={text.help.finishDetails}>
       <h2 class="label">{free.detail}</h2>
       <div class="pair">
         <NumberField label={free.cell} value={s.cellMm} step={0.01} onchange={set('cellMm')} />
@@ -333,10 +325,9 @@
         />
       </div>
       <p class="note">{text.finishing.note}</p>
-    </details>
+    </SidebarSection>
   {:else}
-    <details class="section">
-      <summary class="group">{text.help.chartDetails}</summary>
+    <SidebarSection title={text.help.chartDetails}>
       <div class="pair">
         <NumberField label={text.settings.dpi} value={s.dpi} step={50} onchange={set('dpi')} />
       </div>
@@ -345,52 +336,16 @@
         value={s.gridColour}
         onchange={set('gridColour')}
       />
-    </details>
+    </SidebarSection>
   {/if}
 </div>
 
 <style>
-  section,
-  .section {
-    padding: 18px 16px;
-    border-bottom: 1px solid var(--line);
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .section[open] > :not(summary) {
-    margin-top: 12px;
-  }
-  summary {
-    cursor: pointer;
-  }
-  .help summary {
-    display: inline-grid;
-    place-items: center;
-    min-width: 26px;
-    min-height: 26px;
-    border-radius: 50%;
-    border: 1px solid var(--line-strong);
-    color: var(--text-2);
-    font-weight: 600;
-  }
-  .help p {
-    margin-top: 7px;
-  }
-
   .pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
     align-items: end;
-  }
-
-  .mode {
-    gap: 8px;
   }
 
   .check-option {

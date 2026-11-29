@@ -31,23 +31,28 @@ async function openPicture(page: Page): Promise<void> {
 async function openText(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Free-form', exact: true }).click();
   await page.getByRole('button', { name: 'Type text', exact: true }).click();
+  await expect(
+    page.getByRole('banner').getByRole('button', { name: 'Text stencil', exact: true })
+  ).toBeVisible();
+  if (await artwork(page).isVisible()) await openSection(artwork(page), 'Artwork');
 }
 
 async function openProjectActions(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Project actions' }).click();
+  await page.getByRole('banner').locator('button[aria-haspopup="dialog"]').click();
 }
 
 async function downloadProject(page: Page) {
   const file = page.waitForEvent('download');
   await openProjectActions(page);
   await page
-    .getByRole('dialog', { name: 'Project actions' })
+    .getByRole('dialog', { name: 'Projects in this browser' })
     .getByRole('button', { name: 'Download project', exact: true })
     .click();
   return file;
 }
 
 async function changeBed(page: Page, width: string, depth: string): Promise<void> {
+  if (await settings(page).isVisible()) await openSection(settings(page), 'Printer setup');
   await page.getByRole('button', { name: 'Change bed…', exact: true }).first().click();
   const setup = page.getByRole('dialog', { name: 'Printer setup' });
   await setup
@@ -64,6 +69,44 @@ const saved = (page: Page) =>
   expect(page.getByText('Saved in this browser', { exact: true })).toBeVisible();
 const settings = (page: Page) => page.getByRole('complementary', { name: 'Settings' });
 const bench = (page: Page) => page.getByRole('main');
+const artwork = (page: Page) => page.getByRole('complementary', { name: 'Artwork & paints' });
+const artworkPaints = (page: Page) => openSection(artwork(page), 'Paints');
+const viewTrigger = (page: Page) =>
+  page.getByRole('banner').getByRole('button', { name: 'View', exact: true });
+const viewOption = (page: Page, name: string) =>
+  page.getByRole('banner').getByRole('button', { name, exact: true });
+
+async function openSection(panel: Locator, name: string): Promise<void> {
+  const button = panel.getByRole('heading', { name, exact: true }).getByRole('button');
+  if ((await button.getAttribute('aria-expanded')) === 'false') await button.click();
+}
+
+async function showView(page: Page, name: string): Promise<void> {
+  await viewTrigger(page).click();
+  await viewOption(page, name).click();
+}
+
+async function expectView(page: Page, name: string): Promise<void> {
+  await viewTrigger(page).click();
+  await expect(viewOption(page, name)).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+}
+
+async function startNew(page: Page): Promise<void> {
+  await openProjectActions(page);
+  await page
+    .getByRole('dialog', { name: 'Projects in this browser' })
+    .getByRole('button', { name: 'New project', exact: true })
+    .click();
+}
+
+async function pickTheme(page: Page, name: 'Dark' | 'System'): Promise<void> {
+  await page.getByRole('button', { name: 'Theme', exact: true }).click();
+  await page
+    .getByRole('group', { name: 'Theme', exact: true })
+    .getByRole('button', { name, exact: true })
+    .click();
+}
 
 async function projects(page: Page, current = 'Recent projects') {
   await page.getByRole('button', { name: current, exact: true }).click();
@@ -118,6 +161,7 @@ async function restorePrinterProfiles(
 }
 
 async function applyPrinter(page: Page, name: string): Promise<void> {
+  await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Change bed…' }).click();
   const setup = page.getByRole('dialog', { name: 'Printer setup' });
   await setup.getByRole('combobox', { name: 'Printer profile' }).selectOption({ label: name });
@@ -126,6 +170,7 @@ async function applyPrinter(page: Page, name: string): Promise<void> {
 }
 
 async function removePrinter(page: Page, name: string): Promise<void> {
+  await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Manage printer profiles…' }).click();
   const profiles = page.getByRole('dialog', { name: 'Printer profiles' });
   await profiles.getByRole('combobox', { name: 'Saved profiles' }).selectOption({ label: name });
@@ -194,8 +239,18 @@ test('a picture becomes a chart and files', async ({ page }) => {
   await expect(page.getByText(/^Engine \d/)).toBeVisible();
 
   await openPicture(page);
+  const sizing = settings(page).getByRole('region', { name: 'Tile sizing' });
+  const sizingHeading = sizing.getByRole('button', { name: 'Tile sizing', exact: true });
+  await expect(sizingHeading).toHaveAttribute('aria-expanded', 'false');
+  const sizingHelp = sizing.getByRole('button', { name: 'About tile sizing' });
+  await sizingHelp.click();
+  await expect(sizing.getByText(/Tile side and line width set the physical size/)).toBeVisible();
+  await expect(sizingHeading).toHaveAttribute('aria-expanded', 'false');
+  await sizingHelp.click();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('chart-0.png', { exact: true })).toBeVisible();
   // Drawn in blocks of 5 pixels, it is pixel art of 8 by 6.
+  await openSection(settings(page), 'Tile sizing');
   await expect(page.getByRole('button', { name: 'Per pixel' })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -226,6 +281,7 @@ test('a mistake is explained and can be undone', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
   await openPicture(page);
+  await openSection(settings(page), 'Tile sizing');
   await page.getByRole('button', { name: 'Fit to canvas' }).click();
   const width = page.getByLabel('Width (mm)', { exact: true });
   const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
@@ -250,15 +306,13 @@ test('a mistake is explained and can be undone', async ({ page }) => {
   await expect(width).toHaveValue('47');
 
   // The picture, its edits and view survive a reload.
-  await page.getByRole('button', { name: 'Stencil', exact: true }).click();
+  await showView(page, 'Stencil');
   await saved(page);
   await page.reload();
   await expect(page.getByLabel('Width (mm)', { exact: true })).toHaveValue('47');
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('chart-0.png', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Stencil', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expectView(page, 'Stencil');
 
   expect(problems).toEqual([]);
 });
@@ -273,10 +327,12 @@ test('a selected paint keeps its place when a photo is reduced to new colours', 
   await workspaceReady(page);
   await page.getByLabel('Picture file', { exact: true }).setInputFiles(photo);
   await expect(page.getByRole('img', { name: 'The chart, 34 by 23 tiles' })).toBeVisible();
+  await artworkPaints(page);
   const paint = page.getByRole('button', { name: /^Paint 4,/ });
   await paint.click();
   const original = await paint.getAttribute('aria-label');
 
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('6');
   await expect(page.getByRole('img', { name: 'The chart, 29 by 19 tiles' })).toBeVisible();
   expect(await paint.getAttribute('aria-label')).not.toBe(original);
@@ -289,6 +345,7 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Pixel art', exact: true }).click();
   await page.getByRole('button', { name: 'Try the fox' }).click();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
   await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
 
@@ -301,9 +358,10 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
   }, bytes);
   await expect(page.getByRole('dialog', { name: 'Open “dropped”' })).toBeVisible();
   await page.getByRole('button', { name: 'Start new project', exact: true }).click();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('dropped.png', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Stencil' }).click();
+  await showView(page, 'Stencil');
   await expect(
     page.getByRole('img', { name: /^Stencil 1 for #[0-9A-F]{6}, with \d+ holes?$/ }).first()
   ).toBeVisible();
@@ -331,7 +389,7 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
           };
         })
     );
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await pickTheme(page, 'Dark');
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await saved(page);
   await expect.poll(storedTheme).toBe('dark');
@@ -341,7 +399,7 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
   await page.reload();
   await expect(page.getByRole('button', { name: 'dropped', exact: true })).toBeEnabled();
   await expect(root).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('auto');
+  await pickTheme(page, 'System');
   await expect(root).toHaveAttribute('data-theme', 'auto');
   await expect.poll(storedTheme).toBe('auto');
   await page.evaluate(() => {
@@ -394,8 +452,10 @@ test('the open shortcut stays in the app during a project transition', async ({ 
 
 test('the Projects dialog routes both open shortcuts to the project picker', async ({ page }) => {
   await page.goto('/');
+  await openPicture(page);
+  await saved(page);
   for (const modifier of ['Control', 'Meta']) {
-    const dialog = await projects(page);
+    const dialog = await projects(page, 'chart-0');
     await dialog.getByRole('searchbox').focus();
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press(`${modifier}+o`);
@@ -404,6 +464,11 @@ test('the Projects dialog routes both open shortcuts to the project picker', asy
     await picker.setFiles([]);
     await expect(dialog).not.toBeVisible();
   }
+  const trigger = page.getByRole('button', { name: 'chart-0', exact: true });
+  await trigger.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Projects in this browser' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
 });
 
 test('a theme write failure keeps the local choice through a workspace refresh', async ({
@@ -423,7 +488,7 @@ test('a theme write failure keeps the local choice through a workspace refresh',
     };
   });
   const root = page.locator('html');
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await pickTheme(page, 'Dark');
   await expect(page.getByRole('alert')).toHaveText('The browser ran out of storage space.');
   await expect(root).toHaveAttribute('data-theme', 'dark');
 
@@ -453,6 +518,7 @@ test('pixel art, with paints merged and the canvas colour left without a stencil
 
   // White is the canvas colour, so it starts without a stencil.
   // Found by colour: merging renumbers the paints after the one merged away.
+  await artworkPaints(page);
   const white = page.getByRole('checkbox', { name: /^Stencil for paint \d+, #FFFFFF$/ });
   await expect(white).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Stencil for paint 1, #2B2320' })).toBeChecked();
@@ -492,13 +558,15 @@ test('an SVG becomes checked plates and reopens with its project settings', asyn
 
   const status = bench(page).getByRole('status');
   await expect(status).toHaveText('70 × 70 mm · 3 paints · 2 plates · 0.1 mm cells');
+  await openSection(settings(page), 'Stencil mode');
   await expect(page.getByRole('button', { name: 'Tiles', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Plate', exact: true }).click();
+  await showView(page, 'Plate');
   await expect(page.getByRole('img', { name: 'Plate 1 · #1D2F5C' })).toBeVisible();
   const islands = page.getByRole('checkbox', { name: 'Islands', exact: true });
   await islands.uncheck();
   await expect(islands).not.toBeChecked();
   await changeBed(page, '80', '256');
+  await artworkPaints(page);
   await expect(page.getByText('Too large for this bed', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Files', exact: true }).click();
@@ -516,13 +584,14 @@ test('an SVG becomes checked plates and reopens with its project settings', asyn
   const design = await file;
   expect(design.suggestedFilename()).toBe('Paint Club badge.stencilator');
   const buffer = await readFile(await design.path());
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Import a project…' }).click();
   await (
     await chooser
   ).setFiles({ name: design.suggestedFilename(), mimeType: 'application/json', buffer });
   await expect(status).toHaveText('70 × 70 mm · 3 paints · 2 plates · 0.1 mm cells');
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('80 × 256 mm', { exact: true })).toBeVisible();
   expect(problems).toEqual([]);
 });
@@ -534,6 +603,7 @@ test('typed text uses the selected font and can be saved with every paint untick
   await page.goto('/');
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('AO8');
+  await artworkPaints(page);
   await expect(page.getByText('4 loose islands', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: /^Paint 2, #FFFFFF,/ }).click();
@@ -541,9 +611,10 @@ test('typed text uses the selected font and can be saved with every paint untick
   await expect(page.getByRole('combobox', { name: 'Font' })).toHaveValue(
     'AllertaStencil-Regular.ttf'
   );
+  await artworkPaints(page);
   await page.getByRole('button', { name: /^Paint 1, #000000,/ }).click();
   await expect(page.getByText('4 loose islands', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Side by side' }).click();
+  await showView(page, 'Side by side');
   await expect(
     page.getByRole('img', { name: 'The artwork at its original colours' })
   ).toBeVisible();
@@ -566,9 +637,11 @@ test('flat bridges hold a text island and stay with the saved project', async ({
   await page.goto('/');
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await artworkPaints(page);
   const loose = page.getByText('1 loose island', { exact: true });
   await expect(loose).toBeVisible();
 
+  await openSection(settings(page), 'Island supports');
   const modes = page.getByRole('group', { name: 'Island supports' });
   const bridges = modes.getByRole('button', { name: 'Flat', exact: true });
   const added = page.getByText(/^2 flat bridges ·/);
@@ -647,23 +720,22 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await page.goto('/');
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await openSection(settings(page), 'Island supports');
+  await artworkPaints(page);
   const supports = page.getByRole('region', { name: 'Island supports' });
   await supports.getByRole('button', { name: 'Raised', exact: true }).click();
   const two = page.getByText('2 raised connectors', { exact: true });
   await expect(two).toBeVisible();
   const first = supports.getByRole('button', { name: /^1 · Connector/ });
   await first.click();
-  await supports.getByRole('button', { name: 'Move ends' }).click();
-  await expect(page.getByRole('button', { name: 'Top', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
-  const endX = supports.getByLabel('End 1 X (mm)');
+  await moveSelectedBridge(page);
+  await expectView(page, 'Top');
+  const endX = bench(page).getByLabel('End 1 X (mm)');
   const moved = String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000);
   await endX.fill('-1');
-  const apply = supports.getByRole('button', { name: 'Apply support' });
+  const apply = bench(page).getByRole('button', { name: 'Apply support' });
   await apply.click();
-  await expect(supports.getByRole('alert')).toHaveText(
+  await expect(bench(page).getByRole('alert')).toHaveText(
     'Each end needs room for its full landing on solid material.'
   );
   await endX.fill(moved);
@@ -686,11 +758,12 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await saved(page);
   await expect(first).toBeEnabled();
   await first.click();
-  await supports.getByRole('button', { name: 'Move ends' }).click();
+  await moveSelectedBridge(page);
   await expect(endX).toHaveValue(moved);
   await page.keyboard.press('Escape');
   await expect(apply).toHaveCount(0);
-  await supports.getByRole('button', { name: 'Remove support' }).click();
+  await first.click();
+  await bridgeDialog(page).getByRole('button', { name: 'Remove support' }).click();
   await expect(page.getByText('1 raised connector', { exact: true })).toBeVisible();
   await expect(page.getByText('1 island with one connector towards the rim')).toBeVisible();
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
@@ -700,15 +773,86 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await expect(two).toBeVisible();
 
   await first.click();
-  await supports.getByRole('button', { name: 'Remove support' }).click();
+  await bridgeDialog(page).getByRole('button', { name: 'Remove support' }).click();
   await expect(page.getByText('1 raised connector', { exact: true })).toBeVisible();
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   await page.getByLabel('Margin (mm)', { exact: true }).fill('9');
   await expect(page.getByText('1 saved removal no longer matches the suggestions')).toBeVisible();
   await supports.getByRole('button', { name: /Old removal/ }).click();
-  await supports.getByRole('button', { name: 'Discard old removal' }).click();
+  await bridgeDialog(page).getByRole('button', { name: 'Discard old removal' }).click();
   await expect(supports.getByRole('button', { name: /Old removal/ })).toHaveCount(0);
   await expect(two).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+const bridgeDialog = (page: Page) =>
+  page.getByRole('dialog', { name: /^\d+ · (Connector|Flat bridge)$/ });
+
+async function moveSelectedBridge(page: Page): Promise<void> {
+  await bridgeDialog(page).getByRole('button', { name: 'Move ends', exact: true }).click();
+  await bench(page).getByText('Enter end coordinates', { exact: true }).click();
+}
+
+test('the canvas shows the bridge feet and applies dimensions to one or all bridges', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await openText(page);
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await openSection(settings(page), 'Island supports');
+  await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
+  await showView(page, 'Plate');
+
+  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+  const second = bench(page).getByRole('button', { name: '2 · Connector', exact: true });
+  const feet = first.locator('path.feet');
+  await expect(feet).toHaveAttribute('d', /M.*M/);
+  const before = await feet.getAttribute('d');
+  const popover = bridgeDialog(page);
+  await first.click();
+  await popover.getByLabel('Width (mm)').fill('0.9');
+  await expect(first.locator('path.guide')).toBeVisible();
+  await popover.getByLabel('Roof profile').selectOption('triangular');
+  await popover.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(feet).not.toHaveAttribute('d', before ?? '');
+
+  await expect(second).toBeEnabled();
+  await second.press('Enter');
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.2');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('flat');
+  await page.keyboard.press('Escape');
+  const file = await downloadProject(page);
+  const buffer = await readFile(await file.path());
+  expect(buffer.toString()).toContain('"stencilator": 5');
+  expect(buffer.toString()).toContain('"roof": "triangular"');
+  await saved(page);
+  await page.reload();
+  await expect(first).toBeEnabled();
+  await first.press('Enter');
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('0.9');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('triangular');
+  await popover.getByLabel('Roof profile').selectOption('teardrop');
+  await popover.getByRole('button', { name: 'Apply to all raised bridges', exact: true }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(second).toBeEnabled();
+  await second.press('Enter');
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('0.9');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('teardrop');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(first).toBeEnabled();
+  await first.press('Enter');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('triangular');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  const packed = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save 3MF', exact: true }).click();
+  expect((await packed).suggestedFilename()).toMatch(/\.3mf$/);
   expect(problems).toEqual([]);
 });
 
@@ -716,23 +860,26 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 async function moveRaisedSupport(page: Page) {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await openSection(settings(page), 'Island supports');
+  await artworkPaints(page);
   const supports = page.getByRole('region', { name: 'Island supports' });
   await supports.getByRole('button', { name: 'Raised', exact: true }).click();
   await expect(page.getByText('2 raised connectors', { exact: true })).toBeVisible();
   const first = supports.getByRole('button', { name: /^1 · Connector/ });
   await first.click();
-  await supports.getByRole('button', { name: 'Move ends' }).click();
-  const endX = supports.getByLabel('End 1 X (mm)');
+  await moveSelectedBridge(page);
+  const endX = bench(page).getByLabel('End 1 X (mm)');
   const moved = String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000);
   await endX.fill(moved);
   await saved(page);
   return {
-    apply: () => supports.getByRole('button', { name: 'Apply support' }).click(),
+    apply: () => bench(page).getByRole('button', { name: 'Apply support' }).click(),
     /** Checks that the open project has the moved support. */
     expectMoved: async () => {
+      await openSection(settings(page), 'Island supports');
       await expect(page.getByText('Restore suggestions', { exact: true })).toBeVisible();
       await first.click();
-      await supports.getByRole('button', { name: 'Move ends' }).click();
+      await moveSelectedBridge(page);
       await expect(endX).toHaveValue(moved);
       await page.keyboard.press('Escape');
     }
@@ -773,7 +920,7 @@ test('opening another project waits for a running support check and saves it', a
   await page.goto('/');
   await openPicture(page);
   await saved(page);
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   const support = await moveRaisedSupport(page);
   await check.hold();
   await support.apply();
@@ -803,15 +950,17 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   const finishing = settings(page).getByText('Detail & finishing', { exact: true });
   await registration.click();
   await page.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
+  await artworkPaints(page);
   await page.getByRole('button', { name: 'RAL Classic', exact: true }).click();
   await finishing.click();
   await page.getByRole('button', { name: 'RAL code', exact: true }).click();
   await page.getByLabel('Chamfer (mm)').fill('0.4');
   await page.getByLabel('Overlap (mm)').fill('0.2');
+  await artworkPaints(page);
   await page.getByRole('button', { name: /^Paint 2, #C6532D,/ }).click();
   await page.getByRole('button', { name: 'Move coat earlier' }).click();
 
-  await page.getByRole('button', { name: 'Painted result', exact: true }).click();
+  await showView(page, 'Painted result');
   const result = page.getByRole('img', {
     name: 'Painted result from the openings at the work face'
   });
@@ -824,9 +973,11 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   await expect(coats.first()).toHaveAttribute('data-paint', '1');
   await expect(coats.first()).not.toHaveAttribute('fill', '#c6532d');
 
-  await page.getByRole('button', { name: 'Plate', exact: true }).click();
+  await showView(page, 'Plate');
+  await viewTrigger(page).click();
   await page.getByRole('checkbox', { name: 'Show painted result alongside' }).check();
-  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await showView(page, '3D');
   const exploded = page.getByRole('button', { name: 'Exploded', exact: true });
   await expect(exploded).toBeEnabled();
   const model = page.getByRole('application', { name: '3D preview of the print geometry' });
@@ -877,7 +1028,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   const file = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download project', exact: true }).click();
   const design = await file;
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: design.suggestedFilename(),
     mimeType: 'application/json',
@@ -892,7 +1043,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
     'aria-pressed',
     'true'
   );
-  await page.getByRole('button', { name: 'Painted result', exact: true }).click();
+  await showView(page, 'Painted result');
   await expect(coats.first()).toHaveAttribute('data-paint', '1');
   expect(problems).toEqual([]);
 });
@@ -928,8 +1079,8 @@ test('the 3D preview marks the old frame as stale while the new mesh loads', asy
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   const frame = page.getByRole('checkbox', { name: 'Use a keyed frame' });
   await frame.check();
-  await page.getByRole('button', { name: 'Plate', exact: true }).click();
-  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await showView(page, 'Plate');
+  await showView(page, '3D');
   const exploded = page.getByRole('button', { name: 'Exploded', exact: true });
   await expect(exploded).toBeVisible();
   await page.evaluate(() => {
@@ -958,9 +1109,10 @@ test('the painted result shows all remaining coats when a step disappears', asyn
     mimeType: 'image/svg+xml',
     buffer: Buffer.from(svg)
   });
-  await page.getByRole('button', { name: 'Painted result', exact: true }).click();
+  await showView(page, 'Painted result');
   const steps = page.getByRole('combobox', { name: 'Coats shown' });
   await steps.selectOption({ label: 'Coat 2' });
+  await artworkPaints(page);
   await page.getByRole('checkbox', { name: /^Stencil for paint \d+, #EDD4A8$/ }).uncheck();
   await expect(steps.locator('option')).toHaveCount(2);
   await expect(steps.locator('option:checked')).toHaveText('All coats');
@@ -973,12 +1125,14 @@ test('the painted result shows all remaining coats when a step disappears', asyn
 test('replacing a picture starts fresh undo history for the fitted artwork', async ({ page }) => {
   await page.goto('/');
   await openPicture(page);
-  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await openSection(settings(page), 'Stencil mode');
+  await settings(page).getByRole('button', { name: 'Free-form', exact: true }).click();
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   const frame = page.getByRole('checkbox', { name: 'Use a keyed frame' });
   await frame.check();
   const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
   await expect(undo).toBeEnabled();
+  await artworkPaints(page);
   await page.getByRole('button', { name: /^Paint 2,/ }).click();
   await page.getByRole('button', { name: 'Move coat earlier' }).click();
 
@@ -989,6 +1143,7 @@ test('replacing a picture starts fresh undo history for the fitted artwork', asy
     .getByRole('dialog', { name: 'Open “fox”' })
     .getByRole('button', { name: 'Replace artwork', exact: true })
     .click();
+  await openSection(artwork(page), 'Artwork');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
   await expect(frame).not.toBeChecked();
   await expect(undo).toBeDisabled();
@@ -1001,6 +1156,7 @@ test('replacing a raster picture keeps settings-only undo', async ({ page }) => 
   await openPicture(page);
   await saved(page);
   await write.hold();
+  await openSection(settings(page), 'Tile sizing');
   const tile = page.getByLabel('Tile (mm)', { exact: true });
   await tile.fill('6');
   const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
@@ -1016,10 +1172,12 @@ test('replacing a raster picture keeps settings-only undo', async ({ page }) => 
   await write.release();
   await saved(page);
   await dialog.getByRole('button', { name: 'Replace artwork', exact: true }).click();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
   await expect(undo).toBeEnabled();
   await undo.click();
   await expect(tile).toHaveValue('5');
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
 });
 
@@ -1032,9 +1190,11 @@ test('a picture can switch modes and be saved with an unfinished setting in the 
   const chart = page.getByRole('img', { name: 'The chart, 8 by 6 tiles' });
   await expect(chart).toBeVisible();
 
+  await openSection(settings(page), 'Stencil mode');
   const modes = page.getByRole('group', { name: 'Stencil mode' });
   await modes.getByRole('button', { name: 'Free-form' }).click();
   await expect(bench(page).getByRole('status')).toHaveText(/200 × 150 mm · 5 paints · 4 plates/);
+  await openSection(settings(page), 'Artwork size');
   await expect(page.getByRole('img', { name: 'Artwork reduced to its paints' })).toBeVisible();
 
   const width = page.getByLabel('Width (mm)', { exact: true });
@@ -1045,6 +1205,7 @@ test('a picture can switch modes and be saved with an unfinished setting in the 
   await modes.getByRole('button', { name: 'Tiles', exact: true }).click();
   await expect(chart).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await openSection(settings(page), 'Tile sizing');
   await expect(page.getByRole('button', { name: 'Per pixel' })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -1100,12 +1261,14 @@ test('pasting into a text field keeps the artwork and a separate project leaves 
 
   await picker.setInputFiles(IMAGE);
   await dialog.getByRole('button', { name: 'Start new project', exact: true }).click();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('chart-0.png', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'chart-0', exact: true }).click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: /^Text stencil/ })
     .click();
+  await openSection(artwork(page), 'Artwork');
   await expect(typed).toHaveValue('PAINT');
   expect(problems).toEqual([]);
 });
@@ -1115,22 +1278,26 @@ test('a sample is temporary until kept, and projects with the same artwork have 
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Tile grid', exact: true }).click();
-  await page.getByRole('button', { name: 'Try the fox' }).click();
-  await expect(page.getByRole('button', { name: 'Keep project' })).toBeVisible();
+  await page.getByRole('button', { name: 'Try the fox' }).press('Enter');
+  await expect(bench(page)).toBeFocused();
   const recent = await projects(page, 'Fox tile chart');
-  await expect(recent.getByText('No saved projects here yet.')).toBeVisible();
+  await expect(
+    recent.getByText('This sample is temporary until you keep it or make an edit.')
+  ).toBeVisible();
+  await expect(recent.getByRole('searchbox')).toHaveCount(0);
+  await recent.getByRole('button', { name: 'Keep project' }).click();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Keep project' }).click();
   await saved(page);
 
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   await openPicture(page);
   await renameProject(page, 'Garden sign');
+  await openSection(settings(page), 'Tile sizing');
   const tile = page.getByLabel('Tile (mm)', { exact: true });
   await tile.fill('6');
-  await page.getByRole('button', { name: 'Stencil', exact: true }).click();
+  await showView(page, 'Stencil');
   await saved(page);
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   await openPicture(page);
   await renameProject(page, 'Workshop sign');
   await expect(tile).toHaveValue('5');
@@ -1143,10 +1310,7 @@ test('a sample is temporary until kept, and projects with the same artwork have 
   await expect(picker.getByRole('button', { name: /^Workshop sign/ })).toHaveCount(0);
   await picker.getByRole('button', { name: /^Garden sign/ }).click();
   await expect(tile).toHaveValue('6');
-  await expect(page.getByRole('button', { name: 'Stencil', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expectView(page, 'Stencil');
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
   await expect(tile).toHaveValue('5');
   await saved(page);
@@ -1173,13 +1337,14 @@ test('a saved project that fails to open can be retried from the Projects dialog
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
   await renameProject(page, 'Letter');
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   await openPicture(page);
   await saved(page);
 
   const font = '**/NotoSans-Bold-*.ttf';
   await page.route(font, (route) => route.fulfill({ status: 503 }));
   await page.reload();
+  await openSection(settings(page), 'Tile sizing');
   const tile = page.getByLabel('Tile (mm)', { exact: true });
   await tile.fill('6');
   await saved(page);
@@ -1203,6 +1368,7 @@ test('a saved project that fails to open can be retried from the Projects dialog
   });
   await Promise.all([letter.click(), confirmation]);
   await expect(picker).not.toBeVisible();
+  await openSection(artwork(page), 'Artwork');
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('O');
 
   await (await projects(page, 'Letter')).getByRole('button', { name: /^chart-0/ }).click();
@@ -1261,6 +1427,7 @@ test('the Replace picker rejects a valid project file without replacing or impor
   await saved(page);
   const design = await downloadProject(page);
   const chooser = page.waitForEvent('filechooser');
+  await openSection(artwork(page), 'Picture');
   await page.getByRole('button', { name: 'Replace', exact: true }).click();
   await (
     await chooser
@@ -1323,7 +1490,7 @@ test('the Projects dialog explains why opening is blocked during an STL export',
   await page.goto('/');
   await openPicture(page);
   await renameProject(page, 'First chart');
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   await openPicture(page);
   await saved(page);
 
@@ -1395,6 +1562,7 @@ for (const withDraft of [false, true]) {
       await expect(other.locator('html')).toHaveAttribute('data-held-stencil', 'yes');
 
       const size = 'Tile (mm)';
+      await openSection(settings(page), 'Tile sizing');
       await page.getByLabel(size, { exact: true }).fill('6');
       await saved(page);
       await renameProject(page, 'Newer chart');
@@ -1403,6 +1571,7 @@ for (const withDraft of [false, true]) {
       await expect(picker.getByRole('button', { name: /^Newer chart/ })).toBeVisible();
       await other.keyboard.press('Escape');
       await other.getByRole('button', { name: 'Back to the chart' }).click();
+      await openSection(settings(other), 'Tile sizing');
       const tile = other.getByLabel(size, { exact: true });
       await expect(tile).toHaveValue('5');
       if (withDraft) await tile.fill('7');
@@ -1495,8 +1664,10 @@ test('a second tab cannot overwrite a newer save and can keep its draft as a cop
   });
   await other.goto('/');
   const size = 'Tile (mm)';
+  await openSection(settings(other), 'Tile sizing');
   await other.getByLabel(size, { exact: true }).fill('7');
   await expect(other.locator('html')).toHaveAttribute('data-held-save', 'yes');
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel(size, { exact: true }).fill('6');
   await saved(page);
   await other.evaluate(() => document.dispatchEvent(new Event('release-save')));
@@ -1562,10 +1733,11 @@ test('a view-only save from another tab keeps Files and this tab’s undo histor
   await page.goto('/');
   await openPicture(page);
   await saved(page);
+  await openSection(settings(page), 'Tile sizing');
   const tile = page.getByLabel('Tile (mm)', { exact: true });
   await tile.fill('6');
   await saved(page);
-  await page.getByRole('button', { name: 'Side by side', exact: true }).click();
+  await showView(page, 'Side by side');
   await saved(page);
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Files', exact: true })).toBeVisible();
@@ -1575,6 +1747,7 @@ test('a view-only save from another tab keeps Files and this tab’s undo histor
   await other.goto('/');
   await expect(other.getByLabel('Tile (mm)', { exact: true })).toHaveValue('6');
   // A paint choice changes only the view, so the artwork bytes stay the same.
+  await artworkPaints(other);
   const paint = other.getByRole('button', { name: /^Paint 2, #/ });
   await paint.click();
   await expect(paint).toHaveAttribute('aria-pressed', 'true');
@@ -1586,18 +1759,17 @@ test('a view-only save from another tab keeps Files and this tab’s undo histor
   await expect(page.getByRole('heading', { name: 'Files', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Back to the chart' }).click();
-  const sideBySide = page.getByRole('button', { name: 'Side by side', exact: true });
-  await expect(sideBySide).toHaveAttribute('aria-pressed', 'true');
+  await expectView(page, 'Side by side');
   // Later view-only saves commit against the adopted revision instead of conflicting.
   const adopted = await revision();
-  await page.getByRole('button', { name: 'Chart', exact: true }).click();
+  await showView(page, 'Chart');
   await expect.poll(revision).toBeGreaterThan(adopted);
   await saved(page);
   const adoptedAfterWrite = await revision();
-  await sideBySide.click();
+  await showView(page, 'Side by side');
   await expect.poll(revision).toBeGreaterThan(adoptedAfterWrite);
   await saved(page);
-  await expect(sideBySide).toHaveAttribute('aria-pressed', 'true');
+  await expectView(page, 'Side by side');
 
   const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
   await expect(undo).toBeEnabled();
@@ -1623,6 +1795,7 @@ test('a stale draft cannot bring a removed project back under its old name', asy
     };
   });
   await other.goto('/');
+  await openSection(settings(other), 'Tile sizing');
   const tile = other.getByLabel('Tile (mm)', { exact: true });
   await expect(tile).toHaveValue('5');
 
@@ -1671,6 +1844,7 @@ test('a rename form asks again if the name changed while it was open', async ({
   await openProjectActions(page);
   await page.getByRole('button', { name: 'Rename…' }).click();
   await rename.getByRole('textbox', { name: 'Project name' }).fill('Garden sign');
+  await openSection(settings(other), 'Tile sizing');
   await other.getByLabel('Tile (mm)', { exact: true }).fill('6');
   await saved(other);
   await expect(page.getByLabel('Tile (mm)', { exact: true })).toHaveValue('6');
@@ -1692,12 +1866,14 @@ test('removal needs a new confirmation after another tab saves', async ({ page, 
   const dialog = page.getByRole('dialog', { name: 'Remove project' });
   const remove = dialog.getByRole('button', { name: 'Remove project', exact: true });
   const size = 'Tile (mm)';
+  await openSection(settings(other), 'Tile sizing');
   await other.getByLabel(size, { exact: true }).fill('6');
   await saved(other);
   await expect(page.getByLabel(size, { exact: true })).toHaveValue('6');
   await expect(remove).toBeDisabled();
   await expect(dialog.getByRole('alert')).toContainText('Reopen this dialog to confirm');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
   await other.reload();
   await expect(other.getByLabel(size, { exact: true })).toHaveValue('6');
 
@@ -1715,11 +1891,14 @@ for (const choice of ['incoming artwork', 'text'] as const) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Free-form', exact: true }).click();
     await page.getByRole('button', { name: 'Try the badge' }).click();
+    await openProjectActions(page);
     await page.getByRole('button', { name: 'Keep project' }).click();
+    await page.keyboard.press('Escape');
     await saved(page);
     const other = await context.newPage();
     await other.goto('/');
 
+    await openSection(artwork(page), 'Artwork');
     if (choice === 'text') {
       await page.getByRole('button', { name: 'Type text', exact: true }).click();
     } else {
@@ -1732,6 +1911,7 @@ for (const choice of ['incoming artwork', 'text'] as const) {
     await expect(replace).toBeEnabled();
 
     const file = other.waitForEvent('filechooser');
+    await openSection(artwork(other), 'Artwork');
     await other.getByRole('button', { name: 'Replace', exact: true }).click();
     await (
       await file
@@ -1775,6 +1955,7 @@ test('a failed separate artwork import is visible alongside stale replacement', 
   const dialog = page.getByRole('dialog', { name: 'Open “broken”' });
   const replace = dialog.getByRole('button', { name: 'Replace artwork' });
   await expect(replace).toBeEnabled();
+  await openSection(settings(other), 'Tile sizing');
   await other.getByLabel('Tile (mm)', { exact: true }).fill('6');
   await saved(other);
   await expect(replace).toBeDisabled();
@@ -1841,6 +2022,7 @@ test('Tile grid repairs undersized tile and canvas defaults restored for Pixel a
   await page.getByRole('button', { name: 'Choose artwork…' }).click();
   await (await chooser).setFiles(IMAGE);
   await expect(page.getByRole('img', { name: /^The chart, / })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
   await expect(page.getByRole('button', { name: 'Fit to canvas' })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -1857,6 +2039,7 @@ test('starting a separate project with an incoming picture uses the workspace mo
   await page.goto('/');
   await openPicture(page);
   await saved(page);
+  await openSection(settings(page), 'Stencil mode');
   const modes = page.getByRole('group', { name: 'Stencil mode' });
   await expect(modes.getByRole('button', { name: 'Tiles', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -1883,12 +2066,13 @@ test('a browser without storage keeps the draft editable and asks before leaving
   await openPicture(page);
   const recovery = page.getByRole('region', { name: 'Could not save in this browser' });
   await expect(recovery.getByText('Browser storage is unavailable.')).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('6');
   const file = page.waitForEvent('download');
   await recovery.getByRole('button', { name: 'Download project' }).click();
   expect((await readFile(await (await file).path())).toString()).toContain('"tile_mm": 6');
 
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await startNew(page);
   const confirm = page.waitForEvent('dialog').then(async (prompt) => {
     await prompt.dismiss();
     return prompt.message();
@@ -1917,6 +2101,7 @@ test('replacing artwork asks before discarding a draft that could not be saved',
     };
   });
 
+  await artworkPaints(page);
   await page.getByRole('button', { name: /^Paint 1, #/ }).click();
   await page
     .getByRole('button', { name: /^Merge paint 1, #/ })
@@ -1928,6 +2113,7 @@ test('replacing artwork asks before discarding a draft that could not be saved',
 
   const choose = async () => {
     const chooser = page.waitForEvent('filechooser');
+    await openSection(artwork(page), 'Picture');
     await page.getByRole('button', { name: 'Replace', exact: true }).click();
     const dialog = page.waitForEvent('dialog');
     await (await chooser).setFiles(FOX);
@@ -1938,11 +2124,13 @@ test('replacing artwork asks before discarding a draft that could not be saved',
     '“chart-0” could not be saved here. Replace its artwork anyway? Unsaved changes may be lost.'
   );
   await firstPrompt.dismiss();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('chart-0.png', { exact: true })).toBeVisible();
   await expect(merged).toBeVisible();
 
   const secondPrompt = await choose();
   await secondPrompt.accept();
+  await openSection(artwork(page), 'Picture');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
   await expect(merged).toHaveCount(0);
 });
@@ -1967,6 +2155,7 @@ test('Retry save keeps keyboard focus through failure and returns it to the proj
       return transaction.call(this, stores, mode, options);
     };
   });
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('6');
   const recovery = page.getByRole('region', { name: 'Could not save in this browser' });
   const retry = recovery.getByRole('button', { name: 'Retry save' });
@@ -2000,15 +2189,14 @@ test('a new view saves automatically after a view-only save fails', async ({ pag
     };
   });
 
-  await page.getByRole('button', { name: 'Picture', exact: true }).click();
+  await showView(page, 'Picture');
   await expect(page.getByRole('region', { name: 'Could not save in this browser' })).toContainText(
     'The browser ran out of storage space.'
   );
-  const next = page.getByRole('button', { name: 'Side by side', exact: true });
-  await next.click();
+  await showView(page, 'Side by side');
   await saved(page);
   await page.reload();
-  await expect(next).toHaveAttribute('aria-pressed', 'true');
+  await expectView(page, 'Side by side');
 });
 
 test('an in-flight write keeps the unload warning after returning to the saved view', async ({
@@ -2017,8 +2205,7 @@ test('an in-flight write keeps the unload warning after returning to the saved v
   await page.goto('/');
   await openPicture(page);
   await saved(page);
-  const chart = page.getByRole('button', { name: 'Chart', exact: true });
-  await expect(chart).toHaveAttribute('aria-pressed', 'true');
+  await expectView(page, 'Chart');
 
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- Called with its original receiver.
@@ -2048,7 +2235,7 @@ test('an in-flight write keeps the unload warning after returning to the saved v
       return request;
     };
   });
-  await page.getByRole('button', { name: 'Stencil', exact: true }).click();
+  await showView(page, 'Stencil');
   const root = page.locator('html');
   await expect(root).toHaveAttribute('data-chart-selected', 'true');
   await expect(root).toHaveAttribute('data-write-still-pending', 'true');
@@ -2075,13 +2262,12 @@ test('a failed view-only save clears its notice when the view returns to the sav
     };
   });
 
-  await page.getByRole('button', { name: 'Side by side', exact: true }).click();
+  await showView(page, 'Side by side');
   const recovery = page.getByRole('region', { name: 'Could not save in this browser' });
   await expect(recovery).toContainText('The browser ran out of storage space.');
 
-  const savedView = page.getByRole('button', { name: 'Chart', exact: true });
-  await savedView.click();
-  await expect(savedView).toHaveAttribute('aria-pressed', 'true');
+  await showView(page, 'Chart');
+  await expectView(page, 'Chart');
   await expect(recovery).toHaveCount(0);
   await saved(page);
 });
@@ -2114,6 +2300,7 @@ for (const removed of [false, true]) {
       await openPicture(page);
       await saved(page);
       await file.hold();
+      await openSection(settings(page), 'Tile sizing');
       const tile = page.getByLabel('Tile (mm)', { exact: true });
       await tile.fill('6');
       await file.held();
@@ -2157,8 +2344,7 @@ test('the keyed badge fits turned, with the unchanged frame file when the bed ge
   await page.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
   await page.getByLabel('Clearance per edge (mm)').fill('0.25');
   await changeBed(page, '104', '101');
-  const view = page.getByRole('button', { name: 'Print bed', exact: true });
-  await view.click();
+  await showView(page, 'Print bed');
   await page.getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
   const fit = bench(page).getByRole('region', { name: 'Print-bed fit' });
   await expect(fit.getByText('Fits after a quarter-turn', { exact: true })).toBeVisible();
@@ -2220,7 +2406,7 @@ test('the print-bed view frames an overhanging part together with the bed', asyn
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
   await changeBed(page, '50', '200');
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   await page.getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
   await bench(page).getByRole('button', { name: 'Top', exact: true }).click();
   const drawing = bench(page).getByRole('img', {
@@ -2305,7 +2491,7 @@ test('the print bed retains the fit verdict while Tiles thickness is invalid', a
   await settings(page).getByText('Stencils', { exact: true }).click();
   const thickness = settings(page).getByLabel('Thickness (mm)');
   await thickness.fill('0.1');
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
 
   const verdict = bench(page).getByText('Fits as drawn', { exact: true });
   const drawing = bench(page).getByRole('img', { name: /on a .* mm bed/ });
@@ -2327,7 +2513,7 @@ test('the bed viewport ignores horizontal-only wheel movement', async ({ page })
   await page.goto('/');
   await openPicture(page);
   await saved(page);
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   const viewport = page.getByRole('application', { name: 'Print bed' });
   const scene = viewport.locator('.scene');
   const scale = async (): Promise<number> => {
@@ -2348,11 +2534,12 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   await page.goto('/');
   await page.getByRole('button', { name: 'Pixel art', exact: true }).click();
   await page.getByRole('button', { name: 'Try the fox' }).click();
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('20');
   await changeBed(page, '500', '500');
   await saved(page);
   await page.reload();
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   const fit = bench(page).getByRole('region', { name: 'Print-bed fit' });
   await expect(fit.getByText('Fits as drawn', { exact: true })).toBeVisible();
   await expect(bench(page).getByRole('img', { name: /on a 500 × 500 mm bed/ })).toBeVisible();
@@ -2361,7 +2548,9 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   await changeBed(page, '50', '50');
   await expect(fit.getByText(/Too large for this bed/).first()).toBeVisible();
   await fit.getByRole('button', { name: 'Change size…' }).click();
-  await expect(settings(page).getByRole('heading', { name: 'Tile sizing' })).toBeFocused();
+  await expect(
+    settings(page).getByRole('button', { name: 'Tile sizing', exact: true })
+  ).toBeFocused();
 });
 
 test('a Tiles recovery download uses the committed bed after a later save fails', async ({
@@ -2388,6 +2577,7 @@ test('a Tiles recovery download uses the committed bed after a later save fails'
   await changeBed(page, '130', '355');
   const failed = page.getByRole('region', { name: 'Could not save in this browser' });
   await expect(failed).toContainText('The browser ran out of storage space.');
+  if (await settings(page).isVisible()) await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Change bed…', exact: true }).click();
   const printer = page.getByRole('dialog', { name: 'Printer setup' });
   await printer.getByLabel('Bed width (mm)').fill('40');
@@ -2398,8 +2588,10 @@ test('a Tiles recovery download uses the committed bed after a later save fails'
     .evaluate((form) =>
       form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))
     );
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('40 × 256 mm', { exact: true })).toBeVisible();
   // A later valid edit must reach the download, so it is not just the last saved file.
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('7');
   const file = await downloadProject(page);
   const document = JSON.parse(await readFile(await file.path(), 'utf8')) as {
@@ -2420,9 +2612,10 @@ test('Tiles repairs an invalid legacy bed before it seeds a new project', async 
   await page.goto('/');
   await openPicture(page);
   await saved(page);
+  await openSection(settings(page), 'Tile sizing');
   const tile = page.getByLabel('Tile (mm)', { exact: true });
   await expect(tile).toHaveValue('6');
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   const fit = bench(page).getByRole('region', { name: 'Print-bed fit' });
   const outsideRange = 'Set both bed dimensions between 50 and 2,000 mm to check fit.';
   await expect(fit.getByText(outsideRange)).toHaveCount(0);
@@ -2443,9 +2636,10 @@ test('the separate fit verdict does not sit beside a no-warnings message', async
     buffer: Buffer.from(WIDE_SVG)
   });
   const noWarnings = 'No printability warnings.';
+  await artworkPaints(page);
   await expect(page.getByText(noWarnings, { exact: true })).toBeVisible();
   await changeBed(page, '50', '50');
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   const fit = bench(page).getByRole('region', { name: 'Print-bed fit' });
   await expect(fit.getByText('Too large for this bed', { exact: true })).toBeVisible();
   await expect(bench(page).getByText(noWarnings, { exact: true })).toHaveCount(0);
@@ -2497,11 +2691,13 @@ test('printer setup cannot apply a bed while remote artwork is reopening', async
   await saved(page);
   const other = await context.newPage();
   await other.goto('/');
+  await openSection(settings(page), 'Printer setup');
   await page.getByRole('button', { name: 'Change bed…', exact: true }).first().click();
   const printer = page.getByRole('dialog', { name: 'Printer setup' });
   await printer.getByLabel('Bed width (mm)').fill('210');
   await printer.getByLabel('Bed depth (mm)').fill('220');
   await opening.hold();
+  await openSection(settings(other), 'Tile sizing');
   await other.getByLabel('Tile (mm)', { exact: true }).fill('6');
   await saved(other);
   await opening.held();
@@ -2519,7 +2715,7 @@ test('printer setup cannot apply a bed while remote artwork is reopening', async
   await apply.click();
   await saved(page);
   await expect(printer).toHaveCount(0);
-  await page.getByRole('button', { name: 'Print bed', exact: true }).click();
+  await showView(page, 'Print bed');
   await expect(bench(page).getByRole('img', { name: /on a 210 × 220 mm bed/ })).toBeVisible();
 });
 
@@ -2531,10 +2727,9 @@ test('compact header follows the visual order with keyboard Tab', async ({ page 
   const first = page.getByRole('button', { name: 'chart-0', exact: true });
   const controls = [
     first,
-    page.getByRole('button', { name: 'Project actions' }),
-    page.getByRole('button', { name: 'New project', exact: true }),
+    viewTrigger(page),
     page.getByRole('button', { name: 'Files', exact: true }),
-    page.getByRole('combobox', { name: 'Theme' })
+    page.getByRole('button', { name: 'Theme', exact: true })
   ];
   await first.focus();
   let rowY: number | undefined;
@@ -2612,6 +2807,7 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
   await page.goto('/');
   await openPicture(page);
   await renameProject(page, 'Garden sign');
+  if (await settings(page).isVisible()) await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Manage printer profiles…' }).click();
   const profiles = page.getByRole('dialog', { name: 'Printer profiles' });
   await profiles.getByRole('textbox', { name: 'Profile name' }).fill('MK4 · textured sheet');
@@ -2628,6 +2824,7 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
   const printer = page.getByRole('dialog', { name: 'Printer setup' });
   await printer.getByRole('button', { name: 'Apply to project' }).click();
   await saved(page);
+  if (await settings(page).isVisible()) await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Manage printer profiles…' }).click();
   await profiles.getByLabel('Bed width (mm)').fill('230');
   await profiles.getByText('Optional slicer settings', { exact: true }).click();
@@ -2639,11 +2836,12 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
   await profiles.getByRole('button', { name: 'Save profile' }).click();
   await expect(printer.getByText(/uses 220 × 210 mm.*now uses 230 × 210 mm/)).toBeVisible();
   await printer.getByRole('button', { name: 'Apply update' }).click();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('230 × 210 mm', { exact: true })).toBeVisible();
 
   const design = await downloadProject(page);
   const expected = await readFile(await design.path());
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await pickTheme(page, 'Dark');
   await saved(page);
   const backup = await backups(page, 'Garden sign');
   const file = page.waitForEvent('download');
@@ -2712,9 +2910,11 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
     await expect(fresh.locator('html')).toHaveAttribute('data-theme', 'dark');
     await fresh.keyboard.press('Escape');
     await (await projects(fresh)).getByRole('button', { name: /^Garden sign/ }).click();
+    await openSection(settings(fresh), 'Printer setup');
     await expect(settings(fresh).getByText('MK4 · textured sheet')).toBeVisible();
     expect(await readFile(await (await downloadProject(fresh)).path())).toEqual(expected);
 
+    if (await settings(fresh).isVisible()) await openSection(settings(fresh), 'Printer setup');
     await settings(fresh).getByRole('button', { name: 'Manage printer profiles…' }).click();
     const restoredProfiles = fresh.getByRole('dialog', { name: 'Printer profiles' });
     await restoredProfiles.getByText('Optional slicer settings', { exact: true }).click();
@@ -2726,7 +2926,9 @@ test('printer profiles keep an applied bed until explicitly updated, and backups
     await expect(savedProfiles.locator('option')).toHaveCount(1);
     await restoredProfiles.getByRole('button', { name: 'Close', exact: true }).click();
     await fresh.reload();
+    await openSection(settings(fresh), 'Printer setup');
     await expect(settings(fresh).getByText('Custom bed', { exact: true })).toBeVisible();
+    await openSection(settings(fresh), 'Printer setup');
     await expect(settings(fresh).getByText('230 × 210 mm', { exact: true })).toBeVisible();
   } finally {
     await fresh.close();
@@ -2747,14 +2949,19 @@ test('a printer removed in another tab leaves Undo and the applied bed intact', 
   const other = await context.newPage();
   await other.goto('/');
   await removePrinter(other, 'Textured sheet');
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
   await saved(page);
 
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('Standard sheet', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
   await saved(page);
 });
@@ -2771,6 +2978,7 @@ for (const revised of [false, true]) {
     await renameProject(page, 'First project');
     await applyPrinter(page, 'Printer A');
 
+    await openSection(settings(page), 'Tile sizing');
     const tile = page.getByLabel('Tile (mm)', { exact: true });
     for (const value of ['6', '7']) {
       await tile.fill(value);
@@ -2783,7 +2991,7 @@ for (const revised of [false, true]) {
     await expect(redo).toBeEnabled();
     await saved(page);
 
-    await page.getByRole('button', { name: 'New project', exact: true }).click();
+    await startNew(page);
     await openPicture(page);
     await renameProject(page, 'Second project');
 
@@ -2795,6 +3003,7 @@ for (const revised of [false, true]) {
       )
         .getByRole('button', { name: /^First project/ })
         .click();
+      await openSection(settings(other), 'Tile sizing');
       await other.getByLabel('Tile (mm)', { exact: true }).fill('8');
       await saved(other);
       await removePrinter(other, 'Printer A');
@@ -2806,7 +3015,9 @@ for (const revised of [false, true]) {
     )
       .getByRole('button', { name: /^First project/ })
       .click();
+    await openSection(settings(page), 'Printer setup');
     await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
+    await openSection(settings(page), 'Printer setup');
     await expect(settings(page).getByText('200 × 210 mm', { exact: true })).toBeVisible();
     if (revised) {
       await expect(tile).toHaveValue('8');
@@ -2837,6 +3048,7 @@ test('Undo skips a deleted printer whose bed is already custom', async ({ page, 
   const other = await context.newPage();
   await other.goto('/');
   await removePrinter(other, 'Printer A');
+  if (await settings(page).isVisible()) await openSection(settings(page), 'Printer setup');
   await settings(page).getByRole('button', { name: 'Change bed…' }).click();
   const setup = page.getByRole('dialog', { name: 'Printer setup' });
   await expect(setup.getByRole('option', { name: 'Printer A' })).toHaveCount(0);
@@ -2846,6 +3058,7 @@ test('Undo skips a deleted printer whose bed is already custom', async ({ page, 
   const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
   await undo.click();
   await write.held();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('Custom bed', { exact: true })).toBeVisible();
   // The obsolete step is already gone while the resulting draft cannot reach storage.
   await expect(undo).toBeDisabled();
@@ -2853,6 +3066,7 @@ test('Undo skips a deleted printer whose bed is already custom', async ({ page, 
   await saved(page);
   await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
   await expect(settings(page).getByText('Printer B', { exact: true })).toBeVisible();
+  await openSection(settings(page), 'Printer setup');
   await expect(settings(page).getByText('256 × 256 mm', { exact: true })).toBeVisible();
 });
 
@@ -3019,6 +3233,7 @@ test('text and SVG imports marked Tiles build in Free-form and keep their origin
       const picker = await projects(fresh, current);
       await picker.getByRole('button', { name: new RegExp(`^${title}`) }).click();
       if (title === 'Letter') {
+        await openSection(artwork(fresh), 'Artwork');
         await expect(fresh.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('O');
       }
       await fresh.getByRole('button', { name: 'Files', exact: true }).click();
@@ -3052,6 +3267,7 @@ test('an imported raster project with natural sizing builds at a set width', asy
     mimeType: 'application/json',
     buffer: original
   });
+  await openSection(settings(page), 'Artwork size');
   await expect(settings(page).getByRole('button', { name: 'Width', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -3060,6 +3276,7 @@ test('an imported raster project with natural sizing builds at a set width', asy
   await saved(page);
   expect(await readFile(await (await downloadProject(page)).path())).toEqual(original);
   await page.reload();
+  await openSection(settings(page), 'Artwork size');
   await expect(settings(page).getByText(/^Resulting size:/)).toBeVisible();
 });
 
@@ -3251,6 +3468,7 @@ test('projects can save and reopen without a browser change channel', async ({ p
   });
   await page.goto('/');
   await openPicture(page);
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('6');
   await saved(page);
   await page.reload();
@@ -3283,6 +3501,7 @@ test('an older tab stops writing when another connection upgrades the database',
   const recovery = page.getByRole('region', { name: 'This tab needs to reload' });
   await expect(recovery).toBeVisible();
   await page.clock.install();
+  await openSection(settings(page), 'Tile sizing');
   await page.getByLabel('Tile (mm)', { exact: true }).fill('7');
   await page.clock.runFor(1_000);
   const file = page.waitForEvent('download');
@@ -3321,9 +3540,9 @@ test('an older tab stops writing when another connection upgrades the database',
 test('an unavailable 3D view offers to download the project and reload', async ({ page }) => {
   await page.goto('/');
   await openText(page);
-  await page.getByRole('button', { name: 'Plate', exact: true }).click();
+  await showView(page, 'Plate');
   await page.route('**/PrintPreview-*.js', (route) => route.abort());
-  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await showView(page, '3D');
   await expect(page.getByText(/The 3D view could not load/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload app' })).toBeEnabled();
   expect(
@@ -3339,15 +3558,37 @@ test.describe('narrow workspace', () => {
   }) => {
     await page.goto('/');
     await openText(page);
+    await saved(page);
+    const projectName = page
+      .getByRole('banner')
+      .getByRole('button', { name: 'Text stencil', exact: true })
+      .locator('span')
+      .first();
+    expect(await projectName.evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
     const panels = page.getByRole('navigation', { name: 'Workspace panels' });
     await panels.getByRole('button', { name: 'Artwork & paints' }).tap();
+    await openSection(artwork(page), 'Artwork');
     await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
     await panels.getByRole('button', { name: 'Settings' }).tap();
     await settings(page).getByLabel('About island supports').tap();
     await expect(settings(page).getByText(/Loose pieces, like the centre of an O/)).toBeVisible();
+    await openSection(settings(page), 'Island supports');
     const supports = settings(page).getByRole('region', { name: 'Island supports' });
     await supports.getByRole('button', { name: 'Raised', exact: true }).tap();
-    await supports.getByRole('button', { name: 'Add support', exact: true }).tap();
+    await showView(page, 'Plate');
+    const bridge = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+    await bridge.tap();
+    const popover = bridgeDialog(page);
+    await expect(popover).toBeVisible();
+    const bridgeBox = await bridge.boundingBox();
+    const popoverBox = await popover.boundingBox();
+    if (!bridgeBox || !popoverBox) throw new Error('The bridge or its popover has no box.');
+    expect(
+      popoverBox.y >= bridgeBox.y + bridgeBox.height ||
+        popoverBox.y + popoverBox.height <= bridgeBox.y
+    ).toBe(true);
+    await popover.getByRole('button', { name: 'Close', exact: true }).tap();
+    await bench(page).getByRole('button', { name: 'Add support', exact: true }).tap();
     await expect(bench(page)).toBeVisible();
     const canvas = page.getByRole('application', { name: 'Canvas view' });
     const placement = canvas.locator('svg rect.target');
@@ -3381,9 +3622,10 @@ test.describe('narrow workspace', () => {
     });
     await page.touchscreen.tap(tap.x, tap.y);
     await expect(bench(page).getByRole('status')).toContainText('Place end 2');
-    await panels.getByRole('button', { name: 'Settings' }).tap();
-    expect(Number(await supports.getByLabel('End 1 X (mm)').inputValue())).toBeCloseTo(tap.mm, 0);
-    await panels.getByRole('button', { name: 'Canvas' }).tap();
+    expect(Number(await bench(page).getByLabel('End 1 X (mm)').inputValue())).toBeCloseTo(
+      tap.mm,
+      0
+    );
     await page.touchscreen.tap(tap.x, tap.y);
     await expect(bench(page).getByRole('status')).toContainText('Apply support');
     await bench(page).getByRole('button', { name: 'Apply support' }).tap();
@@ -3392,12 +3634,12 @@ test.describe('narrow workspace', () => {
 
     await panels.getByRole('button', { name: 'Settings' }).tap();
     await supports.getByRole('button', { name: 'Add support', exact: true }).press('Enter');
-    await expect(supports.getByLabel('End 1 X (mm)')).toBeFocused();
-    await supports.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await panels.getByRole('button', { name: 'Canvas' }).tap();
-    await expect(
-      page.getByRole('button', { name: 'Painted result', exact: true })
-    ).toBeInViewport();
+    await bench(page).getByText('Enter end coordinates', { exact: true }).press('Enter');
+    await expect(bench(page).getByLabel('End 1 X (mm)')).toBeVisible();
+    await bench(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await viewTrigger(page).tap();
+    await expect(viewOption(page, 'Painted result')).toBeInViewport();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Files', exact: true }).tap();
     await expect(page.getByRole('button', { name: 'Save 3MF' })).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 768 });

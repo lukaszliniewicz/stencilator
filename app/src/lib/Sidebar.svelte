@@ -3,6 +3,7 @@
   import ArtworkControls from './ArtworkControls.svelte';
   import PlateIssues from './PlateIssues.svelte';
   import Segmented from './Segmented.svelte';
+  import SidebarSection from './SidebarSection.svelte';
   import TileCanvas from './TileCanvas.svelte';
   import { num, text } from './text';
   import type { Workbench } from './workbench.svelte';
@@ -17,6 +18,8 @@
   let { bench, dark, choose, typeText }: Props = $props();
 
   let previewWidth = $state(0);
+  let artworkOpen = $state(false);
+  let paintsOpen = $state(false);
   const chart = $derived(bench.chart);
   const freeform = $derived(bench.isFreeform ? bench.freeform : undefined);
   const paints = $derived(bench.isFreeform ? freeform : chart);
@@ -39,13 +42,11 @@
 
 <div class="sidebar">
   {#if bench.isFreeform}
-    <section aria-labelledby="artwork-heading">
-      <h2 id="artwork-heading" class="label heading">{text.freeform.artwork}</h2>
+    <SidebarSection title={text.freeform.artwork} compact bind:open={artworkOpen}>
       <ArtworkControls {bench} {choose} {typeText} />
-    </section>
+    </SidebarSection>
   {:else}
-    <section aria-labelledby="picture-heading">
-      <h2 id="picture-heading" class="label heading">{text.picture.heading}</h2>
+    <SidebarSection title={text.picture.heading} compact bind:open={artworkOpen}>
       {#if bench.source}
         <img class="thumbnail" src={bench.pictureUrl} alt={text.picture.alt} />
         <p class="file">
@@ -56,17 +57,14 @@
           {text.picture.replace}
         </button>
       {/if}
-    </section>
+    </SidebarSection>
   {/if}
 
   {#if paints}
-    <section aria-labelledby="paints-heading">
-      <h2 id="paints-heading" class="label heading split">
-        <span>{text.paints.heading}</span>
-        <span class="aside">
-          {freeform ? text.coating.heading : text.paints.order(paints.counts.length)}
-        </span>
-      </h2>
+    <SidebarSection title={text.paints.heading} compact bind:open={paintsOpen}>
+      {#snippet summary()}
+        {freeform ? text.coating.heading : text.paints.order(paints.counts.length)}
+      {/snippet}
       <ul class="paints">
         {#each rows as i (i)}
           {@const colour = bench.colours[i] ?? ''}
@@ -270,7 +268,7 @@
           </figcaption>
         </figure>
       {/if}
-    </section>
+    </SidebarSection>
   {/if}
 
   <footer class="note">
@@ -281,27 +279,8 @@
 <style>
   .sidebar {
     min-height: 100%;
-    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .heading {
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .split {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
   }
 
   .paint-name {
@@ -326,11 +305,6 @@
     padding-inline: 7px;
     min-height: 34px;
     font-size: 11px;
-  }
-
-  .aside {
-    font-weight: 400;
-    color: var(--text-3);
   }
 
   .thumbnail {
@@ -502,6 +476,7 @@
 
   footer {
     margin-top: auto;
+    padding: 10px 14px;
     display: flex;
     flex-direction: column;
     gap: 4px;
