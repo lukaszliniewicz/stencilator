@@ -16,7 +16,6 @@
   import Sidebar from './lib/Sidebar.svelte';
   import { text } from './lib/text';
   import { Theme, type ThemeChoice } from './lib/theme.svelte';
-  import Toolbar from './lib/Toolbar.svelte';
   import { fileKind, type Preset, Workbench } from './lib/workbench.svelte';
   import {
     type ReplacementTarget,
@@ -30,7 +29,6 @@
   type PickerUse = 'new' | 'replace' | 'incoming';
   type Popup =
     | 'projects'
-    | 'actions'
     | 'rename'
     | 'remove'
     | 'incoming'
@@ -68,7 +66,9 @@
   let main: HTMLElement | undefined = $state();
   let projectButton: HTMLButtonElement | undefined = $state();
   const focusProject = (): void => projectButton?.focus();
-  let sizeHeading: HTMLElement | undefined = $state();
+  let sizeHeading: HTMLButtonElement | undefined = $state();
+  let sizeOpen = $state(false);
+  const active = $derived(!!workspace.id && !workspace.starting);
   const artworkId = $props.id();
   const projects = $derived(
     workspace.projects.filter(({ title }) =>
@@ -200,6 +200,7 @@
   async function editSize(): Promise<void> {
     bench.go('bench');
     panel = 'settings';
+    sizeOpen = true;
     await tick();
     sizeHeading?.focus();
     sizeHeading?.scrollIntoView({ block: 'nearest' });
@@ -243,6 +244,7 @@
     }
     if (modal || workspace.busy) return;
     if (event.key === 'Escape' && bench.supportDraft) {
+      if (document.querySelector(':popover-open')) return;
       event.preventDefault();
       bench.cancelSupport();
       return;
@@ -319,9 +321,7 @@
     projects={() => {
       show('projects');
     }}
-    actions={() => {
-      show('actions');
-    }}
+    focusCanvas={() => void focusCanvas()}
     files={openFiles}
     back={backToCanvas}
   />
@@ -346,6 +346,7 @@
         choose('new');
       }}
       importProject={() => void chooseProject()}
+      onStarted={() => void focusCanvas()}
       resume={() => {
         workspace.starting = false;
         void focusCanvas();
@@ -416,7 +417,6 @@
             <Files {bench} dark={theme.dark} shared={sharedFiles} />
           {/if}
         {:else}
-          <Toolbar {bench} />
           {#if bench.view === 'bed'}
             <PrintBed
               {bench}
@@ -442,13 +442,16 @@
           {bench}
           {workspace}
           bind:sizeHeading
+          bind:sizeOpen
           changeBed={() => {
             show('printer');
           }}
           manageProfiles={() => {
             show('profiles');
           }}
-          placeSupport={() => void focusCanvas()}
+          placeSupport={() => {
+            panel = 'canvas';
+          }}
         />
       </aside>
     </div>
@@ -457,173 +460,227 @@
 
 {#if dragging}<div class="drop" aria-hidden="true">{text.freeform.dropping}</div>{/if}
 
-{#if modal === 'projects'}
-  <Modal title={words.projects} {dismiss} busy={workspace.busy}>
-    <input
-      type="search"
-      class="field-input"
-      aria-label={words.search}
-      placeholder={words.search}
-      bind:value={search}
-      disabled={workspace.busy}
-    />
-    {#if projects.length}
-      <ul class="project-list quiet-scroll">
-        {#each projects as project (project.id)}
-          <li>
+{#if modal === 'projects' || modal === 'rename' || (modal === 'remove' && removeProject)}
+  <Modal
+    title={modal === 'rename'
+      ? words.renameTitle
+      : modal === 'remove'
+        ? words.removeTitle
+        : words.projects}
+    {dismiss}
+    busy={workspace.busy}
+  >
+    {#if modal === 'projects'}
+      <div class="project-start">
+        <button
+          type="button"
+          class="button primary"
+          disabled={workspace.busy || workspace.initialising}
+          onclick={() => {
+            dismiss();
+            workspace.goNew();
+          }}
+        >
+          {words.newProject}
+        </button>
+        <button
+          type="button"
+          class="quiet"
+          disabled={workspace.busy}
+          onclick={() => void chooseProject()}
+        >
+          {text.project.open}
+        </button>
+      </div>
+
+      {#if active}
+        <div class="current-project">
+          <p class="label">{words.current}</p>
+          <p><strong>{workspace.title}</strong></p>
+          {#if workspace.sample}<p class="note">{words.temporarySample}</p>{/if}
+          <div class="button-row">
+            {#if workspace.sample}
+              <button
+                type="button"
+                class="quiet"
+                disabled={workspace.busy}
+                onclick={workspace.keep}
+              >
+                {words.keep}
+              </button>
+            {/if}
             <button
               type="button"
+              class="quiet"
+              disabled={!bench.canSaveProject || workspace.busy}
+              onclick={() => {
+                dismiss();
+                void workspace.download();
+              }}
+            >
+              {text.project.save}
+            </button>
+            <button
+              type="button"
+              class="quiet"
               disabled={workspace.busy}
+              onclick={() => {
+                show('rename');
+              }}
+            >
+              {words.rename}
+            </button>
+            <button
+              type="button"
+              class="quiet"
+              disabled={workspace.busy || workspace.upgrade || workspace.conflict}
               onclick={async () => {
-                if (await workspace.openSaved(project.id)) {
+                if (await workspace.copy()) {
                   dismiss();
                   await focusCanvas();
                 }
               }}
             >
-              <strong>{project.title}</strong>
-              <span class="note">
-                {words.edited(text.project.modes[project.mode], project.editedAt)}
-              </span>
+              {words.duplicate}
             </button>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="note">{search.trim() ? words.noMatches : words.noProjects}</p>
-    {/if}
-    <div class="button-row">
-      <button
-        type="button"
-        class="quiet"
-        disabled={workspace.busy}
-        onclick={() => void chooseProject()}
-      >
-        {text.project.open}
-      </button>
-      <button
-        type="button"
-        class="quiet"
-        disabled={workspace.busy}
-        onclick={() => {
-          show('profiles');
-        }}
-      >
-        {text.printer.manage}
-      </button>
-      <button
-        type="button"
-        class="quiet"
-        disabled={workspace.busy}
-        onclick={() => {
-          show('backup');
-        }}
-      >
-        {text.backup.open}
-      </button>
-    </div>
-    <p class="note">{words.local}</p>
-    {#if workspace.message || bench.problem}
-      <p class="notice" role="alert">{workspace.message || bench.problem}</p>
-    {/if}
-  </Modal>
-{:else if modal === 'actions'}
-  <Modal title={words.projectActions} {dismiss} busy={workspace.busy}>
-    <p><strong>{workspace.title}</strong></p>
-    <div class="button-row">
-      <button
-        type="button"
-        class="button primary"
-        disabled={!bench.canSaveProject || workspace.busy}
-        onclick={() => {
-          dismiss();
-          void workspace.download();
-        }}
-      >
-        {text.project.save}
-      </button>
-      <button
-        type="button"
-        class="quiet"
-        disabled={workspace.busy}
-        onclick={() => {
-          show('rename');
-        }}
-      >
-        {words.rename}
-      </button>
-      <button
-        type="button"
-        class="quiet"
-        disabled={workspace.busy || workspace.upgrade || workspace.conflict}
-        onclick={async () => {
-          if (await workspace.copy()) dismiss();
-        }}
-      >
-        {words.duplicate}
-      </button>
-      <button
-        type="button"
-        class="quiet"
-        disabled={!workspace.removable || workspace.busy}
-        onclick={() => {
-          show('remove');
-        }}
-      >
-        {words.remove}
-      </button>
-    </div>
-    {#if workspace.message}<p class="notice" role="alert">{workspace.message}</p>{/if}
-  </Modal>
-{:else if modal === 'rename'}
-  <Modal title={words.renameTitle} {dismiss} busy={workspace.busy}>
-    <form class="dialog-form" onsubmit={submitRename}>
-      <label class="dialog-field">
-        <span class="label">{words.nameLabel}</span>
+            <button
+              type="button"
+              class="quiet"
+              disabled={!workspace.removable || workspace.busy}
+              onclick={() => {
+                show('remove');
+              }}
+            >
+              {words.remove}
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      {#if workspace.projects.length}
         <input
-          type="text"
+          type="search"
           class="field-input"
-          required
-          maxlength={TITLE_LIMIT}
-          bind:value={rename}
+          aria-label={words.search}
+          placeholder={words.search}
+          bind:value={search}
+          disabled={workspace.busy}
         />
-      </label>
-      {#if renameNotice}<p class="notice" role="alert">{renameNotice}</p>{/if}
+      {/if}
+      {#if projects.length}
+        <ul class="project-list quiet-scroll">
+          {#each projects as project (project.id)}
+            <li>
+              <button
+                type="button"
+                disabled={workspace.busy}
+                aria-current={project.id === workspace.id ? 'true' : undefined}
+                onclick={async () => {
+                  if (await workspace.openSaved(project.id)) {
+                    dismiss();
+                    await focusCanvas();
+                  }
+                }}
+              >
+                <strong>{project.title}</strong>
+                <span class="note">
+                  {words.edited(text.project.modes[project.mode], project.editedAt)}
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else if search.trim() || !active || !workspace.sample}
+        <p class="note">{search.trim() ? words.noMatches : words.noProjects}</p>
+      {/if}
       <div class="button-row">
         <button
-          type="submit"
-          class="button primary"
-          disabled={!rename.trim() || workspace.busy || workspace.id !== renameFrom?.id}
+          type="button"
+          class="quiet"
+          disabled={workspace.busy}
+          onclick={() => {
+            show('profiles');
+          }}
         >
-          {words.saveName}
+          {text.printer.manage}
         </button>
-        <button type="button" class="quiet" onclick={dismiss}>{words.cancel}</button>
+        <button
+          type="button"
+          class="quiet"
+          disabled={workspace.busy}
+          onclick={() => {
+            show('backup');
+          }}
+        >
+          {text.backup.open}
+        </button>
       </div>
-    </form>
-  </Modal>
-{:else if modal === 'remove' && removeProject}
-  {@const current = workspace.removable === removeProject}
-  <Modal title={words.removeTitle} {dismiss} busy={workspace.busy}>
-    <p>{words.removeConfirm(removeProject.title)}</p>
-    <div class="button-row">
-      <button
-        type="button"
-        class="button primary"
-        disabled={workspace.busy || !current}
-        onclick={async () => {
-          if (removeProject && (await workspace.remove(removeProject))) dismiss();
-        }}
-      >
-        {words.removeButton}
-      </button>
-      <button type="button" class="quiet" disabled={workspace.busy} onclick={dismiss}>
-        {words.cancel}
-      </button>
-    </div>
-    {#if !current}
-      <p class="notice" role="alert">{words.removeChanged}</p>
-    {:else if workspace.message}
-      <p class="notice" role="alert">{workspace.message}</p>
+      <p class="note">{words.local}</p>
+      {#if workspace.message || bench.problem}
+        <p class="notice" role="alert">{workspace.message || bench.problem}</p>
+      {/if}
+    {:else if modal === 'rename'}
+      <form class="dialog-form" onsubmit={submitRename}>
+        <label class="dialog-field">
+          <span class="label">{words.nameLabel}</span>
+          <input
+            type="text"
+            class="field-input"
+            required
+            maxlength={TITLE_LIMIT}
+            bind:value={rename}
+          />
+        </label>
+        {#if renameNotice}<p class="notice" role="alert">{renameNotice}</p>{/if}
+        <div class="button-row">
+          <button
+            type="submit"
+            class="button primary"
+            disabled={!rename.trim() || workspace.busy || workspace.id !== renameFrom?.id}
+          >
+            {words.saveName}
+          </button>
+          <button
+            type="button"
+            class="quiet"
+            onclick={() => {
+              show('projects');
+            }}
+          >
+            {words.cancel}
+          </button>
+        </div>
+      </form>
+    {:else if removeProject}
+      {@const current = workspace.removable === removeProject}
+      <p>{words.removeConfirm(removeProject.title)}</p>
+      <div class="button-row">
+        <button
+          type="button"
+          class="button primary"
+          disabled={workspace.busy || !current}
+          onclick={async () => {
+            if (removeProject && (await workspace.remove(removeProject))) dismiss();
+          }}
+        >
+          {words.removeButton}
+        </button>
+        <button
+          type="button"
+          class="quiet"
+          disabled={workspace.busy}
+          onclick={() => {
+            show('projects');
+          }}
+        >
+          {words.cancel}
+        </button>
+      </div>
+      {#if !current}
+        <p class="notice" role="alert">{words.removeChanged}</p>
+      {:else if workspace.message}
+        <p class="notice" role="alert">{workspace.message}</p>
+      {/if}
     {/if}
   </Modal>
 {:else if modal === 'incoming' && incoming}
@@ -755,6 +812,21 @@
     font: 400 28px/1.2 var(--serif);
     text-align: center;
     pointer-events: none;
+  }
+
+  .project-start {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .current-project {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
   }
 
   .project-list {

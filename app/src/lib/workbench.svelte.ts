@@ -20,6 +20,8 @@ import {
   type Point,
   type ProjectFont,
   type ProjectMode,
+  type RaisedDimensions,
+  type RaisedOverrides,
   type SupportDrawing,
   type SupportEdit,
   type SupportKind,
@@ -44,6 +46,9 @@ import {
   guessSizing,
   isSkipped,
   normaliseDefaults,
+  raisedDimensions,
+  raisedDimensionsFit,
+  raisedOverrides,
   sanitise,
   toProjectSettings,
   toggledStencil,
@@ -121,6 +126,9 @@ interface SavedHistory {
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+const sameEnds = (a: Ends | undefined, b: Ends | undefined): boolean =>
+  !!a && !!b && ([0, 1] as const).every((i) => a[i][0] === b[i][0] && a[i][1] === b[i][1]);
+
 const sameEdit = (a: Edit, b: Edit): boolean =>
   equalSettings(a.settings, b.settings) &&
   a.typed === b.typed &&
@@ -192,6 +200,7 @@ export class Workbench {
   supportProblem = $state('');
   checkingSupport = $state(false);
   #supportCheck: Promise<void> | undefined;
+  #supportRequest = 0;
   canUndo = $state(false);
   canRedo = $state(false);
   version = $state('');
@@ -488,17 +497,28 @@ export class Workbench {
   };
 
   selectSupport = (support: SupportDrawing): void => {
-    if (!this.ready || this.supportDraft) return;
-    this.#support = support;
-  };
-
-  editSupport = (support?: SupportDrawing): void => {
-    const plate = this.selectedPlate;
-    if (!this.ready || !plate || this.supportKind === 'none') return;
+    if (!this.ready || this.supportDraft || this.checkingSupport) return;
     this.screen = 'bench';
     this.view = 'stencil';
     this.plateView = 'top';
     this.supportProblem = '';
+    this.#support = support;
+  };
+
+  closeSupport = (): void => {
+    this.#support = undefined;
+    // A check that is still running finishes and reports on the plate instead.
+    if (!this.checkingSupport) this.supportProblem = '';
+  };
+
+  editSupport = (support?: SupportDrawing): void => {
+    const plate = this.selectedPlate;
+    if (!this.ready || !plate || this.supportKind === 'none' || this.checkingSupport) return;
+    this.screen = 'bench';
+    this.view = 'stencil';
+    this.plateView = 'top';
+    this.supportProblem = '';
+    this.closeSupport();
     this.supportDraft = {
       plate,
       support,
@@ -530,6 +550,8 @@ export class Workbench {
   };
 
   cancelSupport = (): void => {
+    this.#supportRequest++;
+    this.closeSupport();
     this.supportDraft = undefined;
     this.supportProblem = '';
     this.checkingSupport = false;
@@ -542,29 +564,95 @@ export class Workbench {
       this.supportProblem = text.supports.bothEnds;
       return;
     }
-    const index = this.freeform?.plates.indexOf(draft.plate) ?? -1;
+    const local =
+      draft.support?.edit === undefined
+        ? undefined
+        : this.settings.supportEdits[draft.support.edit]?.raised;
+    await this.#startSupportCheck(draft.plate, draft.support, draft.ends, local);
+  };
+
+  resizeSupport = async (
+    support: SupportDrawing,
+    dimensions: RaisedDimensions,
+    all: boolean
+  ): Promise<void> => {
+    const plate = this.selectedPlate;
+    if (
+      !this.ready ||
+      !plate ||
+      !support.raised ||
+      this.selectedSupport !== support ||
+      this.checkingSupport
+    )
+      return;
+    this.supportProblem = '';
+    if (!raisedDimensionsFit(dimensions, this.settings.thicknessMm)) {
+      this.supportProblem = text.supports.dimensionRange;
+      return;
+    }
+    if (all) {
+      const edits = $state.snapshot(this.settings.supportEdits).flatMap((edit) => {
+        if (!edit.raised) return [edit];
+        if (sameEnds(edit.ends, edit.original)) return [];
+        delete edit.raised;
+        return [edit];
+      });
+      this.#commitSupportEdits(edits, dimensions);
+      return;
+    }
+    const local = raisedOverrides(dimensions, raisedDimensions(this.settings));
+    await this.#startSupportCheck(plate, support, support.ends, local);
+  };
+
+  #startSupportCheck(
+    plate: PlateReport,
+    support: SupportDrawing | undefined,
+    ends: Ends,
+    raised: RaisedOverrides | undefined
+  ): Promise<void> | undefined {
+    const index = this.freeform?.plates.indexOf(plate) ?? -1;
     if (index < 0) return;
     this.checkingSupport = true;
-    this.#supportCheck = this.#checkSupport(draft, index);
-    await this.#supportCheck;
-  };
+    this.#supportCheck = this.#checkSupport(++this.#supportRequest, index, support, ends, raised);
+    return this.#supportCheck;
+  }
 
   /** Lets a support check that is still running add its edit, so leaving can save it. */
   async settleSupport(): Promise<void> {
     await this.#supportCheck;
   }
 
-  async #checkSupport(draft: SupportDraft, index: number): Promise<void> {
+  async #checkSupport(
+    request: number,
+    index: number,
+    support: SupportDrawing | undefined,
+    ends: Ends,
+    raised: RaisedOverrides | undefined
+  ): Promise<void> {
     try {
-      const issue = await this.#engine.supportIssue(index, draft.ends, draft.support?.edit);
-      // Leaving this edit or changing the project clears the draft.
-      if (this.supportDraft !== draft) return;
-      if (issue) this.supportProblem = text.supports.issues[issue];
-      else this.#storeSupport(draft.support, draft.ends);
+      const issue = await this.#engine.supportIssue(
+        index,
+        ends,
+        support?.edit,
+        raised && { ...raised }
+      );
+      if (this.#supportRequest !== request) return;
+      if (issue) this.#refuseSupport(support, text.supports.issues[issue]);
+      else this.#storeSupport(support, ends, raised);
     } catch (error) {
-      if (this.supportDraft === draft) this.supportProblem = message(error);
+      if (this.#supportRequest === request) this.#refuseSupport(support, message(error));
     } finally {
-      if (this.supportDraft === draft) this.checkingSupport = false;
+      if (this.#supportRequest === request) this.checkingSupport = false;
+    }
+  }
+
+  /** Says why a check failed, naming the bridge if its editor was closed in the meantime. */
+  #refuseSupport(support: SupportDrawing | undefined, problem: string): void {
+    this.supportProblem = problem;
+    if (!support || this.supportDraft || this.selectedSupport === support) return;
+    const index = this.drawing?.supports?.indexOf(support) ?? -1;
+    if (index >= 0) {
+      this.supportProblem = text.supports.unchanged(index, support.raised !== undefined, problem);
     }
   }
 
@@ -582,27 +670,43 @@ export class Workbench {
     );
   };
 
-  #storeSupport(support: SupportDrawing | undefined, ends?: Ends): void {
+  #storeSupport(support: SupportDrawing | undefined, ends?: Ends, raised?: RaisedOverrides): void {
     const paint = this.selectedPlate?.colour;
     const kind = this.supportKind;
     if (!paint || kind === 'none') return;
     const edits = $state.snapshot(this.settings.supportEdits);
     const i = support?.edit;
-    if (support?.issue === 'suggestion' && i !== undefined) {
-      const keptEnds = edits[i]?.ends;
-      edits.splice(i, 1, ...(keptEnds ? [{ paint, kind, ends: keptEnds }] : []));
+    const previous = i === undefined ? undefined : edits[i];
+    if (support?.issue === 'suggestion' && i !== undefined && previous) {
+      const kept = previous.ends
+        ? [
+            {
+              paint,
+              kind,
+              ends: previous.ends,
+              ...(previous.raised ? { raised: previous.raised } : {})
+            }
+          ]
+        : [];
+      edits.splice(i, 1, ...kept);
       this.#commitSupportEdits(edits);
       return;
     }
-    const original = i === undefined ? support?.ends : edits[i]?.original;
+    const original = i === undefined ? support?.ends : previous?.original;
     const next: SupportEdit = {
       paint,
       kind,
       ...(original ? { original } : {}),
-      ...(ends ? { ends } : {})
+      ...(ends ? { ends } : {}),
+      ...(ends && raised ? { raised } : {})
     };
-    if (i !== undefined) edits.splice(i, 1, ...(original || ends ? [next] : []));
-    else edits.push(next);
+    const redundant = !raised && sameEnds(original, ends);
+    if (i !== undefined) edits.splice(i, 1, ...(!redundant && (original || ends) ? [next] : []));
+    else if (!redundant) edits.push(next);
+    else {
+      this.cancelSupport();
+      return;
+    }
     if (edits.length > 512) {
       this.supportProblem = text.supports.tooMany;
       return;
@@ -610,11 +714,17 @@ export class Workbench {
     this.#commitSupportEdits(edits);
   }
 
-  #commitSupportEdits(edits: SupportEdit[]): void {
+  #commitSupportEdits(edits: SupportEdit[], dimensions?: RaisedDimensions): void {
     this.#flush();
     this.#history.record(this.#snapshot());
-    this.change('supportEdits', edits);
-    this.#support = undefined;
+    this.#changing();
+    this.settings.supportEdits = edits;
+    if (dimensions) {
+      this.settings.connectorWidthMm = dimensions.width_mm;
+      this.settings.connectorClearanceMm = dimensions.clearance_mm;
+      this.settings.beamMm = dimensions.beam_mm;
+      this.settings.connectorRoof = dimensions.roof;
+    }
     this.#history.record(this.#snapshot());
     this.#syncHistory();
   }

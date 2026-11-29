@@ -58,12 +58,20 @@ stored in `freeform.support_edits`: each names a `paint`, a `kind` (`"flat"` or
 is `[[x1, y1], [x2, y2]]` in integer micrometres from the plate's bottom-left
 corner, y up. The check report uses millimetres.
 
+For raised connectors, `freeform.raised_connectors.roof` accepts `"flat"`
+(the default), `"triangular"` or `"teardrop"`. The sloped roofs rise from
+the specified clearance and close at a peak. A placed raised support edit
+can also include a `raised` object with any of `width_mm`, `clearance_mm`,
+`beam_mm` and `roof`. Omitted values follow the project's raised connector
+settings. The CLI sets the project roof with `--connector-roof`.
+
 | Format | When it is needed                                                                               |
 | ------ | ----------------------------------------------------------------------------------------------- |
 | 1      | Plain plates and tiles                                                                          |
 | 2      | Flat bridges                                                                                    |
 | 3      | A registration frame, with or without flat bridges                                              |
 | 4      | Raised connectors, manual supports, saved inactive support dimensions, paint order or finishing |
+| 5      | Triangular or teardrop roofs, or dimensions set for individual raised connectors                |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

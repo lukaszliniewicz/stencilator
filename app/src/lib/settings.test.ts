@@ -40,6 +40,7 @@ describe('settings', () => {
       bridgeWidthMm: 1.2,
       connectorWidthMm: 1.2,
       connectorClearanceMm: 4,
+      connectorRoof: 'flat',
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
@@ -225,6 +226,7 @@ describe('settings', () => {
       artHeightMm: 135,
       supportKind: 'flat',
       bridgeWidthMm: 1.4,
+      connectorRoof: 'teardrop',
       registrationClearanceMm: 0.35,
       bedDepthMm: 210,
       skipped: ['#202030']

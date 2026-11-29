@@ -181,6 +181,28 @@ const freeform = [
     fromProject: true,
   },
   {
+    name: "raised O with triangular roofs",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "triangular" } } },
+    args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
+  },
+  {
+    name: "mixed roofs with a diagonal teardrop",
+    project: () => engine.Project.text("O"),
+    settings: {
+      freeform: {
+        raised_connectors: {},
+        support_edits: [{
+          paint: "#000000", kind: "raised",
+          original: [[20200, 26983], [20200, 33400]],
+          ends: [[20220, 26983], [20200, 33400]],
+          raised: { width_mm: 1.1, roof: "teardrop" },
+        }],
+      },
+    },
+    fromProject: true,
+  },
+  {
     name: "badge in reverse coat order",
     project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
     settings: {

@@ -14,8 +14,8 @@ use stencilator_core::artwork::{ArtworkSettings, LabelMap, label_drawing, label_
 use stencilator_core::chart::{build_chart, merge_paints};
 use stencilator_core::drawing::{Drawing, parse_svg, text_drawing};
 use stencilator_core::plate::{
-    Plate, PlateProblems, PlateReport, PlateSettings, SupportIssue, build_plates, inspect_plate, paint_paths_json,
-    plate_drawing, plate_files, plates_3mf, registration_frame, reports_json,
+    Plate, PlateProblems, PlateReport, PlateSettings, RaisedOverrides, SupportIssue, build_plates, inspect_plate,
+    paint_paths_json, plate_drawing, plate_files, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{self, BUILT_IN_FONTS, Colour, Font, Source, read_project};
 use stencilator_core::source::{Image, decode};
@@ -536,11 +536,24 @@ impl Plates {
     ///
     /// # Errors
     ///
-    /// When there is no such plate or there are not two ends.
+    /// When there is no such plate, there are not two ends, or the dimensions are invalid.
     #[wasm_bindgen(js_name = supportIssue)]
-    pub fn support_issue(&self, index: u32, ends: &[i32], edit: Option<u32>) -> Result<Option<String>, JsError> {
+    pub fn support_issue(
+        &self,
+        index: u32,
+        ends: &[i32],
+        edit: Option<u32>,
+        raised: Option<String>,
+    ) -> Result<Option<String>, JsError> {
         let &[x0, y0, x1, y1] = ends else { return Err(JsError::new("Place both ends of the support.")) };
-        let issue = self.plate(index)?.support_issue([[x0, y0], [x1, y1]], edit.map(|i| i as usize));
+        let raised = raised
+            .map(|encoded| serde_json::from_str::<RaisedOverrides>(&encoded))
+            .transpose()
+            .map_err(|_| JsError::new("The bridge dimensions could not be read."))?;
+        let issue = self
+            .plate(index)?
+            .support_issue_with([[x0, y0], [x1, y1]], edit.map(|i| i as usize), raised)
+            .map_err(|e| error(&e))?;
         Ok(issue.map(SupportIssue::code).map(str::to_owned))
     }
 

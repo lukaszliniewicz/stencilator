@@ -8,8 +8,8 @@
 //! extension `.stencilator` to open the file in the web app.
 //! Flat bridges need format 2 and a registration frame needs format 3. Raised
 //! connectors, support edits, custom dimensions for disabled supports, paint order
-//! and finishing need format 4. Projects save in the earliest format that
-//! describes their settings, including settings for the inactive mode.
+//! and finishing need format 4. Shaped roofs and per-connector dimensions need
+//! format 5. Projects save in the earliest format that describes their settings.
 //!
 //! ```json
 //! {
@@ -32,13 +32,14 @@ use crate::quantise::ColourMode;
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = SHAPING_FORMAT;
+pub const FORMAT: u32 = CONNECTOR_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
 const BRIDGES_FORMAT: u32 = 2;
 const REGISTRATION_FORMAT: u32 = 3;
 const SHAPING_FORMAT: u32 = 4;
+const CONNECTOR_FORMAT: u32 = 5;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -705,7 +706,14 @@ impl Project {
 
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
-        if freeform.raised_connectors.is_some()
+        if [freeform.raised_connectors, freeform.inactive_raised_connectors]
+            .into_iter()
+            .flatten()
+            .any(|raised| !raised.roof.is_flat())
+            || freeform.support_edits.iter().any(|edit| edit.raised.is_some())
+        {
+            (CONNECTOR_FORMAT, "shaped connector roofs or per-connector dimensions")
+        } else if freeform.raised_connectors.is_some()
             || freeform.inactive_bridge_width_mm.is_some()
             || freeform.inactive_raised_connectors.is_some()
             || !freeform.support_edits.is_empty()
@@ -957,8 +965,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 5}"#),
-            "This project was saved by a newer version of Stencilator (format 5); this one opens up to format 4. \
+            message(r#"{"stencilator": 6}"#),
+            "This project was saved by a newer version of Stencilator (format 6); this one opens up to format 5. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1004,12 +1012,14 @@ mod tests {
                 kind: SupportKind::Raised,
                 original: Some([[1000, 2000], [3000, 4000]]),
                 ends: None,
+                raised: None,
             },
             SupportEdit {
                 paint: Colour([0; 3]),
                 kind: SupportKind::Raised,
                 original: None,
                 ends: Some([[50, 42], [90, 90]]),
+                raised: None,
             },
         ];
         settings.paint_order = vec![[8, 9, 10], [0; 3]];
@@ -1026,6 +1036,18 @@ mod tests {
         assert!(
             read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string().ends_with("needs format 4.")
         );
+
+        let mut shaped = loaded;
+        shaped.freeform.support_edits[1].raised = Some(crate::plate::RaisedOverrides {
+            width_mm: Some(1.4),
+            roof: Some(crate::plate::RoofProfile::Teardrop),
+            ..crate::plate::RaisedOverrides::default()
+        });
+        let bytes = shaped.to_json();
+        let loaded = read_project(&bytes).unwrap();
+        assert_eq!(loaded.stencilator, 5);
+        assert_eq!(loaded.plate_settings(), shaped.plate_settings());
+        assert_eq!(loaded.to_json(), bytes);
     }
 
     #[test]

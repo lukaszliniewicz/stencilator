@@ -3,8 +3,8 @@
   import PaintedResult from './PaintedResult.svelte';
   import PlateTop from './PlateTop.svelte';
   import Raster from './Raster.svelte';
-  import Segmented from './Segmented.svelte';
   import Sheet from './Sheet.svelte';
+  import SupportPlacement from './SupportPlacement.svelte';
   import { text } from './text';
   import Viewport from './Viewport.svelte';
   import type { Workbench } from './workbench.svelte';
@@ -22,6 +22,28 @@
   let islands = $state(true);
   let webs = $state(true);
   let openings = $state(true);
+  let addSupport: HTMLButtonElement | undefined = $state();
+  let focusBack = $state<{ opener: Element | null }>();
+
+  // When placing a bridge ends, focus goes back to the control that started it if that is
+  // still in view, or else to Add support here. After Apply both stay disabled, and Add
+  // support away, until the plate has been rebuilt and drawn, so this waits for them.
+  // Focus that has moved somewhere meanwhile stays there.
+  $effect(() => {
+    if (!focusBack || !bench.ready || bench.checkingSupport) return;
+    const back = [focusBack.opener, addSupport].find(
+      (element): element is HTMLElement => element instanceof HTMLElement && usable(element)
+    );
+    if (!back) return;
+    focusBack = undefined;
+    if (!document.activeElement || document.activeElement === document.body) back.focus();
+  });
+
+  function usable(element: HTMLElement): boolean {
+    return (
+      element.isConnected && element.getClientRects().length > 0 && !element.matches(':disabled')
+    );
+  }
 
   const width = $derived(room?.width ?? 0);
   const summary = $derived(bench.freeform);
@@ -34,11 +56,6 @@
     return original ? original.width / original.height : 1;
   });
   const stage = $derived(bench.progress === 'plates' ? words.building : words.finding);
-  const plateViews = (['top', '3d'] as const).map((value) => ({
-    value,
-    label: text.printPreview.views[value]
-  }));
-
   function fittedWidth(aspect: number, availableWidth: number, rulers = false, extra = 0): number {
     const border = rulers ? RULER_SPACE : 0;
     const height = (room?.height ?? 0) - CAPTION_SPACE - border - extra;
@@ -151,19 +168,6 @@
 {/snippet}
 
 <div class="bench">
-  {#if bench.view === 'stencil' && summary}
-    <div class="view-options">
-      <Segmented
-        label={text.printPreview.view}
-        options={plateViews}
-        value={bench.plateView}
-        onpick={bench.showPlate}
-      />
-      <label class="alongside note">
-        <input type="checkbox" bind:checked={bench.comparePaint} />{text.coating.alongside}
-      </label>
-    </div>
-  {/if}
   <Viewport
     bind:room
     enabled={bench.view !== 'stencil' || bench.plateView !== '3d'}
@@ -216,24 +220,39 @@
         <input type="checkbox" bind:checked={openings} class="opening-choice" />{words.openingLayer}
       </label>
     </div>
-  {/if}
-  {#if bench.supportDraft}
-    <div class="support-actions">
-      {#if bench.supportProblem}<p class="notice" role="alert">{bench.supportProblem}</p>{/if}
-      <div class="button-row">
+    {#if bench.supportKind !== 'none' && !bench.supportDraft}
+      <div class="bridge-bar">
         <button
           type="button"
-          class="button primary"
-          disabled={bench.checkingSupport || !bench.ready}
-          onclick={bench.applySupport}
+          class="button"
+          disabled={!bench.ready || bench.checkingSupport}
+          bind:this={addSupport}
+          onclick={() => {
+            bench.editSupport();
+          }}
         >
-          {bench.checkingSupport ? text.supports.checking : text.supports.apply}
+          {text.supports.add}
         </button>
-        <button type="button" class="button" onclick={bench.cancelSupport}>
-          {text.supports.cancel}
-        </button>
+        {#if drawing.supports?.length}
+          <p class="note">
+            {bench.supportKind === 'raised' ? text.supports.footprint + '. ' : ''}{text.supports
+              .clickBridge}
+          </p>
+        {/if}
+        {#if bench.supportProblem && !bench.selectedSupport}
+          <!-- A check that finished after its bridge editor was closed. -->
+          <p class="notice" role="alert">{bench.supportProblem}</p>
+        {/if}
       </div>
-    </div>
+    {/if}
+  {/if}
+  {#if bench.supportDraft}
+    <SupportPlacement
+      {bench}
+      onclose={(opener: Element | null) => {
+        focusBack = { opener };
+      }}
+    />
   {/if}
   <p class="status" role="status">
     {#if bench.opening}
@@ -242,6 +261,8 @@
       {stage}
     {:else if bench.supportDraft}
       {bench.supportEndsSet ? text.supports.placed : text.supports.placing(bench.supportDraft.next)}
+    {:else if bench.checkingSupport}
+      {text.supports.checking}
     {:else if summary}
       {words.summary(
         summary.widthMm,
@@ -267,36 +288,6 @@
       linear-gradient(var(--grid) 1px, transparent 1px),
       linear-gradient(90deg, var(--grid) 1px, transparent 1px);
     background-size: 20px 20px;
-  }
-
-  .view-options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 14px;
-    align-items: center;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel);
-  }
-
-  .support-actions {
-    display: none;
-  }
-
-  @media (max-width: 1100px) {
-    .support-actions {
-      display: grid;
-      gap: 6px;
-      padding: 6px 10px;
-      border-top: 1px solid var(--line);
-      background: var(--panel);
-    }
-  }
-
-  .alongside {
-    display: flex;
-    gap: 6px;
-    align-items: center;
   }
 
   .pair {
@@ -332,6 +323,26 @@
 
   .faded {
     opacity: 0.4;
+  }
+
+  .bridge-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    padding: 0 10px 8px;
+  }
+
+  .bridge-bar .button {
+    min-height: 32px;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+
+  .bridge-bar .notice {
+    flex: 1 1 100%;
+    max-width: 60ch;
   }
 
   .overlays {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
+  import BridgePopover from './BridgePopover.svelte';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
 
@@ -18,7 +19,15 @@
     point[0] / 1000,
     drawing.height_mm - point[1] / 1000
   ];
+  let svg: SVGSVGElement | undefined = $state();
+  let previewWidth = $state<number>();
+  const selected = $derived(bench.selectedSupport);
+  const supports = $derived(drawing.supports ?? []);
+  const index = $derived(selected ? supports.indexOf(selected) : -1);
   const draft = $derived(bench.supportDraft);
+  const raised = $derived(bench.supportKind === 'raised');
+  const draftWidth = $derived(draft?.support?.raised?.width_mm ?? bench.settings.connectorWidthMm);
+  const canSelect = $derived(bench.ready && !draft && !bench.checkingSupport);
   const labelSize = $derived((11 * drawing.width_mm) / Math.max(1, width));
   const placedEnds = $derived(draft?.ends.filter((point) => point.every(Number.isFinite)) ?? []);
 
@@ -27,6 +36,31 @@
     if (!matrix) return;
     const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     bench.setSupportEnd([Math.round(x * 1000), Math.round((drawing.height_mm - y) * 1000)]);
+  }
+
+  function anchor(): DOMRectReadOnly {
+    return (
+      svg?.querySelector('.support.selected')?.getBoundingClientRect() ??
+      new DOMRectReadOnly(window.innerWidth / 2, window.innerHeight / 2)
+    );
+  }
+
+  /** Draft guides. The placed footprints come from the engine's actual geometry. */
+  function guide(a: Point, b: Point, width: number): string {
+    const distance = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!Number.isFinite(width) || width <= 0 || distance === 0) return '';
+    const x = (b[0] - a[0]) / distance;
+    const y = (b[1] - a[1]) / distance;
+    const half = width / 2;
+    return [a, b]
+      .map(([px, py], i) => {
+        const length = i === 0 ? width : -width;
+        const start = [px - y * half, py + x * half];
+        const along = [x * length, y * length];
+        const across = [y * width, -x * width];
+        return `M${start.join(',')}l${along.join(',')}l${across.join(',')}l${along.map((v) => -v).join(',')}Z`;
+      })
+      .join(' ');
   }
 
   function keySelect(event: KeyboardEvent, support: SupportDrawing): void {
@@ -39,6 +73,7 @@
 
 <svg
   class="plate"
+  bind:this={svg}
   viewBox="0 0 {drawing.width_mm} {drawing.height_mm}"
   role={drawing.supports?.length ? 'group' : 'img'}
   aria-label={text.freeform.plateFor(plate.paint, plate.colour)}
@@ -50,14 +85,16 @@
   {#if webs}<path class="webs" d={drawing.thin_webs} fill-rule="evenodd" />{/if}
   {#if openings}<path class="openings" d={drawing.narrow_openings} fill-rule="evenodd" />{/if}
 
-  {#each drawing.supports ?? [] as support, i (support)}
+  {#each supports as support, i (support)}
     {@const [a, b] = support.ends.map(millimetres) as [Point, Point]}
+    {@const editing = selected === support}
     <g
       role="button"
-      tabindex={bench.ready && !draft ? 0 : -1}
+      tabindex={canSelect ? 0 : -1}
       aria-label={text.supports.item(i, bench.supportKind === 'raised')}
-      aria-pressed={bench.selectedSupport === support}
-      aria-disabled={!bench.ready || !!draft}
+      aria-haspopup="dialog"
+      aria-expanded={editing}
+      aria-disabled={!canSelect}
       onclick={() => {
         bench.selectSupport(support);
       }}
@@ -65,13 +102,17 @@
         keySelect(event, support);
       }}
       class="support"
-      class:raised={bench.supportKind === 'raised'}
-      class:selected={bench.selectedSupport === support}
+      class:raised
+      class:selected={editing}
     >
       {#if support.issue}
         <line class="invalid" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
       {:else}
-        <path class="footprint" d={support.path} />
+        <path class="beam" d={support.path} />
+        {#if support.feet_path}<path class="feet" d={support.feet_path} />{/if}
+      {/if}
+      {#if editing && previewWidth !== undefined && previewWidth !== support.raised?.width_mm && raised}
+        <path class="guide" d={guide(a, b, previewWidth)} />
       {/if}
       <line class="hit" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
       <text
@@ -91,6 +132,7 @@
     {#if placedEnds.length === 2}
       {@const [a, b] = placedEnds.map(millimetres) as [Point, Point]}
       <line class="draft" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
+      {#if raised}<path class="guide" d={guide(a, b, draftWidth)} />{/if}
     {/if}
     {#each placedEnds as point (point)}
       {@const [x, y] = millimetres(point)}
@@ -105,6 +147,21 @@
     />
   {/if}
 </svg>
+
+{#if selected && index >= 0 && !draft}
+  {#key selected}
+    {@const support = selected}
+    <BridgePopover
+      {bench}
+      {support}
+      {index}
+      {anchor}
+      preview={(width: number) => {
+        previewWidth = width;
+      }}
+    />
+  {/key}
+{/if}
 
 <style>
   .plate {
@@ -151,22 +208,37 @@
     pointer-events: none;
   }
 
-  .footprint {
-    fill: light-dark(#888888, #525252);
+  .beam,
+  .feet,
+  .guide {
     stroke: var(--tint-text);
     stroke-width: 1px;
     vector-effect: non-scaling-stroke;
   }
 
-  .raised .footprint {
-    fill: var(--tint-text);
+  .beam {
+    fill: light-dark(#888888, #525252);
   }
 
-  .support:hover .footprint,
-  .support:focus-visible .footprint,
-  .selected .footprint {
-    fill: light-dark(#93c5fd, #1e3a8a);
+  .raised .beam {
+    fill: color-mix(in srgb, var(--tint-text) 22%, transparent);
+    stroke-dasharray: 4px 3px;
+  }
+
+  .feet {
+    fill: var(--tint-text);
+    stroke: light-dark(#1e3a8a, #bfdbfe);
+  }
+
+  .support:is(:hover, :focus-visible, .selected) :is(.beam, .feet) {
     stroke-width: 2px;
+  }
+
+  .guide {
+    fill: color-mix(in srgb, var(--tint-text) 34%, transparent);
+    stroke-dasharray: 3px 2px;
+    stroke-width: 2px;
+    pointer-events: none;
   }
 
   .invalid,

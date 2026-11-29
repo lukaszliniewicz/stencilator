@@ -395,7 +395,8 @@ export function createHandlers(
         const issue = builtPlates().supportIssue(
           request.index,
           Int32Array.from(request.ends.flat()),
-          request.edit
+          request.edit,
+          request.raised && JSON.stringify(request.raised)
         );
         return { value: issue as SupportIssue | undefined, transfer: [] };
       }
