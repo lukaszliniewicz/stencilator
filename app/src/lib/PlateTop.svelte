@@ -442,9 +442,12 @@
   .landing.invalid {
     fill: light-dark(rgb(220 38 38 / 45%), rgb(255 98 98 / 45%));
     stroke: light-dark(#b91c1c, #fca5a5);
+    stroke-width: 2px;
+    stroke-dasharray: 4px 3px;
   }
 
-  .invalid,
+  /* Lines only: a handle whose foot misses the plate must stay draggable. */
+  line.invalid,
   .draft {
     stroke: var(--tint-text);
     vector-effect: non-scaling-stroke;

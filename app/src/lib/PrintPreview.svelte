@@ -707,6 +707,12 @@
       if (!current.support) bench.setSupportEndAt(current.end, at);
       return;
     }
+    // A press that travels turns the view, and is no click even if it comes back.
+    if (
+      press?.pointer === event.pointerId &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > CLICK_DISTANCE
+    )
+      press = undefined;
     if (event.buttons) return;
     const { clientX, clientY } = event;
     cancelAnimationFrame(hoverFrame);
@@ -744,17 +750,21 @@
     press = undefined;
     if (
       !rig ||
-      !editable ||
       start?.pointer !== event.pointerId ||
       Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_DISTANCE
     )
       return;
     const hit = rig.pick(event.clientX, event.clientY);
+    // Turning the view keeps the bridge editor open; a click away from the bridges closes
+    // it, even while a move is being checked.
+    if (!draft && selected && hit?.kind !== 'bridge' && hit?.kind !== 'handle') {
+      bench.closeSupport();
+      return;
+    }
+    if (!editable) return;
     if (draft) {
       if (hit?.kind === 'plate') bench.setSupportEnd(toUm(hit.point));
     } else if (hit?.kind === 'bridge') bench.selectSupport(hit.support);
-    // Turning the view keeps the bridge editor open; a click away from the bridge closes it.
-    else if (selected && hit?.kind !== 'handle') bench.closeSupport();
   }
 
   /** Ends a drag without keeping it: a dragged end of the draft goes back where it was. */

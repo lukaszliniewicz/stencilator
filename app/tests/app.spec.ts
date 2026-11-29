@@ -1140,6 +1140,47 @@ test('Escape during a drag puts the end back, then closes the editor and returns
   expect(problems).toEqual([]);
 });
 
+test('a bridge end that misses the plate can still be dragged', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
+  await expect(add).toBeEnabled();
+  await add.click();
+  await bench(page).getByText('Enter end coordinates', { exact: true }).click();
+  // A point in an opening, found from the drawn material, in millimetres with y up.
+  const open = await bench(page)
+    .locator('svg.plate')
+    .evaluate((svg: SVGSVGElement) => {
+      const material = new Path2D(svg.querySelector('path.material')?.getAttribute('d') ?? '');
+      const context = document.createElement('canvas').getContext('2d');
+      const { width, height } = svg.viewBox.baseVal;
+      for (let y = height * 0.3; y < height * 0.7; y += 0.25)
+        for (let x = width * 0.3; x < width * 0.7; x += 0.25)
+          if (context && !context.isPointInPath(material, x, y, 'evenodd'))
+            return { x, y: height - y };
+      return undefined;
+    });
+  if (!open) throw new Error('The plate has no opening to test with.');
+  await bench(page).getByLabel('End 1 X (mm)').fill('1');
+  await bench(page).getByLabel('End 1 Y (mm)').fill('1');
+  await bench(page).getByLabel('End 2 X (mm)').fill(open.x.toFixed(2));
+  await bench(page).getByLabel('End 2 Y (mm)').fill(open.y.toFixed(2));
+
+  const missed = bench(page).locator('g.handle').nth(1);
+  await expect(missed).toHaveClass(/invalid/);
+  const knob = missed.locator('.knob');
+  const cx = (await knob.getAttribute('cx')) ?? '';
+  const box = await missed.boundingBox();
+  if (!box) throw new Error('The handle has no box.');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 10, box.y + box.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(knob).not.toHaveAttribute('cx', cx);
+  expect(problems).toEqual([]);
+});
+
 test('turning the 3D view keeps the bridge editor open, and a click away closes it', async ({
   page
 }) => {
@@ -1166,6 +1207,12 @@ test('turning the 3D view keeps the bridge editor open, and a click away closes 
   await page.mouse.move(box.x + 80, box.y + 40, { steps: 5 });
   await page.mouse.up();
   await expect(popover).toBeVisible();
+  // A turn that ends where it began is still a turn, not a click away.
+  await page.mouse.down();
+  await page.mouse.move(box.x + 20, box.y + 90, { steps: 4 });
+  await page.mouse.move(box.x + 81, box.y + 40, { steps: 4 });
+  await page.mouse.up();
+  await expect(popover).toBeVisible();
 
   await page.mouse.click(box.x + 12, box.y + 12);
   await expect(popover).toHaveCount(0);
@@ -1178,6 +1225,31 @@ test('turning the 3D view keeps the bridge editor open, and a click away closes 
   await expect(popover).toHaveCount(0);
   await expect(listed).toBeFocused();
   expect(problems).toEqual([]);
+});
+
+test('a click away closes the 3D bridge editor while a change is checked', async ({ page }) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await showView(page, '3D');
+  const model = bench(page).getByRole('application', {
+    name: '3D preview of the print geometry'
+  });
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  await settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ })
+    .click();
+  const popover = bridgeDialog(page);
+  await popover.getByLabel('Width (mm)').fill('1.4');
+  await check.hold();
+  await popover.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await check.held();
+  const box = await model.boundingBox();
+  if (!box) throw new Error('The 3D view has no box.');
+  await page.mouse.click(box.x + 12, box.y + 12);
+  await expect(popover).toHaveCount(0);
+  await check.release();
 });
 
 test('the colour controls sit in the artwork panel and change the number of paints', async ({
