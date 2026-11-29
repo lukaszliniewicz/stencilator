@@ -714,6 +714,10 @@ pub struct PlateDrawing {
     /// The digits recessed into the spray side.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mark: String,
+    /// Where the feet of a new support must rest, when that differs from `plate`: the
+    /// material before any flat bridges, or the top of a chamfered or numbered plate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landing: Option<String>,
     /// Projected connectors and any saved edits that could not fit.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supports: Vec<SupportDrawing>,
@@ -729,6 +733,10 @@ impl PlateDrawing {
 /// `plate` and its `problems` as a page draws them.
 pub fn plate_drawing(plate: &Plate, problems: &PlateProblems) -> PlateDrawing {
     let height = plate.size_um.1;
+    // The plate's own material, unless flat bridges or the finishing change what feet rest on.
+    let top = plate.surface().top;
+    let landing =
+        (plate.supports.enabled() && !std::ptr::eq(top, &raw const plate.solid)).then(|| svg_path(top, height));
     PlateDrawing {
         width_mm: mm(plate.size_um.0),
         height_mm: mm(height),
@@ -742,6 +750,7 @@ pub fn plate_drawing(plate: &Plate, problems: &PlateProblems) -> PlateDrawing {
             .as_ref()
             .map(|openings| svg_path(&difference(openings, &plate.openings), height)),
         mark: svg_path(&plate.finish.engraving, height),
+        landing,
         supports: plate.supports.drawing(height),
     }
 }
@@ -846,6 +855,7 @@ mod tests {
         assert_eq!((drawing.width_mm, drawing.height_mm), (40.0, 32.0));
         assert!(drawing.plate.starts_with('M') && drawing.islands.starts_with('M'), "{drawing:?}");
         assert_eq!((drawing.thin_webs.as_str(), drawing.narrow_openings.as_str()), ("", ""));
+        assert_eq!(drawing.landing, None, "a plate without supports has no landings to show");
 
         // As JSON, with the plate's file name and figures to the thousandth.
         let json = reports_json(&plates, std::slice::from_ref(&report));
@@ -907,6 +917,11 @@ mod tests {
         assert!(bridges.covered_mm2 > 0.0, "{bridges:?}");
         assert_eq!(plate.size_um, original.size_um);
         assert!((report.opening_mm2 + bridges.covered_mm2 - area_mm2(&original.openings)).abs() < 1e-6, "{bridges:?}");
+        // New feet rest on the plate as it was before its bridges, which the drawing gives.
+        let (_, problems) = inspect_plate(plate, &settings).unwrap();
+        let drawing = plate_drawing(plate, &problems);
+        assert_eq!(drawing.landing, Some(svg_path(plate.flat_base.as_ref().unwrap(), plate.size_um.1)));
+        assert_ne!(drawing.landing.as_deref(), Some(drawing.plate.as_str()));
         let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
         assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
         let area = report.width_mm * report.height_mm - report.opening_mm2;
@@ -922,6 +937,21 @@ mod tests {
         assert!(difference(&plate.supports.footprints(), spray_face).is_empty(), "landings stay full thickness");
         let mesh = inspect(&chamfered.mesh(finished.thickness_mm).unwrap());
         assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+    }
+
+    #[test]
+    fn raised_feet_rest_on_the_finished_spray_face() {
+        let art = map(200, 120, ring);
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..PlateSettings::default() };
+        let plain = &build_plates(&art, &raised, &[PAPER]).unwrap()[0];
+        let (_, problems) = inspect_plate(plain, &raised).unwrap();
+        assert_eq!(plate_drawing(plain, &problems).landing, None, "the plate itself");
+        let chamfered =
+            PlateSettings { finish: FinishSettings { chamfer_mm: 1.0, ..FinishSettings::default() }, ..raised };
+        let plate = &build_plates(&art, &chamfered, &[PAPER]).unwrap()[0];
+        let (_, problems) = inspect_plate(plate, &chamfered).unwrap();
+        let top = plate.finish.top_solid(&plate.solid);
+        assert_eq!(plate_drawing(plate, &problems).landing, Some(svg_path(top, plate.size_um.1)));
     }
 
     #[test]

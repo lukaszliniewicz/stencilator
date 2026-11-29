@@ -391,6 +391,11 @@ pub(super) struct Supports {
 }
 
 impl Supports {
+    /// Whether the plate has supports of either kind.
+    pub(super) fn enabled(&self) -> bool {
+        self.spec.is_some()
+    }
+
     pub(super) fn build(
         spec: Spec,
         surface: &Surface<'_>,
