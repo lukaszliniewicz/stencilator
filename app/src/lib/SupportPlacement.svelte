@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import NumberField from './NumberField.svelte';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
 
   let {
     bench,
-    fallback
+    onclose
   }: {
     bench: Workbench;
-    /** Where focus goes afterwards if the control that started placing has gone. */
-    fallback: () => HTMLElement | undefined;
+    /** Called when placing ends, with the control that had focus when it started. */
+    onclose: (opener: Element | null) => void;
   } = $props();
   const words = text.supports;
   const draft = $derived(bench.supportDraft);
@@ -20,22 +20,11 @@
     instructions?.focus({ preventScroll: true });
   });
 
-  // Placing takes the place of the control that started it. When it ends, by Cancel,
-  // Escape or Apply, hand focus back unless it has already moved somewhere else.
+  // Placing takes the place of the control that started it.
   const opener = document.activeElement === document.body ? null : document.activeElement;
   onDestroy(() => {
-    void tick().then(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      const back = opener instanceof HTMLElement && usable(opener) ? opener : fallback();
-      back?.focus();
-    });
+    onclose(opener);
   });
-
-  function usable(element: HTMLElement): boolean {
-    return (
-      element.isConnected && element.getClientRects().length > 0 && !element.matches(':disabled')
-    );
-  }
 </script>
 
 {#if draft}

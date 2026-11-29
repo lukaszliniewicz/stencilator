@@ -865,7 +865,7 @@ async function showRaisedPlate(page: Page): Promise<void> {
   await showView(page, 'Plate');
 }
 
-test('placing a bridge hands focus back when it is cancelled', async ({ page }) => {
+test('placing a bridge hands focus back when it ends', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
   await showRaisedPlate(page);
@@ -894,6 +894,16 @@ test('placing a bridge hands focus back when it is cancelled', async ({ page }) 
   await bridgeDialog(page).getByRole('button', { name: 'Move ends', exact: true }).press('Enter');
   await expect(cancel).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+
+  // After Apply, Add support is disabled while the plate rebuilds; focus waits for it.
+  await expect(first).toBeEnabled();
+  await first.press('Enter');
+  await moveSelectedBridge(page);
+  const endX = bench(page).getByLabel('End 1 X (mm)');
+  await endX.fill(String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000));
+  await bench(page).getByRole('button', { name: 'Apply support', exact: true }).press('Enter');
+  await expect(cancel).toHaveCount(0);
   await expect(add).toBeFocused();
   expect(problems).toEqual([]);
 });

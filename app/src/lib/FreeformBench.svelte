@@ -23,6 +23,27 @@
   let webs = $state(true);
   let openings = $state(true);
   let addSupport: HTMLButtonElement | undefined = $state();
+  let focusBack = $state<{ opener: Element | null }>();
+
+  // When placing a bridge ends, focus goes back to the control that started it if that is
+  // still in view, or else to Add support here. After Apply both stay disabled, and Add
+  // support away, until the plate has been rebuilt and drawn, so this waits for them.
+  // Focus that has moved somewhere meanwhile stays there.
+  $effect(() => {
+    if (!focusBack || !bench.ready || bench.checkingSupport) return;
+    const back = [focusBack.opener, addSupport].find(
+      (element): element is HTMLElement => element instanceof HTMLElement && usable(element)
+    );
+    if (!back) return;
+    focusBack = undefined;
+    if (!document.activeElement || document.activeElement === document.body) back.focus();
+  });
+
+  function usable(element: HTMLElement): boolean {
+    return (
+      element.isConnected && element.getClientRects().length > 0 && !element.matches(':disabled')
+    );
+  }
 
   const width = $derived(room?.width ?? 0);
   const summary = $derived(bench.freeform);
@@ -226,7 +247,12 @@
     {/if}
   {/if}
   {#if bench.supportDraft}
-    <SupportPlacement {bench} fallback={() => addSupport} />
+    <SupportPlacement
+      {bench}
+      onclose={(opener: Element | null) => {
+        focusBack = { opener };
+      }}
+    />
   {/if}
   <p class="status" role="status">
     {#if bench.opening}
