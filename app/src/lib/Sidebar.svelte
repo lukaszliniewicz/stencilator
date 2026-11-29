@@ -1,8 +1,11 @@
 <script lang="ts">
-  // Artwork, shared paint controls, and the selected stencil or plate report.
+  // Artwork, how its colours become paints, the paints, and the selected stencil or plate.
   import ArtworkControls from './ArtworkControls.svelte';
+  import ColourField from './ColourField.svelte';
+  import NumberField from './NumberField.svelte';
   import PlateIssues from './PlateIssues.svelte';
   import Segmented from './Segmented.svelte';
+  import type { Settings } from './settings';
   import SidebarSection from './SidebarSection.svelte';
   import TileCanvas from './TileCanvas.svelte';
   import { num, text } from './text';
@@ -19,7 +22,20 @@
 
   let previewWidth = $state(0);
   let artworkOpen = $state(false);
+  let coloursOpen = $state(false);
   let paintsOpen = $state(false);
+  const s = $derived(bench.settings);
+  const set =
+    <K extends keyof Settings>(key: K) =>
+    (value: Settings[K]): void => {
+      bench.change(key, value);
+    };
+  // Typed text in colour keeps its own colours, so only the canvas colour applies.
+  const reducing = $derived(!bench.typed || s.mode !== 'colour' || s.colours < 2);
+  const MODES = (['colour', 'greyscale', 'black-white'] as const).map((value) => ({
+    value,
+    label: text.settings.modes[value]
+  }));
   const chart = $derived(bench.chart);
   const freeform = $derived(bench.isFreeform ? bench.freeform : undefined);
   const paints = $derived(bench.isFreeform ? freeform : chart);
@@ -59,6 +75,35 @@
       {/if}
     </SidebarSection>
   {/if}
+
+  <SidebarSection title={text.settings.colourHeading} compact bind:open={coloursOpen}>
+    {#snippet summary()}
+      {reducing ? text.settings.colourSummary(s.mode, s.colours) : ''}
+    {/snippet}
+    {#if reducing}
+      <Segmented
+        label={text.settings.mode}
+        options={MODES}
+        value={s.mode}
+        stretch
+        onpick={set('mode')}
+      />
+      <div class="most">
+        <NumberField
+          label={text.settings.colours}
+          value={s.colours}
+          disabled={s.mode === 'black-white'}
+          onchange={set('colours')}
+        />
+      </div>
+      {#if s.mode === 'black-white'}<p class="note">{text.settings.twoPaints}</p>{/if}
+    {/if}
+    <ColourField
+      label={text.settings.background}
+      value={s.background}
+      onchange={set('background')}
+    />
+  </SidebarSection>
 
   {#if paints}
     <SidebarSection title={text.paints.heading} compact bind:open={paintsOpen}>
@@ -281,6 +326,10 @@
     min-height: 100%;
     display: flex;
     flex-direction: column;
+  }
+
+  .most {
+    max-width: calc(50% - 6px);
   }
 
   .paint-name {

@@ -28,7 +28,7 @@
 </script>
 
 {#if draft}
-  <div class="placement">
+  <div class="placement" role="group" aria-label={draft.support ? words.move : words.add}>
     <p class="note" tabindex="-1" bind:this={instructions}>{words.placement}</p>
     {#if bench.supportProblem}<p class="notice" role="alert">{bench.supportProblem}</p>{/if}
     <div class="controls">
@@ -65,11 +65,15 @@
 
 <style>
   .placement {
+    flex: 0 1 470px;
     display: grid;
     gap: 6px;
-    padding: 8px 12px;
+    max-height: calc(100dvh - 160px);
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--line-strong);
     background: var(--panel);
-    border-top: 1px solid var(--line);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
   }
 
   .controls {
@@ -95,5 +99,11 @@
     grid-template-columns: repeat(2, minmax(0, 125px));
     gap: 8px;
     padding: 6px;
+  }
+
+  @media (pointer: coarse) {
+    .controls button {
+      min-height: 44px;
+    }
   }
 </style>

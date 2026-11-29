@@ -11,13 +11,26 @@
     support,
     index,
     anchor,
-    preview
+    follow,
+    dimmed = false,
+    preview,
+    returnTo,
+    keepsOpen
   }: {
     bench: Workbench;
     support: SupportDrawing;
     index: number;
     anchor: () => DOMRectReadOnly;
-    preview: (width: number) => void;
+    /** Calls `place` whenever the bridge moves on the screen, as the 3D view turns. */
+    follow?: (place: () => void) => (() => void) | undefined;
+    /** Steps out of the way while one of the bridge's ends is dragged. */
+    dimmed?: boolean;
+    /** Shows a new width on the plate before it is applied. */
+    preview?: (width: number) => void;
+    /** Where focus goes as the editor closes, when the control that opened it is gone. */
+    returnTo?: () => HTMLElement | null | undefined;
+    /** Whether a press outside leaves the editor open, as turning the 3D view does. */
+    keepsOpen?: (target: Node) => boolean;
   } = $props();
 
   const words = text.supports;
@@ -62,8 +75,19 @@
         : bridge.top - node.getBoundingClientRect().height - gap;
     } else {
       node.style.removeProperty('max-height');
-      left = onRight ? bridge.right + gap : bridge.left - width - gap;
-      top = Math.min(bridge.top, clientHeight - node.getBoundingClientRect().height - gap);
+      const height = node.getBoundingClientRect().height;
+      left = Math.max(
+        gap,
+        Math.min(
+          onRight ? bridge.right + gap : bridge.left - width - gap,
+          clientWidth - width - gap
+        )
+      );
+      // Beside the bridge, stay above the canvas's zoom buttons rather than cover them.
+      const buttons = document.querySelector('[data-canvas-controls]')?.getBoundingClientRect();
+      const level = buttons && left < buttons.right && left + width > buttons.left;
+      const floor = level ? buttons.top - gap : clientHeight - gap;
+      top = Math.min(bridge.top, floor - height);
     }
     left = Math.max(gap, Math.min(left, clientWidth - width - gap));
     top = Math.max(gap, top);
@@ -73,29 +97,81 @@
 
   $effect(() => {
     if (!popover || !heading) return;
-    popover.showPopover();
+    const node = popover;
+    const active = document.activeElement;
+    const opener =
+      (active instanceof HTMLElement || active instanceof SVGElement) && active !== document.body
+        ? active
+        : undefined;
+    node.showPopover();
     untrack(place);
-    heading.focus({ preventScroll: true });
+    // Reopening by itself after a move leaves focus wherever the person has put it.
+    if (bench.supportChosen || !opener) heading.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
-    observer.observe(popover);
+    observer.observe(node);
+    // A manual popover, so that dragging this bridge's feet on the plate keeps it open:
+    // the handles stop their own presses. Any other press outside, or Escape, closes it.
+    let pressedOutside = false;
+    const outside = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node) || node.contains(target) || keepsOpen?.(target)) return;
+      pressedOutside = true;
+      if (node.matches(':popover-open')) node.hidePopover();
+    };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || !node.matches(':popover-open')) return;
+      event.preventDefault();
+      node.hidePopover();
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    const unfollow = untrack(() => follow?.(place));
     return () => {
+      unfollow?.();
       observer.disconnect();
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+      // A manual popover does not give focus back by itself. A press outside has put it
+      // where the person wanted; otherwise focus left in the editor, or lost with it, goes
+      // back to the control that opened it, or to the canvas if the plate is being redrawn.
+      const now = document.activeElement;
+      if (pressedOutside || (now && now !== document.body && !node.contains(now))) return;
+      const back =
+        bench.ready && opener?.isConnected && !node.contains(opener) ? opener : returnTo?.();
+      back?.focus({ preventScroll: true });
     };
   });
 
+  function keydown(event: KeyboardEvent): void {
+    const target = event.target;
+    if (
+      (event.key !== 'Delete' && event.key !== 'Backspace') ||
+      bench.checkingSupport ||
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement
+    )
+      return;
+    event.preventDefault();
+    bench.removeSupport(support);
+  }
+
   $effect(() => {
-    preview(values.width_mm);
+    preview?.(values.width_mm);
   });
 </script>
 
 <svelte:window onresize={place} />
 
+<!-- Delete or Backspace, anywhere in the editor but its fields, removes the bridge. -->
 <div
   class="bridge-popover quiet-scroll"
+  class:dimmed
   role="dialog"
+  tabindex="-1"
   aria-labelledby={id}
-  popover="auto"
+  popover="manual"
   bind:this={popover}
+  onkeydown={keydown}
   ontoggle={(event: ToggleEvent) => {
     if (event.newState === 'closed' && bench.selectedSupport === support) bench.closeSupport();
   }}
@@ -116,7 +192,7 @@
   {#if support.issue}
     <p class="notice">{words.issues[support.issue]}</p>
   {:else if support.span_mm}
-    <p class="note">{words.span(support.span_mm)}</p>
+    <p class="note">{words.span(support.span_mm)} · {words.dragHint}</p>
   {/if}
   {#if support.raised}
     <div class="dimensions" role="group" aria-label={words.dimensions}>
@@ -214,6 +290,7 @@
       type="button"
       class="quiet remove"
       disabled={bench.checkingSupport}
+      title={support.issue === 'suggestion' ? undefined : words.removeKey}
       onclick={() => {
         bench.removeSupport(support);
       }}
@@ -241,6 +318,12 @@
   .bridge-popover:popover-open {
     display: grid;
     gap: 10px;
+  }
+
+  .bridge-popover.dimmed {
+    opacity: 0.2;
+    pointer-events: none;
+    transition: opacity 0.12s;
   }
 
   header {

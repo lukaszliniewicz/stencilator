@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
+  import type { Ends, PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
   import BridgePopover from './BridgePopover.svelte';
+  import { feet, type Foot, landingDepth, Material } from './landing';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
 
@@ -8,19 +9,28 @@
     bench: Workbench;
     drawing: PlateDrawing;
     plate: PlateReport;
-    islands: boolean;
-    webs: boolean;
-    openings: boolean;
     width: number;
   }
 
-  let { bench, drawing, plate, islands, webs, openings, width }: Props = $props();
+  let { bench, drawing, plate, width }: Props = $props();
+  /** Micrometres from the bottom-left to millimetres in the drawing, y down. */
   const millimetres = (point: Point): Point => [
     point[0] / 1000,
     drawing.height_mm - point[1] / 1000
   ];
   let svg: SVGSVGElement | undefined = $state();
   let previewWidth = $state<number>();
+  /** An end being dragged: of the selected bridge, or of the draft if `support` is unset. */
+  let drag = $state.raw<{
+    end: 0 | 1;
+    start: Ends;
+    ends: Ends;
+    pointer: number;
+    moved: boolean;
+    support: SupportDrawing | undefined;
+  }>();
+  /** Where a bridge was dropped on this drawing. */
+  let settling = $state.raw<{ support: SupportDrawing; ends: Ends; on: PlateDrawing }>();
   const selected = $derived(bench.selectedSupport);
   const supports = $derived(drawing.supports ?? []);
   const index = $derived(selected ? supports.indexOf(selected) : -1);
@@ -30,12 +40,131 @@
   const canSelect = $derived(bench.ready && !draft && !bench.checkingSupport);
   const labelSize = $derived((11 * drawing.width_mm) / Math.max(1, width));
   const placedEnds = $derived(draft?.ends.filter((point) => point.every(Number.isFinite)) ?? []);
+  const material = $derived(new Material(drawing.landing ?? drawing.plate, drawing.height_mm));
+  const bridgeWidth = (support: SupportDrawing | undefined): number =>
+    raised
+      ? (support?.raised?.width_mm ?? bench.settings.connectorWidthMm)
+      : bench.settings.bridgeWidthMm;
+  /** The drag, while what it moves is still on show. */
+  const dragging = $derived(
+    drag &&
+      (drag.support ? drag.support === selected && canSelect : !!draft && !bench.checkingSupport)
+      ? drag
+      : undefined
+  );
+  const held = $derived(!!dragging);
+  /** A bridge being moved, and where to: while dragged, checked, and the plate rebuilt. */
+  const shifted = $derived.by(() => {
+    if (draft) return;
+    if (dragging?.support) return { support: dragging.support, ends: dragging.ends };
+    if (settling?.on === drawing && (bench.checkingSupport || !bench.current)) return settling;
+    return;
+  });
+  const shiftedFeet = $derived(
+    shifted ? landings(shifted.ends, bridgeWidth(shifted.support)) : undefined
+  );
+  const draftFeet = $derived(
+    draft && placedEnds.length === 2 ? landings(draft.ends, bridgeWidth(draft.support)) : undefined
+  );
 
-  function place(event: MouseEvent & { currentTarget: SVGRectElement }): void {
-    const matrix = event.currentTarget.getScreenCTM();
+  function landings(ends: Ends, widthMm: number): { foot: Foot; holds: boolean }[] | undefined {
+    return feet(ends, widthMm, landingDepth(widthMm, raised))?.map((foot) => ({
+      foot,
+      holds: material.holds(foot)
+    }));
+  }
+
+  /** A foot as a path in the drawing's millimetres. */
+  function footPath(foot: Foot): string {
+    return `M${foot.map(([x, y]) => `${String(x)},${String(drawing.height_mm - y)}`).join('L')}Z`;
+  }
+
+  function pointAt(event: MouseEvent): Point | undefined {
+    const matrix = svg?.getScreenCTM();
     if (!matrix) return;
     const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    bench.setSupportEnd([Math.round(x * 1000), Math.round((drawing.height_mm - y) * 1000)]);
+    return [Math.round(x * 1000), Math.round((drawing.height_mm - y) * 1000)];
+  }
+
+  function place(event: MouseEvent): void {
+    const point = pointAt(event);
+    if (point) bench.setSupportEnd(point);
+  }
+
+  // A drag whose bridge has been closed, or replaced by an undo, ends there.
+  $effect(() => {
+    if (drag && !dragging) stopDrag();
+  });
+
+  // Escape puts a dragged end back, before the bridge editor or placement can take it.
+  $effect(() => {
+    if (!held) return;
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDrag();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('keydown', escape, true);
+    };
+  });
+
+  function grab(
+    event: PointerEvent,
+    end: 0 | 1,
+    ends: Ends,
+    support: SupportDrawing | undefined
+  ): void {
+    if (event.button !== 0 || !svg || drag || bench.checkingSupport) return;
+    // Keep the press from panning the canvas or closing the bridge editor.
+    event.stopPropagation();
+    event.preventDefault();
+    // The plate keeps the pointer, as the handle may be redrawn while it moves.
+    svg.setPointerCapture(event.pointerId);
+    drag = { end, start: ends, ends, pointer: event.pointerId, moved: false, support };
+  }
+
+  function pull(event: PointerEvent): void {
+    const current = dragging;
+    if (current?.pointer !== event.pointerId) return;
+    const point = pointAt(event);
+    if (!point) return;
+    const ends: Ends = [...current.ends];
+    ends[current.end] = point;
+    drag = { ...current, ends, moved: true };
+    if (!current.support) bench.setSupportEndAt(current.end, point);
+  }
+
+  function release(event: PointerEvent): void {
+    const current = dragging;
+    if (current?.pointer !== event.pointerId) return;
+    stopDrag();
+    const { support, ends, moved } = current;
+    if (!moved || !support) return;
+    settling = { support, ends, on: drawing };
+    void bench.moveSupport(support, ends).finally(() => {
+      // A refused move goes back at once; a kept one stays until the plate is redrawn.
+      if (settling?.ends === ends && bench.current) settling = undefined;
+    });
+  }
+
+  /** Ends a drag without keeping it: a dragged end of the draft goes back where it was. */
+  function cancelDrag(): void {
+    const current = dragging;
+    stopDrag();
+    if (current?.moved && !current.support) {
+      bench.setSupportEndAt(current.end, current.start[current.end]);
+    }
+  }
+
+  function stopDrag(): void {
+    const pointer = drag?.pointer;
+    drag = undefined;
+    if (pointer !== undefined && svg?.hasPointerCapture(pointer)) {
+      svg.releasePointerCapture(pointer);
+    }
   }
 
   function anchor(): DOMRectReadOnly {
@@ -71,19 +200,56 @@
   }
 </script>
 
+{#snippet handle(
+  point: Point,
+  end: 0 | 1,
+  ends: Ends,
+  support: SupportDrawing | undefined,
+  valid: boolean | undefined
+)}
+  {@const [x, y] = millimetres(point)}
+  <g
+    class="handle"
+    class:invalid={valid === false}
+    class:dragging={dragging?.end === end}
+    data-no-pan
+    aria-hidden="true"
+    onpointerdown={(event) => {
+      grab(event, end, ends, support);
+    }}
+  >
+    <circle class="grip" cx={x} cy={y} r={labelSize * 1.15} />
+    <circle class="knob" cx={x} cy={y} r={labelSize * 0.55} />
+  </g>
+{/snippet}
+
 <svg
   class="plate"
   bind:this={svg}
   viewBox="0 0 {drawing.width_mm} {drawing.height_mm}"
   role={drawing.supports?.length ? 'group' : 'img'}
   aria-label={text.freeform.plateFor(plate.paint, plate.colour)}
+  onpointermove={pull}
+  onpointerup={release}
+  onpointercancel={(event) => {
+    if (drag?.pointer === event.pointerId) cancelDrag();
+  }}
+  onlostpointercapture={(event) => {
+    if (drag?.pointer === event.pointerId) cancelDrag();
+  }}
 >
   <path class="material" d={drawing.plate} fill-rule="evenodd" />
   {#if drawing.chamfer}<path class="chamfer" d={drawing.chamfer} fill-rule="evenodd" />{/if}
   {#if drawing.mark}<path class="mark" d={drawing.mark} fill-rule="evenodd" />{/if}
-  {#if islands}<path class="islands" d={drawing.islands} fill-rule="evenodd" />{/if}
-  {#if webs}<path class="webs" d={drawing.thin_webs} fill-rule="evenodd" />{/if}
-  {#if openings}<path class="openings" d={drawing.narrow_openings} fill-rule="evenodd" />{/if}
+  {#if bench.highlights.islands}<path
+      class="islands"
+      d={drawing.islands}
+      fill-rule="evenodd"
+    />{/if}
+  {#if bench.highlights.webs}<path class="webs" d={drawing.thin_webs} fill-rule="evenodd" />{/if}
+  {#if bench.highlights.openings}
+    <path class="openings" d={drawing.narrow_openings} fill-rule="evenodd" />
+  {/if}
 
   {#each supports as support, i (support)}
     {@const [a, b] = support.ends.map(millimetres) as [Point, Point]}
@@ -104,6 +270,7 @@
       class="support"
       class:raised
       class:selected={editing}
+      class:faint={support === shifted?.support}
     >
       {#if support.issue}
         <line class="invalid" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
@@ -128,16 +295,15 @@
     </g>
   {/each}
 
-  {#if draft}
-    {#if placedEnds.length === 2}
-      {@const [a, b] = placedEnds.map(millimetres) as [Point, Point]}
-      <line class="draft" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
-      {#if raised}<path class="guide" d={guide(a, b, draftWidth)} />{/if}
-    {/if}
-    {#each placedEnds as point (point)}
-      {@const [x, y] = millimetres(point)}
-      <circle class="end" cx={x} cy={y} r={labelSize * 0.45} />
+  {#if shifted}
+    {@const [a, b] = shifted.ends.map(millimetres) as [Point, Point]}
+    <line class="draft" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
+    {#each shiftedFeet ?? [] as { foot, holds }, i (i)}
+      <path class="landing" class:invalid={!holds} d={footPath(foot)} />
     {/each}
+  {/if}
+
+  {#if draft}
     <rect
       class="target"
       role="presentation"
@@ -145,6 +311,24 @@
       height={drawing.height_mm}
       onclick={place}
     />
+    {#if placedEnds.length === 2}
+      {@const [a, b] = placedEnds.map(millimetres) as [Point, Point]}
+      <line class="draft" x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />
+      {#if raised}<path class="guide" d={guide(a, b, draftWidth)} />{/if}
+      {#each draftFeet ?? [] as { foot, holds }, i (i)}
+        <path class="landing" class:invalid={!holds} d={footPath(foot)} />
+      {/each}
+    {/if}
+    {#each draft.ends as point, end (end)}
+      {#if point.every(Number.isFinite)}
+        {@render handle(point, end as 0 | 1, draft.ends, undefined, draftFeet?.[end]?.holds)}
+      {/if}
+    {/each}
+  {:else if selected && !selected.issue && canSelect}
+    {@const ends = dragging?.ends ?? selected.ends}
+    {#each ends as point, end (end)}
+      {@render handle(point, end as 0 | 1, ends, selected, shiftedFeet?.[end]?.holds)}
+    {/each}
   {/if}
 </svg>
 
@@ -156,6 +340,8 @@
       {support}
       {index}
       {anchor}
+      dimmed={held}
+      returnTo={() => svg?.closest<HTMLElement>('[role="application"]')}
       preview={(width: number) => {
         previewWidth = width;
       }}
@@ -196,6 +382,10 @@
 
   .support {
     cursor: pointer;
+  }
+
+  .support.faint {
+    opacity: 0.35;
   }
 
   .support text {
@@ -241,15 +431,29 @@
     pointer-events: none;
   }
 
+  .landing {
+    fill: color-mix(in srgb, var(--tint-text) 45%, transparent);
+    stroke: var(--tint-text);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+
+  .landing.invalid {
+    fill: light-dark(rgb(220 38 38 / 45%), rgb(255 98 98 / 45%));
+    stroke: light-dark(#b91c1c, #fca5a5);
+  }
+
   .invalid,
   .draft {
     stroke: var(--tint-text);
     vector-effect: non-scaling-stroke;
     stroke-width: 2px;
     stroke-dasharray: 4px 3px;
+    pointer-events: none;
   }
 
-  .invalid {
+  line.invalid {
     stroke: light-dark(#a16207, #fbbf24);
   }
 
@@ -259,11 +463,33 @@
     vector-effect: non-scaling-stroke;
   }
 
-  .end {
+  .handle {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .handle.dragging {
+    cursor: grabbing;
+  }
+
+  .grip {
+    fill: transparent;
+  }
+
+  .knob {
     fill: var(--panel);
     stroke: var(--tint-text);
-    stroke-width: 2px;
+    stroke-width: 2.5px;
     vector-effect: non-scaling-stroke;
+  }
+
+  .handle:hover .knob,
+  .handle.dragging .knob {
+    fill: var(--tint-text);
+  }
+
+  .handle.invalid .knob {
+    stroke: light-dark(#b91c1c, #fca5a5);
   }
 
   .target {

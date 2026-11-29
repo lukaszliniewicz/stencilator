@@ -1,27 +1,41 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
+  import type { CanvasActions } from './bench-space';
+  import CanvasControls from './CanvasControls.svelte';
   import { text } from './text';
 
   let {
     children,
+    overlay,
     enabled = true,
+    controls,
     room = $bindable(),
     frameKey,
     label = text.viewport.label,
+    help: helpText = text.viewport.help,
+    helpId,
     onmanual,
     onreset
   }: {
     children: Snippet;
+    /** Shown over the canvas without moving with it, such as a placement bar. */
+    overlay?: Snippet;
+    /** Pan and zoom here, or leave them to the content. */
     enabled?: boolean;
+    /** Used for the floating buttons when the content moves itself. */
+    controls?: CanvasActions | undefined;
     room?: DOMRectReadOnly | undefined;
     frameKey: string;
     label?: string;
+    help?: string;
+    /** The help text's id, for content that describes itself with it, such as the 3D view. */
+    helpId?: string;
     onmanual?: () => void;
     onreset?: () => void;
   } = $props();
-  const words = text.viewport;
-  const help = $props.id();
+  const ownHelp = $props.id();
+  const help = $derived(helpId ?? ownHelp);
   const ZOOM = 1.22;
   const START_DISTANCE = 5;
   let viewport: HTMLDivElement | undefined = $state();
@@ -78,9 +92,16 @@
   function zoomTo(targetScale: number, clientX?: number, clientY?: number): void {
     const next = Math.min(10, Math.max(0.3, targetScale));
     if (next === scale) return;
-    const box = viewport?.getBoundingClientRect();
-    const offsetX = clientX === undefined || !box ? 0 : clientX - box.left - box.width / 2;
-    const offsetY = clientY === undefined || !box ? 0 : clientY - box.top - box.height / 2;
+    // The scene is centred in the content box, whose padding is deeper at the bottom.
+    let offsetX = 0;
+    let offsetY = 0;
+    if (viewport && clientX !== undefined && clientY !== undefined) {
+      const box = viewport.getBoundingClientRect();
+      const style = getComputedStyle(viewport);
+      const pad = (side: string): number => parseFloat(style.getPropertyValue(`padding-${side}`));
+      offsetX = clientX - box.left - (box.width + pad('left') - pad('right')) / 2;
+      offsetY = clientY - box.top - (box.height + pad('top') - pad('bottom')) / 2;
+    }
     const ratio = next / scale;
     x += (offsetX - x) * (1 - ratio);
     y += (offsetY - y) * (1 - ratio);
@@ -100,7 +121,8 @@
       !enabled ||
       event.button !== 0 ||
       pointers.size >= 2 ||
-      (event.target instanceof Element && event.target.closest('button, input, select, a'))
+      (event.target instanceof Element &&
+        event.target.closest('button, input, select, a, summary, [data-no-pan]'))
     )
       return;
     if (!pointers.size) suppressClick = false;
@@ -191,67 +213,76 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex (The focused canvas supports pan and zoom.) -->
-<div
-  class="viewport"
-  class:interactive={enabled}
-  class:moving
-  role={enabled ? 'application' : undefined}
-  aria-label={enabled ? label : undefined}
-  aria-describedby={enabled ? help : undefined}
-  tabindex={enabled ? 0 : undefined}
-  bind:this={viewport}
-  bind:contentRect={room}
-  onpointerdown={down}
-  onpointermove={move}
-  onpointerup={up}
-  onpointercancel={up}
-  onlostpointercapture={(event) => {
-    // On touch, taking capture from a child sends a bubbling loss to that child.
-    if (event.target === viewport) up(event);
-  }}
-  onpointerleave={(event) => {
-    if (!moving) up(event);
-  }}
-  onkeydown={key}
->
+<div class="viewport-stage">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (The focused canvas supports pan and zoom.) -->
   <div
-    class="scene"
-    style:transform={enabled
-      ? `translate(${String(x)}px, ${String(y)}px) scale(${String(scale)})`
-      : undefined}
+    class="viewport"
+    class:interactive={enabled}
+    class:moving
+    role={enabled ? 'application' : undefined}
+    aria-label={enabled ? label : undefined}
+    aria-describedby={enabled ? help : undefined}
+    tabindex={enabled ? 0 : undefined}
+    bind:this={viewport}
+    bind:contentRect={room}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    onlostpointercapture={(event) => {
+      // On touch, taking capture from a child sends a bubbling loss to that child.
+      if (event.target === viewport) up(event);
+    }}
+    onpointerleave={(event) => {
+      if (!moving) up(event);
+    }}
+    onkeydown={key}
   >
-    {@render children()}
+    <div
+      class="scene"
+      style:transform={enabled
+        ? `translate(${String(x)}px, ${String(y)}px) scale(${String(scale)})`
+        : undefined}
+    >
+      {@render children()}
+    </div>
+  </div>
+  <div class="floating">
+    {@render overlay?.()}
+    {#if enabled}
+      <CanvasControls
+        zoomOut={() => {
+          zoomTo(scale / ZOOM);
+        }}
+        zoomIn={() => {
+          zoomTo(scale * ZOOM);
+        }}
+        {reset}
+        help={helpText}
+        helpId={help}
+      />
+    {:else if controls}
+      <CanvasControls
+        zoomOut={controls.zoomOut}
+        zoomIn={controls.zoomIn}
+        reset={controls.reset}
+        disabled={controls.disabled}
+        help={helpText}
+        helpId={help}
+      />
+    {/if}
   </div>
 </div>
-{#if enabled}
-  <div class="controls button-row">
-    <button
-      type="button"
-      class="button"
-      aria-label={words.zoomOut}
-      onclick={() => {
-        zoomTo(scale / ZOOM);
-      }}
-    >
-      −
-    </button>
-    <button
-      type="button"
-      class="button"
-      aria-label={words.zoomIn}
-      onclick={() => {
-        zoomTo(scale * ZOOM);
-      }}
-    >
-      +
-    </button>
-    <button type="button" class="button" onclick={reset}>{words.reset}</button>
-    <span id={help} class="note">{words.help}</span>
-  </div>
-{/if}
 
 <style>
+  .viewport-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   .viewport {
     flex: 1;
     min-height: 0;
@@ -262,7 +293,26 @@
     overflow: hidden;
   }
 
+  /* Messages sit at the bottom left; when the canvas is too narrow for both, the
+     buttons move up above them. */
+  .floating {
+    position: absolute;
+    inset: auto 10px 10px;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+  }
+
+  .floating > :global(*) {
+    pointer-events: auto;
+  }
+
   .interactive {
+    /* Leave the fitted drawing clear of the floating controls, which are taller on touch. */
+    padding-bottom: 52px;
     touch-action: none;
     cursor: grab;
   }
@@ -282,26 +332,9 @@
     -webkit-user-drag: none;
   }
 
-  .controls {
-    flex: none;
-    gap: 5px 8px;
-    padding: 5px 10px;
-    border-top: 1px solid var(--line);
-    background: var(--panel);
-  }
-
-  .controls .button {
-    min-height: 32px;
-    padding-inline: 8px;
-    font-size: 10px;
-  }
-  @media (max-width: 620px) {
-    .controls .note {
-      position: absolute;
-      clip-path: inset(50%);
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
+  @media (pointer: coarse) {
+    .interactive {
+      padding-bottom: 64px;
     }
   }
 </style>

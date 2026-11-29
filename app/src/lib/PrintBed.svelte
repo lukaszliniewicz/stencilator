@@ -296,7 +296,7 @@
     background-size: 20px 20px;
   }
 
-  .bed > :global(.viewport) {
+  .bed > :global(.viewport-stage) {
     min-height: 180px;
   }
 
