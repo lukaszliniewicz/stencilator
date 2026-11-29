@@ -102,13 +102,21 @@ web plugin.
 
 ## Check, then export
 
-`check_stencil` builds the design without writing files. It returns the same
-dimensions, palette and printability report as the CLI's `--json`. The report
-can flag loose islands, fragile webs, narrow openings and a plate or frame that
-doesn't fit the chosen bed. The Tiles report and each Free-form plate and frame
-carry `bed_fit` (`"as-drawn"`, `"quarter-turn"` or `"too-large"`) alongside the
-`fits_bed` boolean. A particularly long report is shortened in the
-tool result and marked `report_truncated`. Use your client's cancel action
+`check_stencil` builds the design without writing files. It reports the
+dimensions, palette and printability findings of the CLI's `--json`. The report can flag
+loose islands, fragile webs, narrow openings and a plate or frame that doesn't
+fit the chosen bed. The Tiles report and each Free-form plate and frame carry
+`bed_fit` (`"as-drawn"`, `"quarter-turn"` or `"too-large"`) alongside the
+`fits_bed` boolean.
+
+By default the result is a summary: for each plate, `islands`, `thin_webs`,
+`narrow_openings` and the single-bridge or single-support islands are a count
+and the three largest spots, and `warnings` has one sentence for each plate and
+kind of problem, with its count and the largest spot. The plates drop their
+`stencil` file names, which the palette has. Ask for `"detail": "full"` to list
+every spot, as the CLI's `--json` and the `.json` export do; those have no bridge lists, which only `check_stencil` and the tools below give. A particularly long
+full report is shortened in the tool result and marked `report_truncated`; the
+bridges are kept. Use your client's cancel action
 to stop an export. Stencilator checks for cancellation between build stages
 and before installing the file. The current stage can take time to finish,
 and a file whose installation is already underway may still appear. Closing
@@ -164,6 +172,74 @@ optional value such as `bridge_width_mm` or `registration_clearance_mm`. To
 switch from flat to raised supports, clear the flat width and set
 `"raised_connectors": {}` for the trial dimensions. To keep a custom flat width
 for later when doing this, set `inactive_bridge_width_mm` to that width.
+
+`design.settings` is an open object in the tool list, to keep the list short;
+settings are still checked when the design is built, and an unknown name is an
+error. `describe_settings` returns the schema of every setting, or of one
+`section` (`colours`, `tiles`, `freeform` or `stencils`).
+
+## Refine the bridges
+
+Free-form plates with flat bridges or raised connectors list their bridges in
+the check report as `bridges`, in the order the web app numbers them:
+
+```json
+{"id": 3, "ends_mm": [[8.7, 26.25], [18.4, 26.25]], "source": "suggested", "span_mm": 7.3}
+```
+
+Plates are numbered from 1 by their paint, as "Plate N" in the web app, and so
+are bridges (`id`). Positions are millimetres from the plate's bottom-left
+corner with y up, and the plate includes its margin, so a position on the
+artwork is the artwork's position plus the margin. `ends_mm` are the two outside
+ends of a bridge, to the micrometre. `source` is `suggested` (placed
+automatically), `added` (a saved addition) or `edited` (a suggestion that was
+moved or given its own dimensions). `span_mm` is the length of beam with nothing
+under it: the gap a flat bridge crosses, less what a long flat raised beam
+rises, and 0 under a triangular or teardrop roof, which slopes up from both
+feet. A saved edit that no longer fits has an `issue` code instead of a
+`span_mm`. A bridge with its own dimensions has `raised` with the ones it uses.
+The spots in a report (islands, thin webs, narrow openings) are in the same
+frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's box, and the
+`warnings` name its centre.
+
+`preview_plate` returns a PNG of one plate, then a line of JSON with the plate's
+size, the picture's scale (`px_per_mm`) and the same bridge list. The picture has
+a 10 mm grid labelled along the left and bottom edges, with 0 at the corner the
+positions are measured from. It marks the islands (orange), thin webs (red) and
+narrow openings (blue) of the report, and the bridges (blue, with their numbers
+in white circles); a saved edit that could not be placed is a dashed amber line.
+`size_px` (256 to 1600, default 800) is the longest side of the picture and `show`
+picks what to mark.
+
+`edit_bridges` changes the bridges of one plate, with the web app's rules, and
+returns the report of the edited design. Each change is one of:
+
+```json
+{"remove": 3}
+{"move": 1, "ends_mm": [[8.5, 26.25], [18.6, 26.25]]}
+{"add": {"ends_mm": [[8.7, 28.0], [18.4, 28.0]]}}
+{"resize": 2, "beam_mm": 1.5, "roof": "triangular"}
+{"restore": true}
+```
+
+Ids are the numbers in the design as you gave it, and each bridge can be changed
+once in a request; the numbers of the edited design come back in the report.
+`resize` is for raised connectors and takes any of `width_mm`, `clearance_mm`,
+`beam_mm` and `roof`. `restore` drops every saved edit for the plate's paint and
+kind of support. Changes are made in order, and each placement is checked on the
+plate as the earlier changes leave it. If one cannot be made, none is: the
+result says which one (`"ok": false`), with an `issue` code (`landings`, `span`,
+`conflict`, `clearance` or `suggestion`) and the sentence the app shows, and
+nothing is written. With `"path"` set to a new `.stencilator` file the edited
+design is saved there when every change succeeded; open it with
+`"source": {"kind": "project", "path": "..."}` to continue. Without a path
+nothing is saved. With `"preview": true` the result is the same JSON as text,
+followed by a picture of the edited plate.
+
+A refinement loop looks like this: `check_stencil` for the plates and bridges,
+`preview_plate` to see one, `edit_bridges` with a `path` to move or remove a
+bridge or add one where a gap looks weak, `preview_plate` or `edit_bridges` with
+`preview` to look again, and `export_stencil` to the format you print from.
 
 ## Build a bundle
 

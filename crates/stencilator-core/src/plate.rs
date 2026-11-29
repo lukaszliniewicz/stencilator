@@ -14,9 +14,13 @@ use std::ops::RangeInclusive;
 
 use serde::{Serialize, Serializer};
 
+mod bridge_edits;
 mod finishing;
+mod preview;
 mod supports;
+pub use bridge_edits::{BridgeChange, BridgeRefusal, BridgeScope, RaisedDimensions, apply_bridge_changes};
 pub use finishing::{FinishSettings, Mark, MarkReport};
+pub use preview::{PREVIEW_PX, PlatePreview, PreviewLayers, PreviewOptions, plate_preview_png};
 pub use supports::{
     Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
     SupportKind,
@@ -479,6 +483,12 @@ impl Plate {
         }
         self.flat_bridges = Some(FlatBridgeReport { count: bridges.len(), covered_mm2, single_bridge_islands });
         bridges
+    }
+
+    /// The supports on this plate in the order the web app numbers them, from 1: the placed
+    /// ones, then saved edits that could not be placed.
+    pub fn support_drawings(&self) -> Vec<SupportDrawing> {
+        self.supports.drawing(self.size_um.1)
     }
 
     /// Check two new ends against the current plate, ignoring the edited support itself.

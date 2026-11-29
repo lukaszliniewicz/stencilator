@@ -14,6 +14,8 @@ use tokio::sync::{Mutex, oneshot};
 
 use super::{Server, Workspace};
 
+mod bridges;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 #[tokio::test]
@@ -83,13 +85,13 @@ async fn cancel_export(uses_discovery: bool) {
     at_publish.await.unwrap();
 
     send(json!({"id": 3, "method": "tools/list", "params": {}})).await;
-    assert_eq!(reply(3).await["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(reply(3).await["tools"].as_array().unwrap().len(), 5);
 
     send(json!({"method": "notifications/cancelled", "params": {"requestId": 2}})).await;
     // The SDK processes cancellation in the transport loop before handling
     // the next request, so the second tools/list reply is our acknowledgement.
     send(json!({"id": 4, "method": "tools/list", "params": {}})).await;
-    assert_eq!(reply(4).await["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(reply(4).await["tools"].as_array().unwrap().len(), 5);
     release.send(()).unwrap();
 
     send(json!({"id": 5, "method": "tools/call", "params": {
