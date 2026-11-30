@@ -1,7 +1,14 @@
 <script lang="ts">
   import type { Ends, PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
   import BridgePopover from './BridgePopover.svelte';
-  import { feet, type Foot, landingDepth, Material } from './landing';
+  import {
+    feet,
+    type Foot,
+    landingDepth,
+    LONE_END_RADIUS_PX,
+    Material,
+    withinDragSlop
+  } from './landing';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
 
@@ -9,10 +16,10 @@
     bench: Workbench;
     drawing: PlateDrawing;
     plate: PlateReport;
-    width: number;
+    mmPerScreenPixel: number;
   }
 
-  let { bench, drawing, plate, width }: Props = $props();
+  let { bench, drawing, plate, mmPerScreenPixel }: Props = $props();
   /** Micrometres from the bottom-left to millimetres in the drawing, y down. */
   const millimetres = (point: Point): Point => [
     point[0] / 1000,
@@ -26,19 +33,21 @@
     start: Ends;
     ends: Ends;
     pointer: number;
+    offset: Point;
+    pressedAt: Point;
+    tapToPlace: boolean;
     moved: boolean;
     support: SupportDrawing | undefined;
   }>();
   /** Where a bridge was dropped on this drawing. */
   let settling = $state.raw<{ support: SupportDrawing; ends: Ends; on: PlateDrawing }>();
   const selected = $derived(bench.selectedSupport);
-  const supports = $derived(drawing.supports ?? []);
+  const supports = $derived(bench.supportKind === 'none' ? [] : (drawing.supports ?? []));
   const index = $derived(selected ? supports.indexOf(selected) : -1);
   const draft = $derived(bench.supportDraft);
   const raised = $derived(bench.supportKind === 'raised');
   const draftWidth = $derived(draft?.support?.raised?.width_mm ?? bench.settings.connectorWidthMm);
   const canSelect = $derived(bench.ready && !draft && !bench.checkingSupport);
-  const labelSize = $derived((11 * drawing.width_mm) / Math.max(1, width));
   const placedEnds = $derived(draft?.ends.filter((point) => point.every(Number.isFinite)) ?? []);
   const material = $derived(new Material(drawing.landing ?? drawing.plate, drawing.height_mm));
   const bridgeWidth = (support: SupportDrawing | undefined): number =>
@@ -66,6 +75,15 @@
   const draftFeet = $derived(
     draft && placedEnds.length === 2 ? landings(draft.ends, bridgeWidth(draft.support)) : undefined
   );
+  const selectedFeet = $derived(
+    selected &&
+      feet(
+        selected.ends,
+        bridgeWidth(selected),
+        landingDepth(bridgeWidth(selected), raised),
+        selected.foot_flares_mm
+      )
+  );
 
   function landings(ends: Ends, widthMm: number): { foot: Foot; holds: boolean }[] | undefined {
     return feet(ends, widthMm, landingDepth(widthMm, raised))?.map((foot) => ({
@@ -88,7 +106,14 @@
 
   function place(event: MouseEvent): void {
     const point = pointAt(event);
-    if (point) bench.setSupportEnd(point);
+    if (
+      point &&
+      point[0] >= 0 &&
+      point[1] >= 0 &&
+      point[0] <= drawing.width_mm * 1000 &&
+      point[1] <= drawing.height_mm * 1000
+    )
+      bench.setSupportEnd(point);
   }
 
   // A drag whose bridge has been closed, or replaced by an undo, ends there.
@@ -117,20 +142,38 @@
     ends: Ends,
     support: SupportDrawing | undefined
   ): void {
-    if (event.button !== 0 || !svg || drag || bench.checkingSupport) return;
+    if (!event.isPrimary || event.button !== 0 || !svg || drag || bench.checkingSupport) return;
+    const at = pointAt(event);
+    if (!at) return;
     // Keep the press from panning the canvas or closing the bridge editor.
     event.stopPropagation();
     event.preventDefault();
     // The plate keeps the pointer, as the handle may be redrawn while it moves.
     svg.setPointerCapture(event.pointerId);
-    drag = { end, start: ends, ends, pointer: event.pointerId, moved: false, support };
+    drag = {
+      end,
+      start: ends,
+      ends,
+      pointer: event.pointerId,
+      moved: false,
+      support,
+      pressedAt: [event.clientX, event.clientY],
+      tapToPlace:
+        event.target instanceof Element && event.target.classList.contains('lone-end-target'),
+      offset: [ends[end][0] - at[0], ends[end][1] - at[1]]
+    };
   }
 
   function pull(event: PointerEvent): void {
     const current = dragging;
     if (current?.pointer !== event.pointerId) return;
+    if (current.tapToPlace && !current.moved && withinDragSlop(event, current.pressedAt)) return;
     const point = pointAt(event);
     if (!point) return;
+    point[0] += current.offset[0];
+    point[1] += current.offset[1];
+    const previous = current.ends[current.end];
+    if (point[0] === previous[0] && point[1] === previous[1]) return;
     const ends: Ends = [...current.ends];
     ends[current.end] = point;
     drag = { ...current, ends, moved: true };
@@ -138,9 +181,14 @@
   }
 
   function release(event: PointerEvent): void {
+    pull(event);
     const current = dragging;
     if (current?.pointer !== event.pointerId) return;
     stopDrag();
+    if (!current.moved && current.tapToPlace) {
+      place(event);
+      return;
+    }
     const { support, ends, moved } = current;
     if (!moved || !support) return;
     settling = { support, ends, on: drawing };
@@ -205,12 +253,12 @@
   end: 0 | 1,
   ends: Ends,
   support: SupportDrawing | undefined,
-  valid: boolean | undefined
+  landing?: { foot: Foot; holds?: boolean }
 )}
   {@const [x, y] = millimetres(point)}
   <g
     class="handle"
-    class:invalid={valid === false}
+    class:invalid={landing?.holds === false}
     class:dragging={dragging?.end === end}
     data-no-pan
     aria-hidden="true"
@@ -218,8 +266,24 @@
       grab(event, end, ends, support);
     }}
   >
-    <circle class="grip" cx={x} cy={y} r={labelSize * 1.15} />
-    <circle class="knob" cx={x} cy={y} r={labelSize * 0.55} />
+    {#if landing}
+      <path class="knob" d={footPath(landing.foot)} />
+    {:else}
+      <!-- Until the second end is placed there is no bridge direction. -->
+      {#if draft && placedEnds.length === 1}
+        {@const radius = LONE_END_RADIUS_PX * mmPerScreenPixel}
+        <rect
+          class="lone-end-target"
+          x={x - radius}
+          y={y - radius}
+          width={2 * radius}
+          height={2 * radius}
+          fill="transparent"
+          pointer-events="all"
+        />
+      {/if}
+      <rect class="knob" x={x - 0.4} y={y - 0.4} width="0.8" height="0.8" />
+    {/if}
   </g>
 {/snippet}
 
@@ -227,7 +291,7 @@
   class="plate"
   bind:this={svg}
   viewBox="0 0 {drawing.width_mm} {drawing.height_mm}"
-  role={drawing.supports?.length ? 'group' : 'img'}
+  role={supports.length ? 'group' : 'img'}
   aria-label={text.freeform.plateFor(plate.paint, plate.colour)}
   onpointermove={pull}
   onpointerup={release}
@@ -285,7 +349,7 @@
       <text
         x={(a[0] + b[0]) / 2}
         y={(a[1] + b[1]) / 2}
-        font-size={labelSize}
+        font-size={11 * mmPerScreenPixel}
         text-anchor="middle"
         dominant-baseline="central"
         aria-hidden="true"
@@ -321,13 +385,20 @@
     {/if}
     {#each draft.ends as point, end (end)}
       {#if point.every(Number.isFinite)}
-        {@render handle(point, end as 0 | 1, draft.ends, undefined, draftFeet?.[end]?.holds)}
+        {@render handle(point, end as 0 | 1, draft.ends, undefined, draftFeet?.[end])}
       {/if}
     {/each}
   {:else if selected && !selected.issue && canSelect}
     {@const ends = dragging?.ends ?? selected.ends}
     {#each ends as point, end (end)}
-      {@render handle(point, end as 0 | 1, ends, selected, shiftedFeet?.[end]?.holds)}
+      {@const foot = selectedFeet?.[end]}
+      {@render handle(
+        point,
+        end as 0 | 1,
+        ends,
+        selected,
+        shiftedFeet?.[end] ?? (foot ? { foot } : undefined)
+      )}
     {/each}
   {/if}
 </svg>
@@ -354,6 +425,7 @@
     display: block;
     width: 100%;
     height: 100%;
+    overflow: visible;
   }
 
   .material {
@@ -475,15 +547,15 @@
     cursor: grabbing;
   }
 
-  .grip {
-    fill: transparent;
+  .knob {
+    fill: color-mix(in srgb, var(--tint-text) 60%, var(--panel));
+    stroke: var(--tint-text);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
   }
 
-  .knob {
-    fill: var(--panel);
-    stroke: var(--tint-text);
-    stroke-width: 2.5px;
-    vector-effect: non-scaling-stroke;
+  .handle > .knob {
+    pointer-events: all;
   }
 
   .handle:hover .knob,

@@ -9,6 +9,7 @@
     preset,
     choosePreset,
     pick,
+    openSaved,
     importProject,
     onStarted,
     resume
@@ -17,6 +18,7 @@
     preset: Preset;
     choosePreset: (preset: Preset) => void;
     pick: () => void;
+    openSaved: () => void;
     importProject: () => void;
     onStarted: () => void;
     resume: () => void;
@@ -39,6 +41,14 @@
       <h1 id={`${id}-title`} bind:this={heading} tabindex="-1">{words.chooserTitle}</h1>
       <p class="intro">{words.chooserBody}</p>
     </header>
+    <div class="returning button-row">
+      <button type="button" class="button" disabled={busy} onclick={openSaved}>
+        {words.openSaved}
+      </button>
+      <button type="button" class="button" disabled={busy} onclick={importProject}>
+        {text.project.open}
+      </button>
+    </div>
     <div class="presets" role="group" aria-label={words.presetLabel}>
       {#each presets as key (key)}
         <button
@@ -113,9 +123,6 @@
       <p class="note">{preset === 'freeform' ? words.drawTypes : words.imageTypes}</p>
     </div>
     <footer class="button-row">
-      <button type="button" class="quiet" disabled={busy} onclick={importProject}>
-        {text.project.open}
-      </button>
       <a
         class="quiet"
         href="https://github.com/lukaszliniewicz/stencilator#make-your-first-stencil"
@@ -202,6 +209,10 @@
   }
   .start-options p {
     margin-top: 8px;
+  }
+  .returning {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
   }
   footer {
     border-top: 1px solid var(--line);

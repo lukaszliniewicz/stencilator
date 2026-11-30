@@ -2,7 +2,7 @@
 
 export type Mode = 'colour' | 'greyscale' | 'black-white';
 /** One tile for each of the picture's own pixels, or the picture fitted to a canvas. */
-export type Sizing = 'pixels' | 'canvas';
+export type Sizing = 'pixels' | 'canvas' | 'bed';
 export type ChartFormat = 'png' | 'jpeg' | 'pdf';
 export type ProjectMode = 'tiles' | 'freeform';
 export type BedFit = 'as-drawn' | 'quarter-turn' | 'too-large';
@@ -36,10 +36,16 @@ export type RaisedOverrides = Partial<RaisedDimensions>;
 interface RaisedSettings extends Omit<RaisedDimensions, 'roof'> {
   roof?: RoofProfile;
   warn_mm: number;
+  normal_roof?: boolean;
+  chamfer_feet?: boolean;
 }
 
 export type ArtworkSize =
-  'natural' | { width_mm: number } | { height_mm: number } | { within_mm: [number, number] };
+  | 'natural'
+  | 'bed'
+  | { width_mm: number }
+  | { height_mm: number }
+  | { within_mm: [number, number] };
 
 /** The editable settings, in the project file's form. The engine keeps the seed. */
 export interface ProjectSettings {
@@ -207,6 +213,7 @@ export interface SupportDrawing {
   ends: Ends;
   path: string;
   feet_path?: string;
+  foot_flares_mm?: [number, number];
   span_mm: number;
   edit?: number;
   issue?: SupportIssue;

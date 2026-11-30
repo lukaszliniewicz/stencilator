@@ -152,7 +152,10 @@ describe('the engine in WebAssembly', () => {
     await expect(
       ask({
         kind: 'chart',
-        settings: { ...SETTINGS, tiles: { ...SETTINGS.tiles, canvas_mm: [-5, 40] } }
+        settings: {
+          ...SETTINGS,
+          tiles: { ...SETTINGS.tiles, sizing: 'canvas', canvas_mm: [-5, 40] }
+        }
       })
     ).rejects.toThrow('The canvas width must be between 1 and 10000 mm.');
     await expect(

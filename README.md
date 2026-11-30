@@ -14,26 +14,26 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    **Tile grid** to fit a grid of squares within a canvas. Try the fox or
    open a PNG, JPEG or WebP. Pick **Free-form** for openings that follow the
    artwork, then try the badge, open an SVG or picture, or choose **Type text**.
-2. **Set the size and pick your paints.** In Tiles, choose a tile size and
-   fit the grid to your canvas, or make one tile per pixel. In Free-form,
-   set the artwork size. Untick paints that need no stencil, such as the
-   colour of the surface itself.
-3. **Look at the stencil before exporting.** Grid lines in Tiles hold the
-   stencil together. In Free-form, select **Plate**, then **Top**, to see
-   loose pieces, thin strips that might break and small holes that might
-   close up. In **Print bed**, use **Change bed…** to pick a printer profile
-   or enter the usable width and depth from your slicer. Check which parts
-   fit flat and which need a quarter-turn.
-4. **Open Files.** Tiles gives you a chart and an STL for each paint. Print
+2. **Set the size and pick your paints.** For pixel art, **Fit to bed** keeps
+   the original grid and adjusts the tile size to fit it, grid lines included.
+   Choose **Per pixel** to set the tile size yourself or **Resample** to fit a
+   new grid to a canvas. In Free-form, set the artwork size or fit it to the
+   bed, leaving room for the margins and keyed frame. Untick paints that need
+   no stencil, such as the colour of the surface itself.
+3. **Check the print bed.** Use **Change bed…** to pick a printer profile or
+   enter the usable width and depth from your slicer. Check which parts need
+   a quarter-turn. Switch between **3D** and **Top** to inspect the plate.
+   Free-form plates also mark loose pieces, thin webs and narrow openings.
+4. **Open Export.** Tiles gives you a chart and an STL for each paint. Print
    the PDF chart at actual size (100%). Free-form gives you a 3MF with the
    whole set or separate STLs. Check each plate at actual size in your
    slicer and lay it flat on the bed.
 
 Projects save in your current browser. To come back to an unchanged fox or
 badge sample, select **Keep project** before leaving it. Use **Download project**
-in the project switcher or **Files** for a `.stencilator` file you can open in the
+in **Projects** or **Export** for a `.stencilator` file you can open in the
 app, on the command line or through MCP. To back up projects, printer profiles
-and preferences, choose **Back up or restore…** in the project switcher. Keep
+and preferences, choose **Back up or restore…** in **Projects**. Keep
 every numbered file and check the list of excluded items. Download excluded
 projects individually, including any over 32 MiB.
 
@@ -43,8 +43,10 @@ The centre of an O is an *island*: there's nothing to hold that part of the
 stencil once you lift it off the print bed. Under **Bridges**, try
 **Flat** for bars that sit against the work and leave unpainted lines, or
 **Raised** for beams that give spray room to reach underneath. In **Top** or
-**3D** view you can move, add or remove bridges. For lettering, you can also try
-the built-in **Allerta Stencil** font, which has bridges drawn into the letters.
+**3D** view you can move, add or remove bridges. Raised bridges can have a flat,
+triangular or teardrop roof. Chamfered feet spread the join where there is room
+on the plate. For lettering, you can also try the built-in **Allerta Stencil**
+font, which has bridges drawn into the letters.
 
 ### Line up the colours
 
@@ -83,8 +85,10 @@ Make a chart with up to six paints and a ZIP of stencils from your own picture:
 ```
 
 All sizes are in millimetres. Use `--pixels` instead of `--canvas` for
-one tile per pixel. Use `--merge` to combine paints and `--skip` to leave
-one out. Give `--stencils` a folder name to get individual STL files.
+one tile per pixel, or `--fit-to-bed --bed 220x220` without `--tile` to
+fit the original grid to a bed. Use `--merge` to combine paints and
+`--skip` to leave one out. Give `--stencils` a folder name to get individual
+STL files.
 
 Make a set with a keyed frame from an SVG drawing:
 

@@ -13,8 +13,8 @@ export interface PrintPart {
 }
 
 /** Null means there are printable parts, but the bed dimensions cannot be checked. */
-export function printParts(bench: Workbench): PrintPart[] | null {
-  if (!bench.current || !bench.valid) return [];
+export function printParts(bench: Workbench, includeStale = false): PrintPart[] | null {
+  if (!includeStale && (!bench.current || !bench.valid)) return [];
   if (bench.isFreeform) {
     const build = bench.freeform;
     if (!build) return [];

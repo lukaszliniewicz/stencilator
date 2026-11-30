@@ -17,6 +17,7 @@
   import Sidebar from './lib/Sidebar.svelte';
   import { text } from './lib/text';
   import { Theme, type ThemeChoice } from './lib/theme.svelte';
+  import ToolbarIcon from './lib/ToolbarIcon.svelte';
   import { fileKind, type Preset, Workbench } from './lib/workbench.svelte';
   import {
     type ReplacementTarget,
@@ -54,6 +55,8 @@
   let chosenPreset = $state<Preset>();
   const preset = $derived(chosenPreset ?? workspace.suggestedPreset);
   let panel = $state<Panel>('canvas');
+  let sidebarOpen = $state(true);
+  const toggleLabel = $derived(sidebarOpen ? words.collapseSidebar : words.expandSidebar);
   let modal = $state<Popup>();
   let incoming = $state.raw<File>();
   let replaceTarget = $state.raw<ReplacementTarget>();
@@ -201,6 +204,7 @@
   async function editSize(): Promise<void> {
     bench.go('bench');
     panel = 'settings';
+    sidebarOpen = true;
     sizeOpen = true;
     await tick();
     sizeHeading?.focus();
@@ -323,6 +327,9 @@
       show('projects');
     }}
     files={openFiles}
+    printer={() => {
+      show('printer');
+    }}
     back={backToCanvas}
   />
 
@@ -345,6 +352,9 @@
       pick={() => {
         choose('new');
       }}
+      openSaved={() => {
+        show('projects');
+      }}
       importProject={() => void chooseProject()}
       onStarted={() => void focusCanvas()}
       resume={() => {
@@ -358,6 +368,7 @@
       class="workspace"
       data-panel={panel}
       class:files={bench.screen === 'files'}
+      class:sidebar-closed={!sidebarOpen}
       inert={workspace.busy || bench.opening}
     >
       {#if bench.screen === 'bench'}
@@ -377,21 +388,49 @@
         </nav>
       {/if}
 
-      <aside
-        class="artwork quiet-scroll"
-        id={`${artworkId}-artwork`}
-        aria-label={words.panels.artwork}
-      >
-        <Sidebar
-          {bench}
-          dark={theme.dark}
-          choose={() => {
-            choose('replace');
-          }}
-          typeText={() => {
-            show('replace-text');
-          }}
-        />
+      <aside class="workspace-sidebar" aria-label={words.sidebar}>
+        <div class="panel-switch">
+          {#if sidebarOpen}<h2 class="label">{words.panels.artwork}</h2>{/if}
+          <button
+            type="button"
+            class="icon-button"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            aria-expanded={sidebarOpen}
+            aria-controls={`${artworkId}-sidebar`}
+            onclick={() => {
+              sidebarOpen = !sidebarOpen;
+            }}
+          >
+            <ToolbarIcon name="left-panel" />
+          </button>
+        </div>
+        <div class="sidebar-content quiet-scroll" id={`${artworkId}-sidebar`}>
+          <section class="artwork" id={`${artworkId}-artwork`} aria-label={words.panels.artwork}>
+            <Sidebar
+              {bench}
+              dark={theme.dark}
+              choose={() => {
+                choose('replace');
+              }}
+              typeText={() => {
+                show('replace-text');
+              }}
+            />
+          </section>
+          <section class="settings" id={`${artworkId}-settings`} aria-label={words.panels.settings}>
+            <h2 class="label">{words.panels.settings}</h2>
+            <SettingsPanel
+              {bench}
+              bind:sizeHeading
+              bind:sizeOpen
+              placeSupport={() => {
+                panel = 'canvas';
+              }}
+            />
+          </section>
+          {#if bench.version}<p class="engine-version note">{text.engine(bench.version)}</p>{/if}
+        </div>
       </aside>
 
       <main
@@ -418,43 +457,23 @@
           {/if}
         {:else}
           <CanvasBar {bench} />
-          {#if bench.view === 'bed'}
+          {#if bench.view === 'stencil'}
             <PrintBed
               {bench}
+              dark={theme.dark}
+              download={workspace.download}
               changeBed={() => {
                 show('printer');
               }}
               changeSize={() => void editSize()}
             />
           {:else if bench.isFreeform}
-            <FreeformBench {bench} dark={theme.dark} download={workspace.download} />
+            <FreeformBench {bench} />
           {:else}
-            <Bench {bench} dark={theme.dark} />
+            <Bench {bench} />
           {/if}
         {/if}
       </main>
-
-      <aside
-        class="settings quiet-scroll"
-        id={`${artworkId}-settings`}
-        aria-label={text.settings.label}
-      >
-        <SettingsPanel
-          {bench}
-          {workspace}
-          bind:sizeHeading
-          bind:sizeOpen
-          changeBed={() => {
-            show('printer');
-          }}
-          manageProfiles={() => {
-            show('profiles');
-          }}
-          placeSupport={() => {
-            panel = 'canvas';
-          }}
-        />
-      </aside>
     </div>
   {/if}
 </div>
@@ -595,16 +614,6 @@
         <p class="note">{search.trim() ? words.noMatches : words.noProjects}</p>
       {/if}
       <div class="button-row">
-        <button
-          type="button"
-          class="quiet"
-          disabled={workspace.busy}
-          onclick={() => {
-            show('profiles');
-          }}
-        >
-          {text.printer.manage}
-        </button>
         <button
           type="button"
           class="quiet"
@@ -756,35 +765,62 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template: 'artwork work settings' minmax(0, 1fr) / 245px minmax(0, 1fr) 275px;
+    --sidebar-width: 280px;
+    grid-template: 'sidebar work' minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr);
   }
 
-  .artwork,
-  .settings,
+  .workspace.sidebar-closed {
+    --sidebar-width: 46px;
+  }
+
+  .workspace-sidebar,
   .work {
     min-width: 0;
     min-height: 0;
   }
-  .artwork,
-  .settings {
-    overflow-y: auto;
-  }
-  .artwork {
-    grid-area: artwork;
+  .workspace-sidebar {
+    grid-area: sidebar;
+    display: flex;
+    flex-direction: column;
     border-right: 1px solid var(--line);
   }
-  .settings {
-    grid-area: settings;
-    border-left: 1px solid var(--line);
+  .sidebar-content {
+    overflow-y: auto;
+    flex: 1;
+  }
+  .panel-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 41px;
+    padding: 2px 5px 2px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace-sidebar h2 {
+    margin: 0;
+  }
+  .settings h2 {
+    padding: 13px 14px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .engine-version {
+    padding: 10px 14px;
+    color: var(--text-3);
+  }
+  .sidebar-closed .panel-switch {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  @media (min-width: 961px) {
+    .sidebar-closed .sidebar-content {
+      display: none;
+    }
   }
   .work {
     grid-area: work;
     display: flex;
     flex-direction: column;
     overflow: auto;
-  }
-  .files .work {
-    grid-column: 2 / -1;
   }
   .files .settings {
     display: none;
@@ -857,7 +893,11 @@
     color: var(--tint-text);
   }
 
-  @media (max-width: 1100px) {
+  @media (max-width: 960px) {
+    .panel-switch,
+    .workspace-sidebar h2 {
+      display: none;
+    }
     .workspace {
       grid-template: 'nav' auto 'panel' minmax(0, 1fr) / minmax(0, 1fr);
     }
@@ -884,24 +924,20 @@
       background: var(--tint);
       border-color: var(--tint-line);
     }
-    .artwork,
-    .settings,
+    .workspace-sidebar,
     .work {
       grid-area: panel;
       border: 0;
     }
-    .files .work {
-      grid-column: 1;
-    }
-    .artwork,
-    .settings {
+    .workspace-sidebar {
       width: min(100%, 620px);
       justify-self: center;
     }
     .workspace:not([data-panel='artwork']) .artwork,
     .workspace:not([data-panel='settings']) .settings,
+    .workspace[data-panel='canvas'] .workspace-sidebar,
     .workspace:not([data-panel='canvas']) .work,
-    .files :is(.artwork, .settings) {
+    .files .workspace-sidebar {
       display: none;
     }
   }

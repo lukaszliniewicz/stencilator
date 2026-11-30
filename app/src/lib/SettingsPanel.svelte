@@ -8,25 +8,18 @@
   import SupportControls from './SupportControls.svelte';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
-  import type { Workspace } from './workspace.svelte';
 
   interface Props {
     bench: Workbench;
-    workspace: Workspace;
     sizeHeading?: HTMLButtonElement | undefined;
     sizeOpen?: boolean;
-    changeBed: () => void;
-    manageProfiles: () => void;
     placeSupport: () => void;
   }
 
   let {
     bench,
-    workspace,
     sizeHeading = $bindable(),
     sizeOpen = $bindable(false),
-    changeBed,
-    manageProfiles,
     placeSupport
   }: Props = $props();
 
@@ -53,13 +46,13 @@
     { value: 'freeform' as const, label: text.project.modes.freeform }
   ]);
   const sizes = $derived(
-    (['natural', 'width', 'height', 'within'] as const).map((value: SizeMode) => ({
+    (['natural', 'width', 'height', 'within', 'bed'] as const).map((value: SizeMode) => ({
       value,
       label: free.sizes[value],
       disabled: value === 'natural' && !!source
     }))
   );
-  const SIZINGS = (['pixels', 'canvas'] as const).map((value) => ({
+  const SIZINGS = (['bed', 'pixels', 'canvas'] as const).map((value) => ({
     value,
     label: text.settings.sizings[value]
   }));
@@ -96,6 +89,8 @@
       />
       {#if s.sizeMode === 'natural'}
         <p class="note">{free.naturalSize}</p>
+      {:else if s.sizeMode === 'bed'}
+        <p class="note">{text.help.freeformBed}</p>
       {:else}
         <div class="pair">
           {#if s.sizeMode !== 'height'}
@@ -121,7 +116,7 @@
   {:else}
     <SidebarSection
       title={text.help.sizing}
-      help={(s.sizing === 'pixels' ? text.help.pixels : text.help.canvas) + ' ' + text.help.web}
+      help={text.help[s.sizing] + ' ' + text.help.web}
       bind:heading={sizeHeading}
       bind:open={sizeOpen}
     >
@@ -146,7 +141,7 @@
             onchange={set('canvasHeightMm')}
           />
         </div>
-      {:else}
+      {:else if s.sizing === 'pixels'}
         <p class="note">
           {source
             ? text.settings.pixelNote(source.pixelsX, source.pixelsY)
@@ -154,12 +149,14 @@
         </p>
       {/if}
       <div class="pair">
-        <NumberField
-          label={text.settings.tile}
-          value={s.tileMm}
-          step={0.5}
-          onchange={set('tileMm')}
-        />
+        {#if s.sizing !== 'bed'}
+          <NumberField
+            label={text.settings.tile}
+            value={s.tileMm}
+            step={0.5}
+            onchange={set('tileMm')}
+          />
+        {/if}
         <NumberField
           label={text.settings.line}
           value={s.lineMm}
@@ -167,6 +164,9 @@
           onchange={set('lineMm')}
         />
       </div>
+      {#if s.sizing === 'bed' && bench.current && bench.valid && chart}
+        <p class="note">{text.settings.fittedTile(chart.tileMm)}</p>
+      {/if}
       {#if bench.current && bench.valid && result}
         <p class="note">{text.help.resulting(result.widthMm, result.heightMm)}</p>
       {/if}
@@ -180,19 +180,6 @@
       {/if}
     </SidebarSection>
   {/if}
-
-  <SidebarSection title={text.printer.title}>
-    {#snippet summary()}{workspace.activeProfile?.name ?? text.printer.custom}{/snippet}
-    <p>
-      <strong>{workspace.activeProfile?.name ?? text.printer.custom}</strong> ·
-      <span class="mono">{text.bed.size(s.bedWidthMm, s.bedDepthMm)}</span>
-    </p>
-    {#if workspace.profileUpdate}<p class="notice">{workspace.profileUpdate}</p>{/if}
-    <div class="button-row">
-      <button type="button" class="quiet" onclick={changeBed}>{text.printer.change}</button>
-      <button type="button" class="quiet" onclick={manageProfiles}>{text.printer.manage}</button>
-    </div>
-  </SidebarSection>
 
   {#if bench.isFreeform}
     <SidebarSection title={text.supports.heading} help={text.help.supports}>
@@ -221,9 +208,7 @@
         <input
           type="checkbox"
           checked={s.registrationClearanceMm !== null}
-          onchange={(event) => {
-            bench.change('registrationClearanceMm', event.currentTarget.checked ? 0.3 : null);
-          }}
+          onchange={bench.toggleFrame}
         />
         {text.registration.enable}
       </label>

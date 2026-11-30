@@ -91,6 +91,8 @@ pub enum Sizing {
     Canvas = "canvas",
     /// One tile per pixel of the picture; the canvas follows.
     Pixels = "pixels",
+    /// One tile per artwork pixel, with the tile size fitted to the supplied dimensions.
+    Bed = "bed",
 }
 
 /// A chart file format.
@@ -173,7 +175,8 @@ impl TryFrom<&Settings> for ChartSettings {
             sizing: match s.sizing {
                 Sizing::Canvas => CoreSizing::Canvas,
                 Sizing::Pixels => CoreSizing::Pixels,
-                Sizing::__Invalid => return Err(JsError::new("Unknown sizing; use canvas or pixels.")),
+                Sizing::Bed => CoreSizing::Bed,
+                Sizing::__Invalid => return Err(JsError::new("Unknown sizing; use canvas, pixels or bed.")),
             },
             canvas_mm: (s.canvas_width_mm, s.canvas_height_mm),
             tile_mm: s.tile_mm,

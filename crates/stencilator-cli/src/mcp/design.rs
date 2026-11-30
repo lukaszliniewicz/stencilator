@@ -22,11 +22,7 @@ use crate::{parse_colour, sources};
 pub(super) struct Design {
     #[schemars(schema_with = "artwork_schema")]
     source: Artwork,
-    /// Settings to change, named as in a project file (unknown names are errors). Common: mode;
-    /// freeform.size ({width_mm} | {height_mm} | {within_mm: [w, h]} | "natural");
-    /// freeform.bridge_width_mm or freeform.raised_connectors ({} for defaults);
-    /// freeform.registration_clearance_mm; stencils.thickness_mm; stencils.bed_mm; colours.count.
-    /// See describe_settings.
+    /// Settings patch with project-file names. Use describe_settings for the schema and defaults.
     #[serde(default)]
     #[schemars(schema_with = "settings_schema")]
     settings: Option<Map<String, Value>>,
@@ -198,7 +194,16 @@ impl Artwork {
     }
 }
 
-fn apply_settings(project: &mut Project, patch: Map<String, Value>) -> Result<(), String> {
+fn apply_settings(project: &mut Project, mut patch: Map<String, Value>) -> Result<(), String> {
+    // A newly enabled connector uses today's defaults. A patch to an existing
+    // connector inherits its saved geometry, including legacy roofs and feet.
+    if project.freeform.raised_connectors.is_none()
+        && let Some(raised) = patch.get_mut("freeform").and_then(|f| f.get_mut("raised_connectors"))
+        && let Some(raised) = raised.as_object_mut()
+    {
+        raised.entry("chamfer_feet").or_insert(Value::Bool(true));
+        raised.entry("normal_roof").or_insert(Value::Bool(true));
+    }
     let mut effective = serde_json::to_value(project.settings()).map_err(|error| error.to_string())?;
     overlay(&mut effective, Value::Object(patch));
     let mut ignored = None;

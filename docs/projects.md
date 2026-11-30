@@ -48,7 +48,10 @@ base64 `data`. Installed system fonts do not affect the result.
 picture and free-form for a drawing or text. `colours`, `tiles`, `freeform`
 and `stencils` carry the settings; omitted fields use the defaults. For
 example, `freeform.size` can be `"natural"`, `{"width_mm": 100}`,
-`{"height_mm": 100}` or `{"within_mm": [100, 80]}`.
+`{"height_mm": 100}`, `{"within_mm": [100, 80]}` or `"bed"`. Bed sizing leaves
+room for the margins and, if enabled, the entire registration frame.
+`tiles.sizing: "bed"` preserves the artwork’s pixel grid and sizes the tiles to
+fit the printer bed, including the outer lines.
 
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.
@@ -60,10 +63,16 @@ corner, y up. The check report uses millimetres.
 
 For raised connectors, `freeform.raised_connectors.roof` accepts `"flat"`
 (the default), `"triangular"` or `"teardrop"`. The sloped roofs rise from
-the specified clearance and close at a peak. A placed raised support edit
-can also include a `raised` object with any of `width_mm`, `clearance_mm`,
-`beam_mm` and `roof`. Omitted values follow the project's raised connector
-settings. The CLI sets the project roof with `--connector-roof`.
+the top of the feet at the specified clearance and close at a peak. Set
+`freeform.raised_connectors.normal_roof` to `true` to measure `beam_mm` across
+the slope rather than vertically, and `chamfer_feet` to `true` to widen each
+foot where there is room, away from the opening. Both flags default to
+`false` in saved JSON, preserving the geometry of files that omit them.
+The app, CLI and MCP enable both for newly added raised connector settings.
+A placed raised support edit can also include a `raised` object with any of
+`width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
+project's raised connector settings. The CLI sets the project roof with
+`--connector-roof`.
 
 | Format | When it is needed                                                                               |
 | ------ | ----------------------------------------------------------------------------------------------- |
@@ -72,6 +81,7 @@ settings. The CLI sets the project roof with `--connector-roof`.
 | 3      | A registration frame, with or without flat bridges                                              |
 | 4      | Raised connectors, manual supports, saved inactive support dimensions, paint order or finishing |
 | 5      | Triangular or teardrop roofs, or dimensions set for individual raised connectors                |
+| 6      | Fit-to-bed sizing, chamfered connector feet or thickness measured across the roof slope          |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

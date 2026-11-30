@@ -11,6 +11,11 @@ const KEY_DEPTH_UM: i32 = 3_000;
 const RIM_UM: i32 = 5_000;
 const GRIP_DEPTH_UM: i32 = 3_000;
 
+pub(crate) fn frame_allowance_um(clearance_um: i32) -> (i32, i32) {
+    let rim = 2 * (RIM_UM + clearance_um);
+    (rim, rim + KEY_DEPTH_UM)
+}
+
 /// The name of the frame in a set's print files.
 pub const FRAME_NAME: &str = "registration-frame";
 /// The name of the frame's STL in a folder or zip of print files.
@@ -38,9 +43,8 @@ impl Registration {
     }
 
     fn frame_size_um(self) -> (i32, i32) {
-        let (w, h) = self.plate_size_um();
-        let extra = 2 * (RIM_UM + self.clearance_um);
-        (w + extra, h + extra)
+        let (x, y) = frame_allowance_um(self.clearance_um);
+        (self.body_um.0 + x, self.body_um.1 + y)
     }
 
     fn key(self) -> (i32, i32) {

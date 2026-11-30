@@ -14,7 +14,7 @@ import type {
   SupportKind
 } from '../engine/client';
 
-export type SizeMode = 'natural' | 'width' | 'height' | 'within';
+export type SizeMode = 'natural' | 'width' | 'height' | 'within' | 'bed';
 
 export interface Settings {
   projectMode: ProjectMode;
@@ -45,6 +45,8 @@ export interface Settings {
   beamMm: number;
   warnSpanMm: number;
   connectorRoof: RoofProfile;
+  normalRoof: boolean;
+  chamferFeet: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   paintOrder: string[];
@@ -66,7 +68,7 @@ export interface Settings {
 /** The engine's own defaults, so the app and the command line agree. */
 const DEFAULTS: Readonly<Settings> = {
   projectMode: 'tiles',
-  sizing: 'canvas',
+  sizing: 'bed',
   canvasWidthMm: 200,
   canvasHeightMm: 200,
   tileMm: 5,
@@ -91,6 +93,8 @@ const DEFAULTS: Readonly<Settings> = {
   beamMm: 1,
   warnSpanMm: 40,
   connectorRoof: 'flat',
+  normalRoof: true,
+  chamferFeet: true,
   supportEdits: [],
   registrationClearanceMm: null,
   paintOrder: [],
@@ -111,8 +115,14 @@ const PIXEL_ART_MAX = 128;
 
 const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[];
 const MODES: readonly string[] = ['colour', 'greyscale', 'black-white'] satisfies Mode[];
-const SIZINGS: readonly string[] = ['pixels', 'canvas'] satisfies Sizing[];
-const SIZES: readonly string[] = ['natural', 'width', 'height', 'within'] satisfies SizeMode[];
+const SIZINGS: readonly string[] = ['pixels', 'canvas', 'bed'] satisfies Sizing[];
+const SIZES: readonly string[] = [
+  'natural',
+  'width',
+  'height',
+  'within',
+  'bed'
+] satisfies SizeMode[];
 const HEX = /^#[0-9a-f]{6}$/;
 
 type NumberKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
@@ -179,6 +189,8 @@ export function sanitise(value: unknown): Settings {
       stored.connectorRoof === 'triangular' || stored.connectorRoof === 'teardrop'
         ? stored.connectorRoof
         : DEFAULTS.connectorRoof,
+    normalRoof: stored.normalRoof !== false,
+    chamferFeet: stored.chamferFeet !== false,
     supportEdits: [],
     registrationClearanceMm: null,
     paintOrder: [],
@@ -388,6 +400,8 @@ function artworkSize(settings: Settings): ArtworkSize {
   switch (settings.sizeMode) {
     case 'natural':
       return 'natural';
+    case 'bed':
+      return 'bed';
     case 'width':
       return { width_mm: w };
     case 'height':
@@ -403,6 +417,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     clearance_mm: entered(s.connectorClearanceMm),
     beam_mm: entered(s.beamMm),
     warn_mm: entered(s.warnSpanMm),
+    ...(s.normalRoof ? { normal_roof: true } : {}),
+    ...(s.chamferFeet ? { chamfer_feet: true } : {}),
     ...(s.connectorRoof !== 'flat' ? { roof: s.connectorRoof } : {})
   };
   const customFlat = Number.isFinite(s.bridgeWidthMm) && s.bridgeWidthMm !== DEFAULTS.bridgeWidthMm;
@@ -412,7 +428,9 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       s.connectorClearanceMm !== DEFAULTS.connectorClearanceMm ||
       s.beamMm !== DEFAULTS.beamMm ||
       s.warnSpanMm !== DEFAULTS.warnSpanMm ||
-      s.connectorRoof !== DEFAULTS.connectorRoof);
+      s.connectorRoof !== DEFAULTS.connectorRoof ||
+      !s.normalRoof ||
+      !s.chamferFeet);
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -494,6 +512,8 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     beamMm: raised?.beam_mm ?? DEFAULTS.beamMm,
     warnSpanMm: raised?.warn_mm ?? DEFAULTS.warnSpanMm,
     connectorRoof: raised?.roof ?? DEFAULTS.connectorRoof,
+    normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
+    chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     paintOrder: f.paint_order ?? [],
@@ -509,6 +529,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     stencilCanvasColour: s.stencil_canvas_colour
   };
   if (f.size === 'natural') settings.sizeMode = 'natural';
+  else if (f.size === 'bed') settings.sizeMode = 'bed';
   else if ('width_mm' in f.size) settings.artWidthMm = f.size.width_mm;
   else if ('height_mm' in f.size) {
     settings.sizeMode = 'height';
@@ -522,7 +543,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
 
 /** Pixel art gets a tile per pixel; anything larger is fitted to the canvas. */
 export function guessSizing(source: SourceInfo): Sizing {
-  return Math.max(source.pixelsX, source.pixelsY) <= PIXEL_ART_MAX ? 'pixels' : 'canvas';
+  return Math.max(source.pixelsX, source.pixelsY) <= PIXEL_ART_MAX ? 'bed' : 'canvas';
 }
 
 /** Whether a paint goes without a stencil. */
