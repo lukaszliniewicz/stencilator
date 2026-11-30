@@ -358,37 +358,43 @@ async function observePrintCanvas(page: Page) {
     });
   });
   const canvas = bench(page).getByRole('application', { name: 'Print bed' }).locator('canvas');
+  const colouredPixels = (kind: 'handles' | 'islands') =>
+    canvas.evaluate((node: HTMLCanvasElement, kind) => {
+      const context = node.getContext('webgl2');
+      if (!context) throw new Error('No WebGL preview.');
+      const { width, height } = node;
+      const pixels = new Uint8Array(4 * width * height);
+      context.readPixels(0, 0, width, height, context.RGBA, context.UNSIGNED_BYTE, pixels);
+      let count = 0;
+      let x = 0;
+      let y = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
+        // Saturated blue handles and amber island highlights stand out from the plate and bed.
+        const matches =
+          kind === 'handles'
+            ? b >= 165 && b - r >= 75 && b - g >= 65
+            : r >= 170 && r - g >= 35 && g - b >= 35;
+        if (!matches) continue;
+        count++;
+        x += (i / 4) % width;
+        y += height - 1 - Math.floor(i / 4 / width);
+      }
+      const box = node.getBoundingClientRect();
+      return {
+        count,
+        x: box.left + (x / count / width) * box.width,
+        y: box.top + (y / count / height) * box.height
+      };
+    }, kind);
   return {
     canvas,
     frame: async () =>
       createHash('sha256')
         .update(await canvas.evaluate((node: HTMLCanvasElement) => node.toDataURL()))
         .digest('hex'),
-    handles: () =>
-      canvas.evaluate((node: HTMLCanvasElement) => {
-        // The blue bridge handles are painted in front of the grey plate and bed.
-        const context = node.getContext('webgl2');
-        if (!context) throw new Error('No WebGL preview.');
-        const { width, height } = node;
-        const pixels = new Uint8Array(4 * width * height);
-        context.readPixels(0, 0, width, height, context.RGBA, context.UNSIGNED_BYTE, pixels);
-        let count = 0;
-        let x = 0;
-        let y = 0;
-        for (let i = 0; i < pixels.length; i += 4) {
-          const [r, g, b] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
-          if (b < 165 || b - r < 75 || b - g < 65) continue;
-          count++;
-          x += (i / 4) % width;
-          y += height - 1 - Math.floor(i / 4 / width);
-        }
-        const box = node.getBoundingClientRect();
-        return {
-          count,
-          x: box.left + (x / count / width) * box.width,
-          y: box.top + (y / count / height) * box.height
-        };
-      })
+    handles: () => colouredPixels('handles'),
+    islandPixels: async () => (await colouredPixels('islands')).count
   };
 }
 
@@ -1038,14 +1044,17 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   expect(problems).toEqual([]);
 });
 
-/** Starts a text project with raised supports and shows its plate. */
-async function showRaisedPlate(page: Page, angle: 'Top' | '3D' = 'Top'): Promise<void> {
+async function openRaisedText(page: Page): Promise<void> {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
   await openSection(settings(page), 'Bridges');
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
-  await showView(page, 'Print bed');
-  await showView(page, angle);
+}
+
+/** Starts a text project with raised supports and shows its plate. */
+async function showRaisedPlate(page: Page): Promise<void> {
+  await openRaisedText(page);
+  await showBedTop(page);
 }
 
 test('placing a bridge hands focus back when it ends', async ({ page }) => {
@@ -1442,13 +1451,9 @@ test('3D move mode keeps the customised bridge’s landing width', async ({ page
   const supports = settings(page).getByRole('region', { name: 'Bridges', exact: true });
   await supports.getByText('Raised bridge defaults', { exact: true }).click();
   await supports.getByLabel('Chamfer feet where they fit').uncheck();
-  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
+  const first = supports.getByRole('button', { name: /^1 · Raised bridge/ });
   const editor = bridgeDialog(page);
-  await first.click();
-  await editor.getByLabel('Width (mm)').fill('0.9');
-  await editor.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
-  await expect(editor).toHaveCount(0);
-  await expect(first).toBeEnabled();
+  const handles = async () => (await preview.handles()).count;
 
   await showView(page, '3D');
   await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
@@ -1457,14 +1462,25 @@ test('3D move mode keeps the customised bridge’s landing width', async ({ page
   await expect(model).toHaveAttribute('data-stale', 'false');
   await model.press('+');
   await model.press('+');
-  await supports.getByRole('button', { name: /^1 · Raised bridge/ }).click();
+  await first.click();
+  await expect(editor.getByLabel('Width (mm)')).toHaveValue('1.2');
+  await expect.poll(handles).toBeGreaterThan(20);
+  const defaultCount = await handles();
+  await editor.getByLabel('Width (mm)').fill('0.9');
+  await editor.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(first).toBeEnabled();
+  await expect(model).toHaveAttribute('data-stale', 'false');
+
+  // The manual camera stays in place while the mesh rebuilds.
+  await first.click();
   await expect(editor.getByLabel('Width (mm)')).toHaveValue('0.9');
-  await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(20);
-  const before = (await preview.handles()).count;
+  await expect.poll(handles).toBeGreaterThan(20);
+  const before = await handles();
+  expect(before).toBeLessThan(defaultCount * 0.9);
   await editor.getByRole('button', { name: 'Move ends', exact: true }).click();
   await expect(bench(page).getByRole('status')).toContainText('Adjust the ends');
-  const after = (await preview.handles()).count;
-  expect(Math.abs(after - before) / before).toBeLessThan(0.2);
+  await expect.poll(async () => Math.abs((await handles()) - before) / before).toBeLessThan(0.2);
 });
 
 test('the colour controls sit in the artwork panel and change the number of paints', async ({
@@ -1753,9 +1769,12 @@ test('returning to 3D retries a failed mesh but leaves an in-flight request alon
 }) => {
   const mesh = await controlWorkerRequest(page, 'plateFile');
   await page.goto('/');
+  await openRaisedText(page);
+  // Top can use the drawing without requesting a footprint STL of its own.
+  await expect(settings(page).getByRole('button', { name: /^1 · Raised bridge/ })).toBeEnabled();
   // The initial Print bed view can start the 3D request as soon as it opens.
   await mesh.hold();
-  await showRaisedPlate(page, '3D');
+  await showView(page, 'Print bed');
   await mesh.held();
   const model = bench(page).getByRole('application', { name: 'Print bed' });
   const failed = bench(page).getByText('Could not load the 3D preview.', { exact: false });
@@ -1809,14 +1828,16 @@ test('3D issue highlights wait for the matching plate mesh', async ({ page }) =>
   await expect(model).toHaveAttribute('data-stale', 'true');
   const stale = await preview.frame();
   const islands = bench(page).getByRole('checkbox', { name: 'Islands', exact: true });
+  await expect(islands).toBeChecked();
+  expect(await preview.islandPixels()).toBe(0);
   await islands.uncheck();
   expect(await preview.frame()).toBe(stale);
 
   await mesh.release();
   await expect(model).toHaveAttribute('data-stale', 'false');
-  const current = await preview.frame();
+  expect(await preview.islandPixels()).toBe(0);
   await islands.check();
-  await expect.poll(preview.frame).not.toBe(current);
+  await expect.poll(preview.islandPixels).toBeGreaterThan(20);
 });
 
 test('the top preview clears bridge tools and reports a pending rebuild when bridges are disabled', async ({
