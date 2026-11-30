@@ -31,7 +31,7 @@ There’s nothing to install to use the web app, and it never uploads your artwo
 
 Projects save in your current browser. To come back to an unchanged fox or
 badge sample, select **Keep project** before leaving it. Use **Download project**
-in **Project actions** or **Files** for a `.stencilator` file you can open in the
+in the project switcher or **Files** for a `.stencilator` file you can open in the
 app, on the command line or through MCP. To back up projects, printer profiles
 and preferences, choose **Back up or restore…** in the project switcher. Keep
 every numbered file and check the list of excluded items. Download excluded
@@ -40,10 +40,10 @@ projects individually, including any over 32 MiB.
 ### Keep the middle of an O in place
 
 The centre of an O is an *island*: there's nothing to hold that part of the
-stencil once you lift it off the print bed. Under **Island supports**, try
+stencil once you lift it off the print bed. Under **Bridges**, try
 **Flat** for bars that sit against the work and leave unpainted lines, or
-**Raised** for beams that give spray room to reach underneath. In **Top**
-view you can move, add or remove supports. For lettering, you can also try
+**Raised** for beams that give spray room to reach underneath. In **Top** or
+**3D** view you can move, add or remove bridges. For lettering, you can also try
 the built-in **Allerta Stencil** font, which has bridges drawn into the letters.
 
 ### Line up the colours
@@ -105,7 +105,8 @@ program can read. Run `./stencilator tiles --help` or
 With Claude Desktop, install the `.mcpb` for your system and choose a folder
 for your artwork and exports. Other local MCP clients can run
 `stencilator mcp --workspace /path/to/artwork`. Ask your assistant to check a
-design, make print files or save an editable project you can open in the app.
+design, look at a plate and adjust its bridges, make print files or save an
+editable project you can open in the app.
 The [setup guide](docs/mcp.md) has commands for Claude Code, Codex and OpenCode.
 
 ## Development
