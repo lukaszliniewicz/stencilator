@@ -20,7 +20,9 @@ mod preview;
 mod supports;
 pub use bridge_edits::{BridgeChange, BridgeRefusal, BridgeScope, RaisedDimensions, apply_bridge_changes};
 pub use finishing::{FinishSettings, Mark, MarkReport};
-pub use preview::{PREVIEW_PX, PlatePreview, PreviewLayers, PreviewOptions, plate_preview_png};
+pub use preview::{
+    MeshPreviewOptions, PREVIEW_PX, PlatePreview, PreviewLayers, PreviewOptions, mesh_preview_png, plate_preview_png,
+};
 pub use supports::{
     Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
     SupportKind,
@@ -36,7 +38,9 @@ use crate::geometry::{
 };
 use crate::mesh::{Mesh, mesh_attached};
 use crate::ral;
-use crate::registration::{FRAME_FILE, FRAME_NAME, Frame, Registration};
+use crate::registration::{
+    DEFAULT_RIM_MM, FRAME_EXTRA_HEIGHT_MM, FRAME_FILE, FRAME_NAME, FRAME_RIM_MM, Frame, Registration,
+};
 use crate::stencil::{RECOMMENDED_MIN_WEB_MM, check_thickness, encode_stl};
 use crate::threemf::{Object, write_3mf};
 use crate::trace::{TraceSettings, trace_mask};
@@ -90,6 +94,10 @@ pub struct PlateSettings {
     pub support_edits: Vec<SupportEdit>,
     /// Gap at each edge between the plate and the frame, or `None` for plain plates.
     pub registration_clearance_mm: Option<f64>,
+    /// Width of the registration rim, or `None` for the original width.
+    pub registration_rim_mm: Option<f64>,
+    /// Height added to the plate thickness, or `None` for a flush frame.
+    pub registration_extra_height_mm: Option<f64>,
     /// The order in which coats go on. Paints left out follow in palette order.
     pub paint_order: Vec<Rgb>,
     /// Spray-side chamfer, overlap and identifying marks.
@@ -108,6 +116,8 @@ impl Default for PlateSettings {
             raised_connectors: None,
             support_edits: Vec::new(),
             registration_clearance_mm: None,
+            registration_rim_mm: None,
+            registration_extra_height_mm: None,
             paint_order: Vec::new(),
             finish: FinishSettings::default(),
         }
@@ -159,6 +169,12 @@ impl PlateSettings {
         check_edits(&self.support_edits)?;
         if let Some(clearance) = self.registration_clearance_mm {
             mm("The registration clearance", clearance, &FRAME_CLEARANCE_MM)?;
+        }
+        if let Some(rim) = self.registration_rim_mm {
+            mm("The frame rim width", rim, &FRAME_RIM_MM)?;
+        }
+        if let Some(extra) = self.registration_extra_height_mm {
+            mm("The frame’s extra height", extra, &FRAME_EXTRA_HEIGHT_MM)?;
         }
         if self.paint_order.len() > *COLOURS.end() {
             return Err(Error::Settings("The paint order may list at most 256 colours.".to_owned()));
@@ -362,8 +378,17 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
     let margin = um(settings.margin_mm);
     let grown = |side: i32| side.checked_add(2 * margin).filter(|&s| s < 1 << 30).ok_or_else(too_large);
     let body = (grown(side(map.width)?)?, grown(side(map.height)?)?);
-    let registration =
-        settings.registration_clearance_mm.map(|clearance| Registration::new(body, um(clearance))).transpose()?;
+    let registration = settings
+        .registration_clearance_mm
+        .map(|clearance| {
+            Registration::new(
+                body,
+                um(clearance),
+                um(settings.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM)),
+                um(settings.registration_extra_height_mm.unwrap_or_default()),
+            )
+        })
+        .transpose()?;
     let size_um = registration.map_or(body, Registration::plate_size_um);
     let outline = registration.map_or_else(|| vec![vec![rectangle(0, 0, body.0, body.1)]], Registration::outline);
     let trace = TraceSettings { cell_um: map.cell_um, ..TraceSettings::default() };
@@ -533,8 +558,8 @@ impl Plate {
         check_thickness(thickness_mm)?;
         let thickness = um(thickness_mm);
         let mut slabs = self.finish.slabs(&self.solid, thickness)?;
-        let roofs = self.supports.extend_slabs(&mut slabs, thickness)?;
-        mesh_attached(&slabs, &roofs)
+        let attachments = self.supports.extend_slabs(&mut slabs, thickness)?;
+        mesh_attached(&slabs, &attachments)
     }
 
     /// The plate as binary STL in millimetres.

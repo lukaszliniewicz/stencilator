@@ -1,6 +1,5 @@
 <script lang="ts">
-  // What the canvas shows and the tools for it: the views, the part on show and, for a
-  // free-form plate, how to look at it, what to mark on it and where to add a bridge.
+  // The main canvas views and the optional side-by-side spray preview.
   import { text } from './text';
   import type { View, Workbench } from './workbench.svelte';
 
@@ -27,12 +26,11 @@
     ];
   });
 
-  const plate = $derived(bench.isFreeform ? bench.selectedPlate : undefined);
   const plateTools = $derived(bench.isFreeform && bench.view === 'stencil' && !!bench.freeform);
 </script>
 
 <div class="canvas-bar">
-  <div class="views" role="group" aria-label={text.toolbar.view}>
+  <div class="views" class:freeform={bench.isFreeform} role="group" aria-label={text.toolbar.view}>
     {#each views as { value, label, disabled } (value)}
       <button
         type="button"
@@ -53,23 +51,6 @@
         <input type="checkbox" bind:checked={bench.comparePaint} disabled={unavailable} />
         {text.coating.alongside}
       </label>
-
-      {#if bench.supportKind !== 'none' && plate}
-        <button
-          type="button"
-          class="add"
-          data-add-bridge
-          disabled={!bench.ready || bench.checkingSupport || !!bench.supportDraft}
-          onclick={() => {
-            bench.editSupport();
-          }}
-        >
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-            <path d="M8 3v10M3 8h10" />
-          </svg>
-          {text.supports.add}
-        </button>
-      {/if}
     </div>
   {/if}
 </div>
@@ -149,41 +130,7 @@
 
   .toggle input {
     margin: 0;
-  }
-
-  .toggle input {
     accent-color: var(--tint-text);
-  }
-
-  .add {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 30px;
-    padding: 0 10px;
-    border: 1px solid var(--tint-line);
-    background: var(--tint);
-    color: var(--tint-text);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .add:hover:not(:disabled) {
-    border-color: var(--tint-text);
-  }
-
-  .add:disabled {
-    opacity: 0.45;
-  }
-
-  .add svg {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
   }
 
   @media (max-width: 620px) {
@@ -194,6 +141,26 @@
 
     .views button {
       padding: 0 8px;
+    }
+
+    .views.freeform {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      width: 100%;
+    }
+
+    .views.freeform button {
+      grid-column: span 2;
+      white-space: normal;
+    }
+
+    .views.freeform button:nth-child(n + 4) {
+      grid-column: span 3;
+      border-top: 1px solid var(--line);
+    }
+
+    .views.freeform button:nth-child(4) {
+      border-left: 0;
     }
 
     .tools {
@@ -208,8 +175,7 @@
 
   @media (pointer: coarse) {
     .views button,
-    .toggle,
-    .add {
+    .toggle {
       min-height: 40px;
     }
   }

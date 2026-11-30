@@ -72,6 +72,8 @@
   const focusProject = (): void => projectButton?.focus();
   let sizeHeading: HTMLButtonElement | undefined = $state();
   let sizeOpen = $state(false);
+  let frameHeading: HTMLButtonElement | undefined = $state();
+  let frameOpen = $state(false);
   const active = $derived(!!workspace.id && !workspace.starting);
   const artworkId = $props.id();
   const projects = $derived(
@@ -94,6 +96,10 @@
 
   $effect(() => {
     if (bench.artworkVersion) panel = 'canvas';
+  });
+
+  $effect(() => {
+    if (!active) frameOpen = false;
   });
 
   function pickTheme(choice: ThemeChoice): void {
@@ -209,6 +215,15 @@
     await tick();
     sizeHeading?.focus();
     sizeHeading?.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function editFrame(): Promise<void> {
+    panel = 'settings';
+    sidebarOpen = true;
+    frameOpen = true;
+    await tick();
+    frameHeading?.focus();
+    frameHeading?.scrollIntoView({ block: 'nearest' });
   }
 
   const carriesFiles = (event: DragEvent): boolean =>
@@ -424,6 +439,8 @@
               {bench}
               bind:sizeHeading
               bind:sizeOpen
+              bind:frameHeading
+              bind:frameOpen
               placeSupport={() => {
                 panel = 'canvas';
               }}
@@ -466,6 +483,7 @@
                 show('printer');
               }}
               changeSize={() => void editSize()}
+              editFrame={() => void editFrame()}
             />
           {:else if bench.isFreeform}
             <FreeformBench {bench} />
@@ -794,14 +812,22 @@
     justify-content: space-between;
     min-height: 41px;
     padding: 2px 5px 2px 14px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--surface);
   }
   .workspace-sidebar h2 {
     margin: 0;
   }
-  .settings h2 {
-    padding: 13px 14px 10px;
-    border-bottom: 1px solid var(--line);
+  .panel-switch h2,
+  .settings > h2 {
+    color: var(--text);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+  }
+  .settings > h2 {
+    padding: 11px 14px 10px;
+    border-block: 1px solid var(--line-strong);
+    background: var(--surface);
   }
   .engine-version {
     padding: 10px 14px;

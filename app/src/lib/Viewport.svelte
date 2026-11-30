@@ -8,6 +8,7 @@
   let {
     children,
     overlay,
+    corners,
     dockOverlay = false,
     enabled = true,
     controls,
@@ -23,6 +24,8 @@
     children: Snippet;
     /** Shown over the canvas without moving with it, such as a placement bar. */
     overlay?: Snippet;
+    /** Controls anchored to the upper canvas corners, outside its pan target. */
+    corners?: Snippet;
     /** Keep larger overlays outside the usable drawing area on narrow screens. */
     dockOverlay?: boolean;
     /** Pan and zoom here, or leave them to the content. */
@@ -252,6 +255,9 @@
       {@render children()}
     </div>
   </div>
+  {#if corners}
+    <div class="corners">{@render corners()}</div>
+  {/if}
   <div class="floating">
     {@render overlay?.()}
     {#if enabled}
@@ -296,6 +302,20 @@
     place-items: center;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     overflow: hidden;
+  }
+
+  .corners {
+    position: absolute;
+    inset: 10px 10px auto;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    pointer-events: none;
+  }
+
+  .corners > :global(*) {
+    pointer-events: auto;
   }
 
   /* Messages sit at the bottom left; when the canvas is too narrow for both, the

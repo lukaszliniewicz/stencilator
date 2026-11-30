@@ -43,10 +43,13 @@ describe('settings', () => {
       connectorRoof: 'flat',
       normalRoof: true,
       chamferFeet: true,
+      smoothJoins: true,
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
       registrationClearanceMm: null,
+      registrationRimMm: 5,
+      registrationExtraHeightMm: null,
       paintOrder: [],
       mark: 'none',
       chamferMm: 0,
@@ -61,7 +64,60 @@ describe('settings', () => {
     });
   });
 
-  it('preserves old roof thickness and plain feet when a project omits both flags', () => {
+  it('keeps an older frame flush and round-trips custom frame dimensions', () => {
+    const legacy = toProjectSettings({ ...defaults, registrationClearanceMm: 0.3 });
+    expect(legacy.freeform).not.toHaveProperty('registration_extra_height_mm');
+    expect(legacy.freeform).not.toHaveProperty('registration_rim_mm');
+    expect(toProjectSettings(fromProjectSettings(legacy))).toEqual(legacy);
+
+    const custom = toProjectSettings({
+      ...defaults,
+      registrationClearanceMm: 0.3,
+      registrationRimMm: 7,
+      registrationExtraHeightMm: 0.6
+    });
+    expect(custom.freeform).toMatchObject({
+      registration_rim_mm: 7,
+      registration_extra_height_mm: 0.6
+    });
+    expect(toProjectSettings(fromProjectSettings(custom))).toEqual(custom);
+  });
+
+  it.each([0, 1.1])('remembers a disabled frame with %s mm extra height', (height) => {
+    const project = toProjectSettings({
+      ...defaults,
+      projectMode: 'freeform',
+      registrationRimMm: 7,
+      registrationExtraHeightMm: height
+    });
+    expect(project.freeform).not.toHaveProperty('registration_clearance_mm');
+    expect(project.freeform).toMatchObject({
+      registration_rim_mm: 7,
+      registration_extra_height_mm: height
+    });
+    const reopened = fromProjectSettings(project);
+    expect(reopened).toMatchObject({
+      registrationClearanceMm: null,
+      registrationRimMm: 7,
+      registrationExtraHeightMm: height
+    });
+    expect(toProjectSettings(reopened)).toEqual(project);
+  });
+
+  it('omits invalid hidden frame dimensions but sends visible ones for validation', () => {
+    const noFrame = {
+      ...defaults,
+      registrationRimMm: 3,
+      registrationExtraHeightMm: Number.NaN
+    };
+    expect(toProjectSettings(noFrame)).toEqual(toProjectSettings(defaults));
+    expect(toProjectSettings({ ...noFrame, registrationClearanceMm: 0.3 }).freeform).toMatchObject({
+      registration_rim_mm: 3,
+      registration_extra_height_mm: -1
+    });
+  });
+
+  it('preserves old roof thickness, feet and joins when a project omits the flags', () => {
     const project = toProjectSettings({
       ...defaults,
       supportKind: 'raised',
@@ -69,17 +125,36 @@ describe('settings', () => {
     });
     expect(project.freeform.raised_connectors).toMatchObject({
       normal_roof: true,
-      chamfer_feet: true
+      chamfer_feet: true,
+      smooth_joins: true
     });
     delete project.freeform.raised_connectors?.normal_roof;
     delete project.freeform.raised_connectors?.chamfer_feet;
+    delete project.freeform.raised_connectors?.smooth_joins;
     const restored = fromProjectSettings(project);
     expect(restored).toMatchObject({
       connectorRoof: 'teardrop',
       normalRoof: false,
-      chamferFeet: false
+      chamferFeet: false,
+      smoothJoins: false
     });
     expect(toProjectSettings(restored)).toEqual(project);
+  });
+
+  it('preserves format-6 joins even when raised bridges are temporarily turned off', () => {
+    const project = toProjectSettings({
+      ...defaults,
+      supportKind: 'raised',
+      connectorRoof: 'teardrop'
+    });
+    delete project.freeform.raised_connectors?.smooth_joins;
+    const restored = fromProjectSettings(project);
+    const inactive = toProjectSettings({ ...restored, supportKind: 'none' });
+    expect(inactive.freeform.inactive_raised_connectors).toEqual(
+      project.freeform.raised_connectors
+    );
+    const reenabled = { ...fromProjectSettings(inactive), supportKind: 'raised' as const };
+    expect(toProjectSettings(reenabled)).toEqual(project);
   });
 
   it('keep what was stored and replace what is broken', () => {

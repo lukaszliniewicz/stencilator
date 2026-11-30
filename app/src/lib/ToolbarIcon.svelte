@@ -12,7 +12,11 @@
       | 'export'
       | 'printer'
       | 'back'
-      | 'left-panel';
+      | 'left-panel'
+      | 'size-width'
+      | 'size-height'
+      | 'size-within'
+      | 'size-bed';
   } = $props();
 </script>
 
@@ -49,6 +53,14 @@
     <path d="M6 7V3h8v4M6 13H3V7h14v6h-3M6 10.5h8V17H6z" />
   {:else if name === 'back'}
     <path d="m8 4-6 6 6 6m-5-6h15" />
+  {:else if name === 'size-width'}
+    <path d="M2 4v12M18 4v12M3 10h14m-3-3 3 3-3 3M6 7l-3 3 3 3" />
+  {:else if name === 'size-height'}
+    <path d="M4 2h12M4 18h12M10 3v14m-3-3 3 3 3-3M7 6l3-3 3 3" />
+  {:else if name === 'size-within'}
+    <path d="M7 3H3v4m10-4h4v4m0 6v4h-4M3 13v4h4m0-10h6v6H7z" />
+  {:else if name === 'size-bed'}
+    <path d="M5.5 7h9l3 8h-15l3-8ZM2.5 15v2h15v-2M8 4h4m-2-2v4" />
   {:else}
     <rect x="2.5" y="4" width="15" height="12" rx="1" />
     <path d="M7 4v12" />

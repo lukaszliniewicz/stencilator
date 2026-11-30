@@ -182,6 +182,7 @@ export const text = {
   workspace: {
     newProject: 'New project',
     projects: 'Projects',
+    workingOn: 'Working on:',
     openSaved: 'Open a saved project',
     sidebar: 'Workspace sidebar',
     collapseSidebar: 'Collapse sidebar',
@@ -408,6 +409,9 @@ export const text = {
     footprint: 'Footprint only · 10 mm grid',
     grid: '10 mm grid',
     orientation: 'View angle',
+    addToPlate: 'Add to print',
+    addFrame: 'Add keyed frame',
+    frameSettings: 'Frame settings…',
     frame: 'Zoom to',
     fitBed: 'Fit bed',
     fitPart: 'Fit part',
@@ -480,10 +484,10 @@ export const text = {
     tryStencilFont: 'Switch to Allerta Stencil',
     views: {
       picture: 'Artwork',
-      chart: 'Paints',
+      chart: 'Colour separation',
       both: 'Side by side',
       stencil: 'Plate',
-      result: 'Painted result'
+      result: 'Spray preview'
     },
     back: 'Back to the artwork',
     finding: 'Finding paints…',
@@ -515,6 +519,13 @@ export const text = {
       height: 'Height',
       within: 'Fit in',
       bed: 'Fit to bed'
+    },
+    sizeDescriptions: {
+      natural: 'Use the artwork’s own physical size.',
+      width: 'Set the artwork width and scale its height to match.',
+      height: 'Set the artwork height and scale its width to match.',
+      within: 'Fit the artwork inside a width and height. The margin and any frame are extra.',
+      bed: 'Fit the entire print, including its margin and frame, to the printer bed.'
     },
     naturalSize: 'Use the SVG’s dimensions or the size of the letters you set.',
     detail: 'Detail',
@@ -564,7 +575,7 @@ export const text = {
   supports: {
     heading: 'Bridges',
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
-    note: 'Flat bridges leave unpainted lines. Raised bridges stand clear of the work, so the openings paint fully.',
+    note: 'Flat bridges leave unpainted lines. Raised bridges leave the work face open but can still cast a spray shadow.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
     chamferFeet: 'Chamfer feet where they fit',
     chamferFeetNote:
@@ -581,6 +592,9 @@ export const text = {
     normalRoof: 'Measure thickness across the slope',
     legacyRoofNote:
       'Older projects measure the thickness vertically. Turn this on to thicken sloped roofs.',
+    smoothJoins: 'Smooth foot bevels and roof joins',
+    legacyJoinsNote:
+      'Turn this on for sloping foot bevels and to remove the ledge at each end of a sloped roof.',
     footprint: 'Solid feet · dashed beam above',
     clickBridge:
       'Select a bridge to edit it. Drag either end to move it, or press Delete to remove it.',
@@ -661,9 +675,9 @@ export const text = {
     reset: 'Use palette order',
     options: 'Coats shown',
     all: 'All coats',
-    alongside: 'Show painted result alongside',
-    loading: 'Drawing the painted result…',
-    preview: 'Painted result from the openings at the work face',
+    alongside: 'Show spray preview alongside',
+    loading: 'Drawing the spray preview…',
+    preview: 'Spray preview from the openings at the work face',
     note: 'From the openings against the work. Spray angle and paint bleed aren’t simulated.'
   },
 
@@ -671,7 +685,10 @@ export const text = {
     heading: 'Registration frame',
     enable: 'Use a keyed frame',
     clearance: 'Clearance per edge (mm)',
-    fitNote: 'The off-centre key keeps the plates facing the same way.',
+    rim: 'Rim width (mm)',
+    extraHeight: 'Height above plate (mm)',
+    dimensionsNote:
+      'With Fit to bed, a wider rim leaves less room for the artwork. Use 0 mm above the plate for a flush frame.',
     clearanceNote: (mm: number) => `${num(mm, 2)} mm nominal clearance per edge`,
     save: 'Save frame STL',
     lift: 'Lift at the key. Leave the frame in place for the next plate.',
@@ -682,6 +699,7 @@ export const text = {
 
   printPreview: {
     views: { top: 'Top', '3d': '3D' },
+    viewDescriptions: { top: 'Look straight down at the bed', '3d': 'Orbit the print in 3D' },
     loading: 'Loading print geometry…',
     unavailable: '3D is unavailable. The top-down preview and exports still work.',
     meshUnavailable: 'Could not load the 3D preview. Switch to Top and back to try again.',

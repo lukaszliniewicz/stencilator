@@ -562,7 +562,7 @@ impl Plates {
     #[must_use]
     pub fn frame_report(&self, project: &Project) -> Option<String> {
         let frame = registration_frame(&self.built)?;
-        Some(frame.report(project.project.plate_settings().bed_mm).to_json())
+        Some(frame.report(project.project.stencils.bed_mm.into(), project.project.stencils.thickness_mm).to_json())
     }
 
     /// One plate as a page draws it, as JSON: its size, and SVG path data in millimetres,

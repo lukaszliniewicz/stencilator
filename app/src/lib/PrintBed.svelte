@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BedAdd from './BedAdd.svelte';
+  import BedView from './BedView.svelte';
   import type { CanvasActions } from './bench-space';
   import PaintedResult from './PaintedResult.svelte';
   import PlateIssues from './PlateIssues.svelte';
@@ -16,20 +18,18 @@
     dark,
     download,
     changeBed,
-    changeSize
+    changeSize,
+    editFrame
   }: {
     bench: Workbench;
     dark: boolean;
     download: () => Promise<void>;
     changeBed: () => void;
     changeSize: () => void;
+    editFrame: () => void;
   } = $props();
   const words = text.bed;
   const id = $props.id();
-  const angles = (['3d', 'top'] as const).map((value) => ({
-    value,
-    label: text.printPreview.views[value]
-  }));
   const poses = (['seated', 'exploded'] as const).map((value) => ({
     value,
     label: text.registration.poses[value]
@@ -48,6 +48,7 @@
   let oldChunk = $state(false);
   let Preview = $state<typeof import('./PrintPreview.svelte').default>();
   let focusBack = $state<{ opener: Element | null }>();
+  let verdict: HTMLDivElement | undefined = $state();
   const fromAbove = $derived(fallback || bench.plateView === 'top');
   const fitted = $derived(fromAbove ? topFitted : perspectiveFitted);
   const shownFrame = $derived(fromAbove ? topFrame : perspectiveFrame);
@@ -180,7 +181,7 @@
 
   $effect(() => {
     if (!focusBack || !bench.ready || bench.checkingSupport) return;
-    const back = [focusBack.opener, document.querySelector('[data-add-bridge]')].find(
+    const back = [focusBack.opener, document.querySelector('[data-add-print]')].find(
       (node): node is HTMLElement =>
         node instanceof HTMLElement &&
         node.isConnected &&
@@ -206,39 +207,19 @@
 <div class="bed quiet-scroll">
   {#if part && parts && footprintPart}
     <div class="print-head">
-      <label class="dialog-field">
-        <span class="label">{words.partSelect}</span>
-        <select
-          class="field-input"
-          value={String(part.id)}
-          onchange={(event) => {
-            const value = event.currentTarget.value;
-            bench.showBedPart(value === 'frame' ? value : Number(value));
-          }}
-        >
-          {#each parts as item (item.id)}
-            <option value={String(item.id)}>{item.name}</option>
-          {/each}
-        </select>
-      </label>
-      {#if !fallback && !invalidThickness}
-        <Segmented
-          label={words.orientation}
-          options={angles}
-          value={bench.plateView}
-          onpick={bench.showPlate}
-        />
-      {/if}
-      {#if bench.isFreeform}
-        <label class="frame-toggle">
-          <input
-            type="checkbox"
-            checked={bench.settings.registrationClearanceMm !== null}
-            onchange={bench.toggleFrame}
-          />
-          {text.registration.enable}
-        </label>
-      {/if}
+      <select
+        class="field-input"
+        aria-label={words.partSelect}
+        value={String(part.id)}
+        onchange={(event) => {
+          const value = event.currentTarget.value;
+          bench.showBedPart(value === 'frame' ? value : Number(value));
+        }}
+      >
+        {#each parts as item (item.id)}
+          <option value={String(item.id)}>{item.name}</option>
+        {/each}
+      </select>
       {#if assembled && !fromAbove}
         <Segmented
           label={text.registration.assembly}
@@ -252,7 +233,7 @@
     </div>
 
     <section class="summary" aria-label={words.findings}>
-      <div class="verdict" aria-live="polite">
+      <div class="verdict" aria-live="polite" tabindex="-1" bind:this={verdict}>
         {#if !bench.current || bench.opening}
           <p class="note">{words.checking}</p>
         {:else if !bench.valid}
@@ -282,7 +263,11 @@
         {#if assembled}
           <div>
             <dt>{text.registration.heading}</dt>
-            <dd>{words.size(footprintPart.width, footprintPart.depth)}</dd>
+            <dd>
+              {words.size(footprintPart.width, footprintPart.depth)} · {words.height(
+                footprintPart.height
+              )}
+            </dd>
           </div>
         {/if}
         <div>
@@ -291,6 +276,18 @@
         </div>
       </dl>
       <div class="button-row">
+        {#if over && bench.isFreeform && bench.settings.sizeMode !== 'bed' && bench.ready}
+          <button
+            class="quiet"
+            type="button"
+            onclick={() => {
+              verdict?.focus({ preventScroll: true });
+              bench.change('sizeMode', 'bed');
+            }}
+          >
+            {text.freeform.sizes.bed}
+          </button>
+        {/if}
         {#if over}<button class="quiet" type="button" onclick={changeSize}>
             {words.resize}
           </button>{/if}
@@ -315,6 +312,27 @@
         topFitted = true;
       }}
     >
+      {#snippet corners()}
+        <div class="corner">
+          {#if bench.isFreeform && !bench.supportDraft}
+            <BedAdd
+              bridge={!!part.plate &&
+                part.plate === bench.selectedPlate &&
+                bench.supportKind !== 'none'}
+              frame={bench.settings.registrationClearanceMm !== null}
+              busy={!bench.ready || bench.checkingSupport}
+              addBridge={() => {
+                bench.editSupport();
+              }}
+              addFrame={bench.toggleFrame}
+              {editFrame}
+            />
+          {/if}
+        </div>
+        {#if !fallback && !invalidThickness}
+          <BedView view={bench.plateView} pick={bench.showPlate} />
+        {/if}
+      {/snippet}
       {#snippet overlay()}
         {#if bench.supportDraft}
           <SupportPlacement
@@ -546,8 +564,13 @@
     gap: 6px 14px;
   }
 
-  .print-head label {
-    flex: 1 1 180px;
+  .print-head {
+    align-items: center;
+    justify-content: space-between;
+  }
+  .print-head select {
+    width: auto;
+    max-width: 100%;
   }
   .summary {
     align-items: center;
@@ -612,13 +635,6 @@
     display: flex;
     align-items: center;
     gap: 16px;
-  }
-  .frame-toggle {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    align-self: center;
-    font-size: 12px;
   }
   .marks {
     display: flex;

@@ -265,7 +265,8 @@ fn settings_are_discovered_as_a_sparse_patch_and_preserve_saved_edits() {
     session.save(&revised, "with-smaller-bed.stencilator");
     let bytes = fs::read(temp.path().join("with-smaller-bed.stencilator")).unwrap();
     let project: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(project["stencilator"], 6);
+    assert_eq!(project["stencilator"], 7);
+    assert_eq!(project["freeform"]["raised_connectors"]["smooth_joins"], true);
     assert_eq!(project["freeform"]["size"], json!({"width_mm": 50.0}));
     assert_eq!(project["freeform"]["support_edits"], edits);
     assert_eq!(project["freeform"]["paint_order"], order);
@@ -347,7 +348,7 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
     session.save(&adjusted, "adjusted.stencilator");
     let project = fs::read(dir.join("adjusted.stencilator")).unwrap();
     let project = stencilator_core::project::read_project(&project).unwrap();
-    assert_eq!(project.stencilator, 6);
+    assert_eq!(project.stencilator, 7);
     assert!(project.freeform.registration_clearance_mm.is_none());
     assert_eq!(project.freeform.size, stencilator_core::project::ArtworkSize::HeightMm(18.0));
     assert_eq!(project.freeform.finish.mark, stencilator_core::plate::Mark::Number);
@@ -387,7 +388,7 @@ fn patching_an_old_raised_roof_keeps_its_geometry_options() {
     let raised = project.freeform.raised_connectors.unwrap();
     assert_eq!(raised.roof, stencilator_core::plate::RoofProfile::Teardrop);
     assert!((raised.warn_mm - 25.0).abs() < f64::EPSILON);
-    assert!(!raised.chamfer_feet && !raised.normal_roof);
+    assert!(!raised.chamfer_feet && !raised.normal_roof && !raised.smooth_joins);
 }
 
 #[test]

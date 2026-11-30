@@ -89,7 +89,7 @@ const settings = (page: Page) => page.getByRole('region', { name: 'Settings', ex
 const bench = (page: Page) => page.getByRole('main');
 const artwork = (page: Page) => page.getByRole('region', { name: 'Artwork & paints', exact: true });
 const artworkPaints = (page: Page) => openSection(artwork(page), 'Paints');
-/** The canvas bar's views, or for Top and 3D its segmented control for the plate. */
+/** The canvas bar's views, or for Top and 3D the on-canvas orientation widget. */
 const viewButton = (page: Page, name: string) =>
   bench(page)
     .getByRole('group', {
@@ -143,6 +143,33 @@ async function showBedTop(page: Page): Promise<void> {
   await showView(page, 'Print bed');
   await showView(page, 'Top');
 }
+
+const addPrint = (page: Page) =>
+  bench(page).getByRole('button', { name: 'Add to print', exact: true });
+const addBridge = (page: Page) =>
+  bench(page).getByRole('button', { name: 'Add bridge', exact: true });
+
+test('the desktop sidebar fits all its artwork sizing choices in dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 780 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await openSection(settings(page), 'Artwork size');
+  const sizes = settings(page).getByRole('group', { name: 'Artwork size' });
+  await expect(sizes.getByRole('button')).toHaveCount(5);
+  await expect(sizes.getByRole('button', { name: 'Own size' })).toHaveText('Own size');
+  const width = sizes.getByRole('button', { name: 'Width', exact: true });
+  await expect(width.locator('svg')).toBeVisible();
+  await expect(width).toHaveAttribute('title', /set the artwork width/i);
+  expect(await sizes.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    await sizes.evaluate((element) => element.clientWidth)
+  );
+  await expect(page.getByRole('banner').getByText('Working on:', { exact: true })).toBeVisible();
+  await expect(projectButton(page).getByText('Projects')).toBeVisible();
+  await expect(viewButton(page, 'Colour separation')).toBeVisible();
+  await expect(viewButton(page, 'Spray preview')).toBeVisible();
+});
 
 test('Fit to bed keeps the fox grid and paints after a printer change', async ({ page }) => {
   await page.goto('/');
@@ -919,7 +946,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 
   const design = await downloadProject(page);
   const buffer = await readFile(await design.path());
-  expect(buffer.toString('utf8')).toContain('"stencilator": 6');
+  expect(buffer.toString('utf8')).toContain('"stencilator": 7');
   expect(buffer.toString('utf8')).toContain('"support_edits": [');
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: 'Restored raised endpoints.stencilator',
@@ -1011,10 +1038,11 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.keyboard.press('Escape');
   const file = await downloadProject(page);
   const buffer = await readFile(await file.path());
-  expect(buffer.toString()).toContain('"stencilator": 6');
+  expect(buffer.toString()).toContain('"stencilator": 7');
   expect(buffer.toString()).toContain('"roof": "triangular"');
   expect(buffer.toString()).toContain('"normal_roof": true');
   expect(buffer.toString()).toContain('"chamfer_feet": true');
+  expect(buffer.toString()).toContain('"smooth_joins": true');
   await saved(page);
   await page.reload();
   await expect(first).toBeEnabled();
@@ -1051,6 +1079,65 @@ async function openRaisedText(page: Page): Promise<void> {
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
 }
 
+test('a format-6 raised bridge keeps its old mesh until smooth joins are enabled', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  const legacy = {
+    stencilator: 6,
+    mode: 'freeform',
+    source: { kind: 'text', text: 'O', font_mm: 30, colour: '#1d2f5c' },
+    freeform: {
+      raised_connectors: { width_mm: 1.2, roof: 'teardrop', normal_roof: true, chamfer_feet: true }
+    }
+  };
+  const open = async (name: string, buffer: Buffer) => {
+    await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
+      name: `${name}.stencilator`,
+      mimeType: 'application/json',
+      buffer
+    });
+    await expect(projectTitle(page, name)).toBeVisible();
+    await saved(page);
+  };
+  const print = async () => {
+    await exportButton(page).click();
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save 3MF', exact: true }).click();
+    const bytes = await readFile(await (await file).path());
+    await backToWorkbench(page).click();
+    return bytes;
+  };
+
+  await page.goto('/');
+  await workspaceReady(page);
+  await open('Legacy joins', Buffer.from(JSON.stringify(legacy)));
+  const before = await print();
+  const copy = await readFile(await (await downloadProject(page)).path());
+  expect(JSON.parse(copy.toString())).toMatchObject(legacy);
+  expect(copy.toString()).not.toContain('smooth_joins');
+  await open('Legacy copy', copy);
+  expect(await print()).toEqual(before);
+
+  await openSection(settings(page), 'Bridges');
+  await settings(page).getByText('Raised bridge defaults', { exact: true }).click();
+  const smooth = settings(page).getByRole('checkbox', {
+    name: 'Smooth foot bevels and roof joins'
+  });
+  await expect(smooth).not.toBeChecked();
+  await smooth.check();
+  const upgraded = await readFile(await (await downloadProject(page)).path());
+  expect(JSON.parse(upgraded.toString())).toMatchObject({
+    stencilator: 7,
+    freeform: { raised_connectors: { ...legacy.freeform.raised_connectors, smooth_joins: true } }
+  });
+  const changed = await print();
+  expect(changed).not.toEqual(before);
+  await open('Smooth copy', upgraded);
+  expect(await print()).toEqual(changed);
+  expect(problems).toEqual([]);
+});
+
 /** Starts a text project with raised supports and shows its plate. */
 async function showRaisedPlate(page: Page): Promise<void> {
   await openRaisedText(page);
@@ -1061,13 +1148,16 @@ test('placing a bridge hands focus back when it ends', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
   await showRaisedPlate(page);
-  const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
+  const add = addPrint(page);
   const cancel = bench(page).getByRole('button', { name: 'Cancel', exact: true });
-  await expect(add).toBeEnabled();
   await add.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(addBridge(page)).toBeFocused();
+  await page.keyboard.press('Enter');
   await cancel.press('Enter');
   await expect(add).toBeFocused();
-  await add.press('Enter');
+  await add.press('Space');
+  await addBridge(page).press('Enter');
   await expect(cancel).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(add).toBeFocused();
@@ -1336,9 +1426,9 @@ test('a bridge end that misses the plate can still be dragged', async ({ page })
   const problems = watchForProblems(page);
   await page.goto('/');
   await showRaisedPlate(page);
-  const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
-  await expect(add).toBeEnabled();
-  await add.click();
+  await addPrint(page).hover();
+  await expect(addBridge(page)).toBeEnabled();
+  await addBridge(page).click();
   await bench(page).getByText('Enter end coordinates', { exact: true }).click();
   // A point in an opening, found from the drawn material, in millimetres with y up.
   const open = await bench(page)
@@ -1391,10 +1481,10 @@ test('turning the 3D view keeps the bridge editor open, and a click away closes 
   const popover = bridgeDialog(page);
   await expect(popover).toBeVisible();
 
-  // Turn the view from an empty corner of the canvas.
+  // Turn the view from an empty area below the floating controls.
   const box = await model.boundingBox();
   if (!box) throw new Error('The 3D view has no box.');
-  await page.mouse.move(box.x + 12, box.y + 12);
+  await page.mouse.move(box.x + 12, box.y + 100);
   await page.mouse.down();
   await page.mouse.move(box.x + 80, box.y + 40, { steps: 5 });
   await page.mouse.up();
@@ -1406,7 +1496,7 @@ test('turning the 3D view keeps the bridge editor open, and a click away closes 
   await page.mouse.up();
   await expect(popover).toBeVisible();
 
-  await page.mouse.click(box.x + 12, box.y + 12);
+  await page.mouse.click(box.x + 12, box.y + box.height / 2);
   await expect(popover).toHaveCount(0);
   await expect(model).toBeFocused();
 
@@ -1439,7 +1529,7 @@ test('a click away closes the 3D bridge editor while a change is checked', async
   await check.held();
   const box = await model.boundingBox();
   if (!box) throw new Error('The 3D view has no box.');
-  await page.mouse.click(box.x + 12, box.y + 12);
+  await page.mouse.click(box.x + 12, box.y + box.height / 2);
   await expect(popover).toHaveCount(0);
   await check.release();
 });
@@ -1481,6 +1571,32 @@ test('3D move mode keeps the customised bridge’s landing width', async ({ page
   await editor.getByRole('button', { name: 'Move ends', exact: true }).click();
   await expect(bench(page).getByRole('status')).toContainText('Adjust the ends');
   await expect.poll(async () => Math.abs((await handles()) - before) / before).toBeLessThan(0.2);
+});
+
+test('toggling the default chamfer keeps the bridge list and sidebar steady during a rebuild', async ({
+  page
+}) => {
+  const drawing = await controlWorkerRequest(page, 'plateDrawing');
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const supports = settings(page).getByRole('region', { name: 'Bridges', exact: true });
+  const chamfer = supports.getByLabel('Chamfer feet where they fit');
+  const first = supports.getByRole('button', { name: /^1 · Raised bridge/ });
+  await expect(chamfer).toBeChecked();
+  await expect(first).toBeEnabled();
+  await chamfer.scrollIntoViewIfNeeded();
+  const before = await first.boundingBox();
+  await drawing.hold();
+  await chamfer.uncheck();
+  await drawing.held();
+  await expect(first).toBeVisible();
+  await expect(first).toBeDisabled();
+  const pending = await first.boundingBox();
+  expect(pending?.y).toBe(before?.y);
+  expect(pending?.height).toBe(before?.height);
+  await drawing.release();
+  await expect(first).toBeEnabled();
+  await expect(chamfer).toBeFocused();
 });
 
 test('the colour controls sit in the artwork panel and change the number of paints', async ({
@@ -1530,7 +1646,7 @@ test('the highlights stay chosen across views, and the canvas controls explain t
   await showBedTop(page);
   const islands = bench(page).getByRole('checkbox', { name: /^Islands\b/ });
   await islands.uncheck();
-  await showView(page, 'Painted result');
+  await showView(page, 'Spray preview');
   await showBedTop(page);
   await expect(islands).not.toBeChecked();
   await showView(page, '3D');
@@ -1582,9 +1698,9 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   await page.getByRole('button', { name: /^Paint 2, #C6532D,/ }).click();
   await page.getByRole('button', { name: 'Move coat earlier' }).click();
 
-  await showView(page, 'Painted result');
+  await showView(page, 'Spray preview');
   const result = page.getByRole('img', {
-    name: 'Painted result from the openings at the work face'
+    name: 'Spray preview from the openings at the work face'
   });
   const coats = result.locator('path[data-paint]');
   await expect(coats).toHaveCount(2);
@@ -1596,7 +1712,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   await expect(coats.first()).not.toHaveAttribute('fill', '#c6532d');
 
   await showBedTop(page);
-  await bench(page).getByRole('checkbox', { name: 'Show painted result alongside' }).check();
+  await bench(page).getByRole('checkbox', { name: 'Show spray preview alongside' }).check();
   await showView(page, '3D');
   const exploded = page.getByRole('button', { name: 'Exploded', exact: true });
   await expect(exploded).toBeEnabled();
@@ -1664,7 +1780,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
     'aria-pressed',
     'true'
   );
-  await showView(page, 'Painted result');
+  await showView(page, 'Spray preview');
   await expect(coats.first()).toHaveAttribute('data-paint', '1');
   expect(problems).toEqual([]);
 });
@@ -1709,7 +1825,7 @@ test('the 3D preview marks the old frame as stale while the new mesh loads', asy
   await page.evaluate(() => {
     document.documentElement.setAttribute('data-hold-plate-file', 'yes');
   });
-  await bench(page).getByRole('checkbox', { name: 'Use a keyed frame' }).uncheck();
+  await frame.uncheck();
   await expect(page.locator('html')).toHaveAttribute('data-hold-plate-file', 'held');
   await expect(exploded).toHaveCount(0);
   await expect(model).toHaveAttribute('aria-busy', 'true');
@@ -1856,7 +1972,8 @@ test('the top preview clears bridge tools and reports a pending rebuild when bri
   await settings(page).getByRole('button', { name: 'None', exact: true }).click();
   await build.held();
   await expect(first).toHaveCount(0);
-  await expect(bench(page).getByRole('button', { name: 'Add bridge', exact: true })).toHaveCount(0);
+  await addPrint(page).hover();
+  await expect(addBridge(page)).toHaveCount(0);
   await expect(fit.getByText('Checking the latest parts against this bed…')).toBeVisible();
   await expect(verdict).toHaveCount(0);
   await build.release();
@@ -1866,7 +1983,8 @@ test('the top preview clears bridge tools and reports a pending rebuild when bri
     'aria-busy',
     'false'
   );
-  await expect(bench(page).getByRole('button', { name: 'Add bridge', exact: true })).toHaveCount(0);
+  await addPrint(page).hover();
+  await expect(addBridge(page)).toHaveCount(0);
 });
 
 test('the painted result shows all remaining coats when a step disappears', async ({ page }) => {
@@ -1882,7 +2000,7 @@ test('the painted result shows all remaining coats when a step disappears', asyn
     mimeType: 'image/svg+xml',
     buffer: Buffer.from(svg)
   });
-  await showView(page, 'Painted result');
+  await showView(page, 'Spray preview');
   const steps = page.getByRole('combobox', { name: 'Coats shown' });
   await steps.selectOption({ label: 'Coat 2' });
   await artworkPaints(page);
@@ -1890,7 +2008,7 @@ test('the painted result shows all remaining coats when a step disappears', asyn
   await expect(steps.locator('option')).toHaveCount(2);
   await expect(steps.locator('option:checked')).toHaveText('All coats');
   const result = page.getByRole('img', {
-    name: 'Painted result from the openings at the work face'
+    name: 'Spray preview from the openings at the work face'
   });
   await expect(result.locator('path[data-paint]')).toHaveCount(2);
 });
@@ -3288,12 +3406,98 @@ test('undoing the keyed frame returns to the selected plate and its tools', asyn
   await part.selectOption({ label: 'Plate 2 · #EF7D2D' });
   const paint = await part.inputValue();
   await saved(page);
-  await bench(page).getByRole('checkbox', { name: 'Use a keyed frame' }).check();
+  await addPrint(page).click();
+  await bench(page).getByRole('button', { name: 'Add keyed frame' }).click();
   await part.selectOption('frame');
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
   await expect(part).toHaveValue(paint);
-  await expect(bench(page).getByRole('button', { name: 'Add bridge', exact: true })).toBeEnabled();
+  await addPrint(page).hover();
+  await expect(addBridge(page)).toBeEnabled();
   await expect(bench(page).locator('svg.plate')).toBeVisible();
+});
+
+test('Fit in sizes only the artwork; Fit to bed follows changes to the rim, not its height', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await changeBed(page, '100', '100');
+  await openSection(settings(page), 'Artwork size');
+  const sizes = settings(page).getByRole('group', { name: 'Artwork size' });
+  await sizes.getByRole('button', { name: 'Fit in', exact: true }).click();
+  await settings(page).getByLabel('Width (mm)', { exact: true }).fill('70');
+  await settings(page).getByLabel('Height (mm)', { exact: true }).fill('70');
+  await showBedTop(page);
+  const add = addPrint(page);
+  const fit = bench(page).getByRole('region', { name: 'Print-bed fit', exact: true });
+  await add.hover();
+  await expect(add).toHaveAttribute('aria-expanded', 'true');
+  await bench(page).getByRole('button', { name: 'Add keyed frame' }).click();
+  await expect(fit).toContainText('Too large for this bed');
+  await expect(settings(page).getByText('Resulting size: 70 × 70 mm')).toBeVisible();
+  await fit.getByRole('button', { name: 'Fit to bed' }).click();
+  await expect(fit).toContainText('Fits as drawn');
+  await expect(settings(page).getByText('Resulting size: 66.4 × 66.4 mm')).toBeVisible();
+  await expect(fit).toContainText('97 × 100 mm · 1.8 mm tall');
+
+  await add.press('Enter');
+  const frameSettings = bench(page).getByRole('button', { name: 'Frame settings…' });
+  await expect(frameSettings).toBeVisible();
+  await frameSettings.press('Escape');
+  await expect(add).toBeFocused();
+  await expect(frameSettings).toBeHidden();
+  await add.press('Enter');
+  await frameSettings.press('Enter');
+  await expect(
+    settings(page).getByRole('button', { name: 'Plate & registration', exact: true })
+  ).toBeFocused();
+  await settings(page).getByLabel('Rim width (mm)').fill('8');
+  await expect(settings(page).getByText('Resulting size: 60.4 × 60.4 mm')).toBeVisible();
+  await expect(fit).toContainText('Fits as drawn');
+  await settings(page).getByLabel('Height above plate (mm)').fill('1.1');
+  await expect(fit).toContainText('97 × 100 mm · 2.3 mm tall');
+  await expect(settings(page).getByText('Resulting size: 60.4 × 60.4 mm')).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await openSection(settings(page), 'Plate & registration');
+  await expect(settings(page).getByLabel('Rim width (mm)')).toHaveValue('8');
+  await expect(settings(page).getByLabel('Height above plate (mm)')).toHaveValue('1.1');
+  await expect(fit).toContainText('97 × 100 mm · 2.3 mm tall');
+});
+
+test('a disabled keyed frame remembers its rim and flush height after reopening', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await changeBed(page, '100', '100');
+  await openSection(settings(page), 'Artwork size');
+  await settings(page).getByRole('button', { name: 'Fit to bed', exact: true }).click();
+
+  await openSection(settings(page), 'Plate & registration');
+  const frame = settings(page).getByLabel('Use a keyed frame');
+  const rim = settings(page).getByLabel('Rim width (mm)');
+  const height = settings(page).getByLabel('Height above plate (mm)');
+  const result = (size: string) => settings(page).getByText(`Resulting size: ${size} mm`);
+  await frame.check();
+  await rim.fill('8');
+  await height.fill('0');
+  await expect(result('60.4 × 60.4')).toBeVisible();
+
+  await frame.uncheck();
+  await expect(result('80 × 80')).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await openSection(settings(page), 'Plate & registration');
+  await expect(frame).not.toBeChecked();
+  await openSection(settings(page), 'Artwork size');
+  await expect(result('80 × 80')).toBeVisible();
+  await frame.check();
+  await expect(rim).toHaveValue('8');
+  await expect(height).toHaveValue('0');
+  await expect(result('60.4 × 60.4')).toBeVisible();
 });
 
 test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {
@@ -4373,8 +4577,8 @@ test.describe('narrow workspace', () => {
       await showView(page, angle);
       await bench(page).getByRole('button', { name: 'Fit part', exact: true }).tap();
 
-      const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
-      await add.tap();
+      await addPrint(page).tap();
+      await addBridge(page).tap();
       await bench(page).getByText('Enter end coordinates', { exact: true }).tap();
       const endX = bench(page).getByLabel('End 1 X (mm)');
       const endY = bench(page).getByLabel('End 1 Y (mm)');
@@ -4465,7 +4669,8 @@ test.describe('narrow workspace', () => {
       })
       .toBe(true);
     await popover.getByRole('button', { name: 'Close', exact: true }).tap();
-    await bench(page).getByRole('button', { name: 'Add bridge', exact: true }).tap();
+    await addPrint(page).tap();
+    await addBridge(page).tap();
     const canvas = page.getByRole('application', { name: 'Print bed' });
     const placement = canvas.locator('svg rect.target');
     // Docking the placement controls resizes the drawing. Wait for it to be
@@ -4524,7 +4729,7 @@ test.describe('narrow workspace', () => {
     await bench(page).getByText('Enter end coordinates', { exact: true }).press('Enter');
     await expect(bench(page).getByLabel('End 1 X (mm)')).toBeVisible();
     await bench(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(viewButton(page, 'Painted result')).toBeInViewport();
+    await expect(viewButton(page, 'Spray preview')).toBeInViewport();
     await exportButton(page).tap();
     await expect(page.getByRole('button', { name: 'Save 3MF' })).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 768 });

@@ -17,8 +17,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use stencilator_core::Error;
 use stencilator_core::plate::{
-    BridgeChange, BridgeRefusal, BridgeScope, Ends, Plate, PreviewLayers, PreviewOptions, RaisedDimensions,
-    RoofProfile, SupportDrawing, SupportEdit, SupportIssue, SupportKind, apply_bridge_changes, plate_preview_png,
+    BridgeChange, BridgeRefusal, BridgeScope, Ends, MeshPreviewOptions, Plate, PreviewLayers, PreviewOptions,
+    RaisedDimensions, RoofProfile, SupportDrawing, SupportEdit, SupportIssue, SupportKind, apply_bridge_changes,
+    mesh_preview_png, plate_preview_png,
 };
 use stencilator_core::project::{Colour, Project};
 
@@ -41,8 +42,30 @@ pub(super) struct PreviewRequest {
     pub(super) plate: u32,
     /// Longest side in pixels, 256 to 1600 (800).
     pub(super) size_px: Option<u32>,
-    /// What to mark; all by default.
+    /// What to mark in the top view; all by default.
     pub(super) show: Option<Vec<Layer>>,
+    /// "top" (default) for the marked mm grid, or "3d" to see the actual mesh.
+    #[serde(default)]
+    view: View,
+    /// For 3D only: rotation around the plate, −180 to 180 degrees (default −15).
+    #[schemars(range(min = -180, max = 180))]
+    azimuth_deg: Option<f64>,
+    /// For 3D only: angle above the plate, 10 to 85 degrees (default 38).
+    #[schemars(range(min = 10, max = 85))]
+    elevation_deg: Option<f64>,
+    /// For 3D only: zoom in on a placed bridge by its current number.
+    #[schemars(range(min = 1))]
+    bridge: Option<u32>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
+#[schemars(inline)]
+enum View {
+    #[default]
+    #[serde(rename = "top")]
+    Top,
+    #[serde(rename = "3d")]
+    ThreeD,
 }
 
 // Something a picture of a plate can mark.
@@ -174,6 +197,12 @@ pub(super) fn preview(
     request: PreviewRequest,
     context: &RequestContext<RoleServer>,
 ) -> Result<Reply, String> {
+    if matches!(request.view, View::ThreeD) {
+        return preview_3d(workspace, request, context);
+    }
+    if request.azimuth_deg.is_some() || request.elevation_deg.is_some() || request.bridge.is_some() {
+        return Err("Use view “3d” to change the camera or zoom in on a bridge.".to_owned());
+    }
     let layers = request.show.map_or_else(PreviewLayers::default, |shown| {
         let has = |wanted: fn(Layer) -> bool| shown.iter().copied().any(wanted);
         PreviewLayers {
@@ -190,6 +219,56 @@ pub(super) fn preview(
     let edits = &project.plate_settings().support_edits;
     let blocks = picture(&built, index, request.plate, edits, options)?;
     Ok(Reply::Content(blocks))
+}
+
+fn preview_3d(
+    workspace: &Workspace,
+    request: PreviewRequest,
+    context: &RequestContext<RoleServer>,
+) -> Result<Reply, String> {
+    if request.show.is_some() {
+        return Err("Problem markers are available in the top view only. Omit “show” for a 3D preview.".to_owned());
+    }
+    let mut options = MeshPreviewOptions::default();
+    options.size_px = request.size_px.unwrap_or(options.size_px);
+    options.azimuth_deg = request.azimuth_deg.unwrap_or(options.azimuth_deg);
+    options.elevation_deg = request.elevation_deg.unwrap_or(options.elevation_deg);
+    options.check().map_err(|error| error.to_string())?;
+    let (project, built) = super::build_freeform(workspace, request.design, context)?;
+    let plate = &built.plates[locate(&built, request.plate)?];
+    if let Some(id) = request.bridge {
+        let index = id.checked_sub(1).and_then(|value| usize::try_from(value).ok());
+        let bridge = index
+            .and_then(|i| plate.support_drawings().into_iter().nth(i))
+            .ok_or_else(|| format!("There is no bridge {id} on plate {}.", request.plate))?;
+        if bridge.issue.is_some() {
+            return Err(format!("Bridge {id} could not be placed. Use the top view to see its saved position."));
+        }
+        options.focus = Some(bridge.ends);
+    }
+    active(context)?;
+    let thickness = project.stencils.thickness_mm;
+    let mesh = plate.mesh(thickness).map_err(|error| error.to_string())?;
+    active(context)?;
+    let preview = mesh_preview_png(&mesh, thickness, &options).map_err(|error| error.to_string())?;
+    active(context)?;
+    let text = json!({
+        "view": "3d",
+        "plate": request.plate,
+        "colour": hex(plate.colour),
+        "width_mm": f64::from(plate.size_um.0) / 1000.0,
+        "height_mm": f64::from(plate.size_um.1) / 1000.0,
+        "mesh_height_mm": f64::from(mesh.vertices.iter().map(|v| v[2]).max().unwrap_or(0)) / 1000.0,
+        "azimuth_deg": options.azimuth_deg,
+        "elevation_deg": options.elevation_deg,
+        "focused_bridge": request.bridge,
+        "origin": "bottom-left, y up",
+        "bridges": bridges_json(plate, &project.plate_settings().support_edits),
+    });
+    Ok(Reply::Content(vec![
+        ContentBlock::image(STANDARD.encode(&preview.png), "image/png"),
+        ContentBlock::text(text.to_string()),
+    ]))
 }
 
 /// A PNG of one plate, then a line of JSON saying what it shows.

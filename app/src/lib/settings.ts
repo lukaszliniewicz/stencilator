@@ -47,8 +47,11 @@ export interface Settings {
   connectorRoof: RoofProfile;
   normalRoof: boolean;
   chamferFeet: boolean;
+  smoothJoins: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
+  registrationRimMm: number;
+  registrationExtraHeightMm: number | null;
   paintOrder: string[];
   mark: Mark;
   chamferMm: number;
@@ -95,8 +98,11 @@ const DEFAULTS: Readonly<Settings> = {
   connectorRoof: 'flat',
   normalRoof: true,
   chamferFeet: true,
+  smoothJoins: true,
   supportEdits: [],
   registrationClearanceMm: null,
+  registrationRimMm: 5,
+  registrationExtraHeightMm: null,
   paintOrder: [],
   mark: 'none',
   chamferMm: 0,
@@ -191,8 +197,11 @@ export function sanitise(value: unknown): Settings {
         : DEFAULTS.connectorRoof,
     normalRoof: stored.normalRoof !== false,
     chamferFeet: stored.chamferFeet !== false,
+    smoothJoins: stored.smoothJoins !== false,
     supportEdits: [],
     registrationClearanceMm: null,
+    registrationRimMm: DEFAULTS.registrationRimMm,
+    registrationExtraHeightMm: null,
     paintOrder: [],
     mark: stored.mark === 'number' || stored.mark === 'ral' ? stored.mark : 'none',
     chamferMm: number('chamferMm'),
@@ -219,6 +228,10 @@ const CONNECTOR_RANGES = {
   connectorClearanceMm: [0.4, 30],
   beamMm: [0.4, 5]
 } as const;
+
+// Match the engine's frame ranges when retaining settings for a disabled frame.
+const FRAME_RIM_MM = [4, 20] as const;
+const FRAME_EXTRA_HEIGHT_MM = [0, 3] as const;
 
 /**
  * The engine's accepted settings ranges, which a saved default must meet in every mode.
@@ -419,6 +432,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     warn_mm: entered(s.warnSpanMm),
     ...(s.normalRoof ? { normal_roof: true } : {}),
     ...(s.chamferFeet ? { chamfer_feet: true } : {}),
+    ...(s.smoothJoins ? { smooth_joins: true } : {}),
     ...(s.connectorRoof !== 'flat' ? { roof: s.connectorRoof } : {})
   };
   const customFlat = Number.isFinite(s.bridgeWidthMm) && s.bridgeWidthMm !== DEFAULTS.bridgeWidthMm;
@@ -430,7 +444,19 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       s.warnSpanMm !== DEFAULTS.warnSpanMm ||
       s.connectorRoof !== DEFAULTS.connectorRoof ||
       !s.normalRoof ||
-      !s.chamferFeet);
+      !s.chamferFeet ||
+      !s.smoothJoins);
+  const frameClearance = s.registrationClearanceMm;
+  const frameOn = frameClearance !== null;
+  const frameHeight = s.registrationExtraHeightMm;
+  // Hidden fields must not block saving. With the frame off, explicit zero remembers a
+  // flush frame; an absent height means use the browser default when first enabled.
+  const keepRim =
+    s.registrationRimMm !== DEFAULTS.registrationRimMm &&
+    (frameOn || inRange(s.registrationRimMm, FRAME_RIM_MM));
+  const keepHeight =
+    frameHeight !== null &&
+    (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -456,9 +482,9 @@ export function toProjectSettings(s: Settings): ProjectSettings {
         : {}),
       ...(s.supportKind !== 'raised' && customRaised ? { inactive_raised_connectors: raised } : {}),
       ...(s.supportEdits.length ? { support_edits: s.supportEdits } : {}),
-      ...(s.registrationClearanceMm !== null
-        ? { registration_clearance_mm: entered(s.registrationClearanceMm) }
-        : {}),
+      ...(frameOn ? { registration_clearance_mm: entered(frameClearance) } : {}),
+      ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
+      ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== 'none' || s.matchRal
         ? {
@@ -514,8 +540,11 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     connectorRoof: raised?.roof ?? DEFAULTS.connectorRoof,
     normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
+    smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
+    registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
+    registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
     paintOrder: f.paint_order ?? [],
     mark: f.finish?.mark ?? DEFAULTS.mark,
     chamferMm: f.finish?.chamfer_mm ?? DEFAULTS.chamferMm,

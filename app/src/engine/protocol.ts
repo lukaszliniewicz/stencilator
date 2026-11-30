@@ -38,6 +38,7 @@ interface RaisedSettings extends Omit<RaisedDimensions, 'roof'> {
   warn_mm: number;
   normal_roof?: boolean;
   chamfer_feet?: boolean;
+  smooth_joins?: boolean;
 }
 
 export type ArtworkSize =
@@ -71,6 +72,8 @@ export interface ProjectSettings {
     inactive_bridge_width_mm?: number;
     inactive_raised_connectors?: RaisedSettings;
     registration_clearance_mm?: number;
+    registration_rim_mm?: number;
+    registration_extra_height_mm?: number;
     support_edits?: SupportEdit[];
     paint_order?: string[];
     finish?: { chamfer_mm: number; overlap_mm: number; mark: Mark; match_ral: boolean };
@@ -229,6 +232,7 @@ export interface Coat {
 export interface FrameReport {
   width_mm: number;
   height_mm: number;
+  thickness_mm?: number;
   clearance_mm: number;
   fits_bed: boolean;
   bed_fit: BedFit;

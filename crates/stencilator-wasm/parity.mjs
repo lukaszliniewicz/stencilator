@@ -158,7 +158,7 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true },
+        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true, smooth_joins: true },
         registration_clearance_mm: 0.3,
         finish: { chamfer_mm: 0.4, mark: "ral", match_ral: true },
       },
@@ -193,8 +193,14 @@ const freeform = [
   {
     name: "raised O with triangular roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true } } },
+    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
+  },
+  {
+    name: "smooth vertical-thickness triangles",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "triangular", smooth_joins: true } } },
+    fromProject: true,
   },
   {
     name: "mixed roofs with a diagonal teardrop",
@@ -215,8 +221,14 @@ const freeform = [
   {
     name: "raised O with normal-thickness teardrop roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop"],
+  },
+  {
+    name: "raised O with format-6 stepped feet and roof shoulders",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop", "--smooth-joins=false"],
   },
   {
     name: "bed-fitted keyed badge",
@@ -226,6 +238,18 @@ const freeform = [
       stencils: { bed_mm: [81.33, 70.49] },
     },
     args: [badge, "--fit-to-bed", "--bed", "81.33x70.49", "--registration=0.35", "--margin", "4"],
+  },
+  {
+    name: "bed-fitted badge with custom frame dimensions",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: {
+      freeform: {
+        size: "bed", registration_clearance_mm: 0.35, registration_rim_mm: 7.5,
+        registration_extra_height_mm: 0.6, margin_mm: 4,
+      },
+      stencils: { bed_mm: [81.33, 70.49] },
+    },
+    fromProject: true,
   },
   {
     name: "badge in reverse coat order",

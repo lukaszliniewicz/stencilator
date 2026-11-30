@@ -44,7 +44,7 @@
 
     <button
       type="button"
-      class="icon-button"
+      class="icon-button projects-button"
       bind:this={projectButton}
       aria-haspopup="dialog"
       aria-label={words.projects}
@@ -53,13 +53,19 @@
       disabled={workspace.initialising || workspace.busy}
     >
       <ToolbarIcon name="projects" />
+      <span aria-hidden="true">{words.projects}</span>
     </button>
-    {#if active}<p class="project" title={workspace.title}>{workspace.title}</p>{/if}
+    {#if active}
+      <p class="project" title={workspace.title}>
+        <span class="working-on">{words.workingOn}</span>
+        <span class="project-name">{workspace.title}</span>
+      </p>
+    {/if}
   </div>
 
   <div class="operations">
     {#if active}
-      <span class="note state" aria-live="polite">{words[workspace.status]}</span>
+      <p class="note state" aria-live="polite">{words[workspace.status]}</p>
     {/if}
     <div class="actions">
       {#if active}
@@ -161,12 +167,13 @@
 
   .identity {
     gap: 14px;
+    flex: 1 1 auto;
   }
 
   .operations {
-    flex: 1;
+    flex: 0 0 auto;
     min-width: 0;
-    gap: 8px;
+    gap: 14px;
   }
 
   .actions {
@@ -175,11 +182,23 @@
   }
 
   .project {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
     min-width: 0;
     font-weight: 620;
+  }
+
+  .project-name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .working-on,
+  .projects-button span {
+    display: none;
   }
 
   .actions .export:not(:disabled) {
@@ -191,7 +210,31 @@
   .state {
     min-width: 0;
     line-height: 1.2;
-    overflow-wrap: anywhere;
+    align-self: center;
+    max-inline-size: 17ch;
+  }
+
+  @media (min-width: 961px) {
+    .projects-button {
+      width: auto;
+      padding-inline: 9px;
+      gap: 6px;
+      border: 1px solid var(--line);
+      font-size: 12px;
+      flex: none;
+    }
+
+    .working-on,
+    .projects-button span {
+      display: inline;
+    }
+
+    .working-on {
+      flex: none;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 400;
+    }
   }
 
   .themes {

@@ -169,7 +169,11 @@ export class Workbench {
   #rememberedColour = $state<string | null>(null);
   #buildProblem = $state('');
   #actionProblem = $state('');
-  #drawn = $state.raw<{ forPlate: PlateReport; drawing: PlateDrawing }>();
+  #drawn = $state.raw<{
+    forPlate: PlateReport;
+    kind: Settings['supportKind'];
+    drawing: PlateDrawing;
+  }>();
   #paintedPaths = $state.raw<{ forBuild: FreeformSummary; coats: Coat[] }>();
 
   settings: Settings = $state(sanitise(readStored(SETTINGS_KEY)));
@@ -247,6 +251,13 @@ export class Workbench {
   });
   readonly drawing = $derived(
     this.#drawn?.forPlate === this.selectedPlate ? this.#drawn?.drawing : undefined
+  );
+  /** Keep the sidebar list in place while a new drawing for this paint and bridge kind is prepared. */
+  readonly supportListDrawing = $derived(
+    this.#drawn?.kind === this.settings.supportKind &&
+      this.#drawn.forPlate.colour === this.selectedPlate?.colour
+      ? this.#drawn.drawing
+      : undefined
   );
   readonly coatPaths = $derived(
     this.#paintedPaths?.forBuild === this.freeform ? this.#paintedPaths?.coats : undefined
@@ -350,10 +361,11 @@ export class Workbench {
 
     $effect(() => {
       const plate = this.selectedPlate;
+      const kind = this.supportKind;
       if (
         !plate ||
         this.drawing ||
-        (this.supportKind === 'none' && this.view !== 'stencil') ||
+        (kind === 'none' && this.view !== 'stencil') ||
         this.screen !== 'bench' ||
         this.opening ||
         !this.current ||
@@ -365,7 +377,7 @@ export class Workbench {
       void this.#draw(index).then(
         (outcome) => {
           if (!outcome.superseded && this.selectedPlate === plate) {
-            this.#drawn = { forPlate: plate, drawing: outcome.result };
+            this.#drawn = { forPlate: plate, kind, drawing: outcome.result };
             const moved = this.#reselect;
             this.#reselect = undefined;
             if (moved?.plate === plate.colour && !this.supportDraft && !this.checkingSupport) {
@@ -437,10 +449,14 @@ export class Workbench {
   };
 
   toggleFrame = (): void => {
-    this.change(
-      'registrationClearanceMm',
-      this.settings.registrationClearanceMm === null ? 0.3 : null
-    );
+    if (this.settings.registrationClearanceMm === null) {
+      this.#changing();
+      this.settings.registrationClearanceMm = 0.3;
+      this.settings.registrationExtraHeightMm ??= 0.6;
+    } else {
+      this.change('registrationClearanceMm', null);
+      this.settings.registrationExtraHeightMm ??= 0;
+    }
   };
 
   setSupportKind = (kind: 'none' | SupportKind): void => {
@@ -974,6 +990,8 @@ export class Workbench {
         this.settings.skipped = [];
         this.settings.stencilCanvasColour = false;
         this.settings.registrationClearanceMm = null;
+        this.settings.registrationRimMm = 5;
+        this.settings.registrationExtraHeightMm = null;
         this.settings.paintOrder = [];
         this.settings.supportEdits = [];
         if (source.kind === 'picture') {

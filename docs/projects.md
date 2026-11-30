@@ -53,6 +53,14 @@ room for the margins and, if enabled, the entire registration frame.
 `tiles.sizing: "bed"` preserves the artwork’s pixel grid and sizes the tiles to
 fit the printer bed, including the outer lines.
 
+`freeform.registration_clearance_mm` enables a keyed frame. Optional
+`registration_rim_mm` sets its border width (4–20 mm; 5 mm by default), and
+`registration_extra_height_mm` raises the rim above the plate (0–3 mm; 0 mm when
+absent). These dimensions can be retained when the frame is off; they only
+affect sizing and exports when clearance is set. With `"bed"` sizing, a wider
+rim leaves less room for artwork. The rim does not rescale artwork set to its
+own or a fixed size.
+
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.
 `freeform.paint_order` puts the listed paints first. Manual support edits are
@@ -69,6 +77,12 @@ the slope rather than vertically, and `chamfer_feet` to `true` to widen each
 foot where there is room, away from the opening. Both flags default to
 `false` in saved JSON, preserving the geometry of files that omit them.
 The app, CLI and MCP enable both for newly added raised connector settings.
+`smooth_joins` makes fitted foot bevels continuous rather than stepped, and
+carries the sloped roof all the way to the outside of each pillar without a flat
+ledge. New raised connectors enable it; older projects keep their saved joins
+until you opt in. In the CLI, pass `--smooth-joins` to opt in or
+`--smooth-joins=false` to switch back. A foot that lacks room for the full bevel
+keeps its plain square base.
 A placed raised support edit can also include a `raised` object with any of
 `width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
 project's raised connector settings. The CLI sets the project roof with
@@ -82,6 +96,8 @@ project's raised connector settings. The CLI sets the project roof with
 | 4      | Raised connectors, manual supports, saved inactive support dimensions, paint order or finishing |
 | 5      | Triangular or teardrop roofs, or dimensions set for individual raised connectors                |
 | 6      | Fit-to-bed sizing, chamfered connector feet or thickness measured across the roof slope          |
+| 7      | Continuous foot bevels and flush sloped-roof shoulders                                             |
+| 8      | Custom registration frame rim width or height                                                   |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.
