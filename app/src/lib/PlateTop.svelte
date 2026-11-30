@@ -1,7 +1,14 @@
 <script lang="ts">
   import type { Ends, PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
   import BridgePopover from './BridgePopover.svelte';
-  import { feet, type Foot, landingDepth, Material } from './landing';
+  import {
+    feet,
+    type Foot,
+    landingDepth,
+    LONE_END_RADIUS_PX,
+    Material,
+    withinDragSlop
+  } from './landing';
   import { text } from './text';
   import type { Workbench } from './workbench.svelte';
 
@@ -27,6 +34,8 @@
     ends: Ends;
     pointer: number;
     offset: Point;
+    pressedAt: Point;
+    tapToPlace: boolean;
     moved: boolean;
     support: SupportDrawing | undefined;
   }>();
@@ -97,7 +106,14 @@
 
   function place(event: MouseEvent): void {
     const point = pointAt(event);
-    if (point) bench.setSupportEnd(point);
+    if (
+      point &&
+      point[0] >= 0 &&
+      point[1] >= 0 &&
+      point[0] <= drawing.width_mm * 1000 &&
+      point[1] <= drawing.height_mm * 1000
+    )
+      bench.setSupportEnd(point);
   }
 
   // A drag whose bridge has been closed, or replaced by an undo, ends there.
@@ -126,7 +142,7 @@
     ends: Ends,
     support: SupportDrawing | undefined
   ): void {
-    if (event.button !== 0 || !svg || drag || bench.checkingSupport) return;
+    if (!event.isPrimary || event.button !== 0 || !svg || drag || bench.checkingSupport) return;
     const at = pointAt(event);
     if (!at) return;
     // Keep the press from panning the canvas or closing the bridge editor.
@@ -141,6 +157,9 @@
       pointer: event.pointerId,
       moved: false,
       support,
+      pressedAt: [event.clientX, event.clientY],
+      tapToPlace:
+        event.target instanceof Element && event.target.classList.contains('lone-end-target'),
       offset: [ends[end][0] - at[0], ends[end][1] - at[1]]
     };
   }
@@ -148,10 +167,13 @@
   function pull(event: PointerEvent): void {
     const current = dragging;
     if (current?.pointer !== event.pointerId) return;
+    if (current.tapToPlace && !current.moved && withinDragSlop(event, current.pressedAt)) return;
     const point = pointAt(event);
     if (!point) return;
     point[0] += current.offset[0];
     point[1] += current.offset[1];
+    const previous = current.ends[current.end];
+    if (point[0] === previous[0] && point[1] === previous[1]) return;
     const ends: Ends = [...current.ends];
     ends[current.end] = point;
     drag = { ...current, ends, moved: true };
@@ -159,9 +181,14 @@
   }
 
   function release(event: PointerEvent): void {
+    pull(event);
     const current = dragging;
     if (current?.pointer !== event.pointerId) return;
     stopDrag();
+    if (!current.moved && current.tapToPlace) {
+      place(event);
+      return;
+    }
     const { support, ends, moved } = current;
     if (!moved || !support) return;
     settling = { support, ends, on: drawing };
@@ -243,6 +270,18 @@
       <path class="knob" d={footPath(landing.foot)} />
     {:else}
       <!-- Until the second end is placed there is no bridge direction. -->
+      {#if draft && placedEnds.length === 1}
+        {@const radius = LONE_END_RADIUS_PX * mmPerScreenPixel}
+        <rect
+          class="lone-end-target"
+          x={x - radius}
+          y={y - radius}
+          width={2 * radius}
+          height={2 * radius}
+          fill="transparent"
+          pointer-events="all"
+        />
+      {/if}
       <rect class="knob" x={x - 0.4} y={y - 0.4} width="0.8" height="0.8" />
     {/if}
   </g>

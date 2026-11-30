@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -286,18 +287,26 @@ async function savedName(page: Page, click: () => Promise<void>): Promise<string
   return (await download).suggestedFilename();
 }
 
-/** Holds one engine request so the test can make assertions before it finishes. */
+/** Holds one engine request so the test can resume it or simulate a failure. */
 async function controlWorkerRequest(page: Page, kind: string) {
   await page.addInitScript((kind) => {
     let release: (() => void) | undefined;
+    let reject: (() => void) | undefined;
     document.addEventListener('release-worker-request', () => {
       document.documentElement.removeAttribute('data-hold-worker-request');
       release?.();
       release = undefined;
+      reject = undefined;
+    });
+    document.addEventListener('reject-worker-request', () => {
+      document.documentElement.removeAttribute('data-hold-worker-request');
+      reject?.();
+      release = undefined;
+      reject = undefined;
     });
     window.Worker = class extends Worker {
       override postMessage(
-        message: { request?: { kind?: string } },
+        message: { id?: number; request?: { kind?: string } },
         options: StructuredSerializeOptions | Transferable[] = []
       ): void {
         const forward = (): void => {
@@ -307,6 +316,13 @@ async function controlWorkerRequest(page: Page, kind: string) {
         const root = document.documentElement;
         if (message.request?.kind === kind && root.dataset.holdWorkerRequest === 'next') {
           release = forward;
+          reject = () => {
+            this.dispatchEvent(
+              new MessageEvent('message', {
+                data: { id: message.id, ok: false, message: 'Test mesh request failed.' }
+              })
+            );
+          };
           root.dataset.holdWorkerRequest = 'held';
         } else forward();
       }
@@ -318,7 +334,56 @@ async function controlWorkerRequest(page: Page, kind: string) {
         document.documentElement.dataset.holdWorkerRequest = 'next';
       }),
     held: () => expect(page.locator('html')).toHaveAttribute('data-hold-worker-request', 'held'),
-    release: () => page.evaluate(() => document.dispatchEvent(new Event('release-worker-request')))
+    release: () => page.evaluate(() => document.dispatchEvent(new Event('release-worker-request'))),
+    reject: () => page.evaluate(() => document.dispatchEvent(new Event('reject-worker-request')))
+  };
+}
+
+/** Keep the rendered WebGL pixels readable without taking screenshots of the rest of the UI. */
+async function observePrintCanvas(page: Page) {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Called below with the original canvas as its receiver.
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value(this: HTMLCanvasElement, type: string, settings?: WebGLContextAttributes) {
+        const options = type === 'webgl2' ? { ...settings, preserveDrawingBuffer: true } : settings;
+        return Reflect.apply(getContext, this, [type, options]);
+      }
+    });
+  });
+  const canvas = bench(page).getByRole('application', { name: 'Print bed' }).locator('canvas');
+  return {
+    canvas,
+    frame: async () =>
+      createHash('sha256')
+        .update(await canvas.evaluate((node: HTMLCanvasElement) => node.toDataURL()))
+        .digest('hex'),
+    handles: () =>
+      canvas.evaluate((node: HTMLCanvasElement) => {
+        // The blue bridge handles are painted in front of the grey plate and bed.
+        const context = node.getContext('webgl2');
+        if (!context) throw new Error('No WebGL preview.');
+        const { width, height } = node;
+        const pixels = new Uint8Array(4 * width * height);
+        context.readPixels(0, 0, width, height, context.RGBA, context.UNSIGNED_BYTE, pixels);
+        let count = 0;
+        let x = 0;
+        let y = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [r, g, b] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
+          if (b < 165 || b - r < 75 || b - g < 65) continue;
+          count++;
+          x += (i / 4) % width;
+          y += height - 1 - Math.floor(i / 4 / width);
+        }
+        const box = node.getBoundingClientRect();
+        return {
+          count,
+          x: box.left + (x / count / width) * box.width,
+          y: box.top + (y / count / height) * box.height
+        };
+      })
   };
 }
 
@@ -1364,6 +1429,38 @@ test('a click away closes the 3D bridge editor while a change is checked', async
   await check.release();
 });
 
+test('3D move mode keeps the customised bridge’s landing width', async ({ page }) => {
+  const preview = await observePrintCanvas(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const supports = settings(page).getByRole('region', { name: 'Bridges', exact: true });
+  await supports.getByText('Raised bridge defaults', { exact: true }).click();
+  await supports.getByLabel('Chamfer feet where they fit').uncheck();
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
+  const editor = bridgeDialog(page);
+  await first.click();
+  await editor.getByLabel('Width (mm)').fill('0.9');
+  await editor.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(first).toBeEnabled();
+
+  await showView(page, '3D');
+  await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
+  await expect(preview.canvas).toBeVisible();
+  const model = bench(page).getByRole('application', { name: 'Print bed' });
+  await expect(model).toHaveAttribute('data-stale', 'false');
+  await model.press('+');
+  await model.press('+');
+  await supports.getByRole('button', { name: /^1 · Raised bridge/ }).click();
+  await expect(editor.getByLabel('Width (mm)')).toHaveValue('0.9');
+  await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(20);
+  const before = (await preview.handles()).count;
+  await editor.getByRole('button', { name: 'Move ends', exact: true }).click();
+  await expect(bench(page).getByRole('status')).toContainText('Adjust the ends');
+  const after = (await preview.handles()).count;
+  expect(Math.abs(after - before) / before).toBeLessThan(0.2);
+});
+
 test('the colour controls sit in the artwork panel and change the number of paints', async ({
   page
 }) => {
@@ -1599,30 +1696,119 @@ test('the 3D preview marks the old frame as stale while the new mesh loads', asy
   await expect(model).toHaveAttribute('aria-busy', 'false');
 });
 
-test('switching to Top and back keeps the 3D renderer and its steered view', async ({ page }) => {
+test('Top and 3D keep their own fit targets and manual views', async ({ page }) => {
   const mesh = await controlWorkerRequest(page, 'plateFile');
+  const preview = await observePrintCanvas(page);
   await page.goto('/');
   await showRaisedPlate(page);
+  const fitBed = bench(page).getByRole('button', { name: 'Fit bed', exact: true });
+  const fitPart = bench(page).getByRole('button', { name: 'Fit part', exact: true });
+  await fitPart.click();
+  const top = bench(page).getByRole('application', { name: 'Print bed' });
+  const topScene = top.locator('.scene');
+  await top.press('+');
+  const topTransform = await topScene.evaluate((element) => element.style.transform);
+  expect(topTransform).toContain('scale(1.22)');
+
   await showView(page, '3D');
   const model = bench(page).getByRole('application', { name: 'Print bed' });
-  await expect(model).toHaveAttribute('aria-busy', 'false');
-  const canvas = model.locator('canvas');
-  await canvas.evaluate((node) => {
+  await expect(model).toHaveAttribute('data-stale', 'false');
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'true');
+  await preview.canvas.evaluate((node) => {
     node.dataset.originalPreview = 'yes';
   });
+  const fitted = await preview.frame();
   await model.press('ArrowLeft');
-  const fit = bench(page).getByRole('button', { name: 'Fit bed', exact: true });
-  await expect(fit).toHaveAttribute('aria-pressed', 'false');
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(preview.frame).not.toBe(fitted);
+  const steered = await preview.frame();
 
   await mesh.hold();
   await showView(page, 'Top');
   await expect(bench(page).locator('svg.plate')).toBeVisible();
+  expect(await topScene.evaluate((element) => element.style.transform)).toBe(topTransform);
+  await fitBed.click();
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'true');
   await showView(page, '3D');
-  await expect(model).toHaveAttribute('aria-busy', 'false');
-  await expect(canvas).toHaveAttribute('data-original-preview', 'yes');
-  await expect(fit).toHaveAttribute('aria-pressed', 'false');
+  await expect(model).toHaveAttribute('data-stale', 'false');
+  await expect(preview.canvas).toHaveAttribute('data-original-preview', 'yes');
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(preview.frame).toBe(steered);
+  await fitPart.click();
+  await expect(fitPart).toHaveAttribute('aria-pressed', 'true');
+  await showView(page, 'Top');
+  await expect(fitBed).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('html')).toHaveAttribute('data-hold-worker-request', 'next');
   await mesh.release();
+});
+
+test('returning to 3D retries a failed mesh but leaves an in-flight request alone', async ({
+  page
+}) => {
+  const mesh = await controlWorkerRequest(page, 'plateFile');
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await mesh.hold();
+  await showView(page, '3D');
+  await mesh.held();
+  const model = bench(page).getByRole('application', { name: 'Print bed' });
+  const failed = bench(page).getByText('Could not load the 3D preview.', { exact: false });
+  await expect(model).toHaveAttribute('aria-busy', 'true');
+  await showView(page, 'Top');
+  await showView(page, '3D');
+  await mesh.reject();
+  await expect(failed).toBeVisible();
+  await expect(model).toHaveAttribute('data-stale', 'true');
+
+  await showView(page, 'Top');
+  await expect(bench(page).locator('svg.plate')).toBeVisible();
+  await mesh.hold();
+  await showView(page, '3D');
+  await mesh.held();
+  await expect(failed).toHaveCount(0);
+  await expect(model).toHaveAttribute('aria-busy', 'true');
+  await mesh.release();
+  await expect(model).toHaveAttribute('data-stale', 'false');
+});
+
+test('3D issue highlights wait for the matching plate mesh', async ({ page }) => {
+  const mesh = await controlWorkerRequest(page, 'plateFile');
+  const preview = await observePrintCanvas(page);
+  await page.goto('/');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+    <path fill="#1d2f5c" d="M2 2H28V38H2Z"/>
+    <path fill="#c6532d" fill-rule="evenodd" d="M32 2H58V38H32Z M38 8H52V32H38Z"/>
+  </svg>`;
+  await workspaceReady(page);
+  await page.getByLabel('Picture file', { exact: true }).setInputFiles({
+    name: 'island-paints.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(svg)
+  });
+  await showView(page, 'Print bed');
+  const part = bench(page).getByRole('combobox', { name: 'Part on the bed' });
+  const model = bench(page).getByRole('application', { name: 'Print bed' });
+  await expect(part.locator('option:checked')).toContainText('#1D2F5C');
+  await expect(model).toHaveAttribute('data-stale', 'false');
+  await mesh.hold();
+  await part.selectOption({ label: 'Plate 2 · #C6532D' });
+  await mesh.held();
+
+  // The new drawing already exists, even though the new mesh is still held.
+  await showView(page, 'Top');
+  await expect(bench(page).locator('svg.plate path.islands')).toHaveAttribute('d', /^M/);
+  await showView(page, '3D');
+  await expect(model).toHaveAttribute('data-stale', 'true');
+  const stale = await preview.frame();
+  const islands = bench(page).getByRole('checkbox', { name: 'Islands', exact: true });
+  await islands.uncheck();
+  expect(await preview.frame()).toBe(stale);
+
+  await mesh.release();
+  await expect(model).toHaveAttribute('data-stale', 'false');
+  const current = await preview.frame();
+  await islands.check();
+  await expect.poll(preview.frame).not.toBe(current);
 });
 
 test('the top preview clears bridge tools and reports a pending rebuild when bridges are disabled', async ({
@@ -2966,22 +3152,24 @@ test('the keyed badge fits turned, with the unchanged frame file when the bed ge
 });
 
 test('the print-bed view frames an overhanging part together with the bed', async ({ page }) => {
+  const build = await controlWorkerRequest(page, 'freeform');
   await page.goto('/');
   await page.getByRole('button', { name: 'Free-form', exact: true }).click();
   await page.getByRole('button', { name: 'Try the badge' }).click();
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   await page.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
-  await changeBed(page, '50', '200');
-  await showView(page, 'Print bed');
+  await showBedTop(page);
   await page.getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
-  await bench(page).getByRole('button', { name: 'Top', exact: true }).click();
+  await expect(bench(page).locator('use.on-bed')).toBeVisible();
+  await build.hold();
+  await changeBed(page, '50', '200');
+  await build.held();
   const drawing = bench(page).getByRole('img', {
     name: /Registration frame on a 50 × 200 mm bed/
   });
   await expect(drawing).toBeVisible();
   const overhang = drawing.locator('use.overhang');
   const surface = drawing.locator('rect.surface');
-  await expect(overhang).toBeVisible();
 
   const boundsOf = (locator: Locator) =>
     locator.evaluate((element) => {
@@ -3024,6 +3212,15 @@ test('the print-bed view frames an overhanging part together with the bed', asyn
     expect((y ?? 0) + (height ?? 0)).toBeGreaterThanOrEqual(bounds.bottom - 0.01);
   };
 
+  // The retained mesh now overhangs, but its fit verdict has not been rebuilt.
+  await expect(overhang).toHaveCount(0);
+  const retained = await boundsOf(drawing.locator('use.on-bed'));
+  expect(retained.left).toBeCloseTo(-25.25, 0);
+  expect(retained.right).toBeCloseTo(75.25, 0);
+  contains(await viewBox(), retained);
+
+  await build.release();
+  await expect(overhang).toBeVisible();
   const top = await boundsOf(overhang);
   expect(top.left).toBeCloseTo(-25.25, 0);
   expect(top.top).toBeCloseTo(48.25, 0);
@@ -4130,6 +4327,73 @@ test('the print bed falls back to a working top view without WebGL', async ({ pa
 
 test.describe('narrow workspace', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  for (const angle of ['Top', '3D']) {
+    test(`${angle} lets a finger drag near the first bridge end and tap nearby to place the second`, async ({
+      page
+    }) => {
+      const preview = await observePrintCanvas(page);
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await page.goto('/');
+      await showRaisedPlate(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page
+        .getByRole('navigation', { name: 'Workspace panels' })
+        .getByRole('button', { name: 'Canvas', exact: true })
+        .click();
+      await showView(page, angle);
+      await bench(page).getByRole('button', { name: 'Fit part', exact: true }).tap();
+
+      const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
+      await add.tap();
+      await bench(page).getByText('Enter end coordinates', { exact: true }).tap();
+      const endX = bench(page).getByLabel('End 1 X (mm)');
+      const endY = bench(page).getByLabel('End 1 Y (mm)');
+      const secondX = bench(page).getByLabel('End 2 X (mm)');
+      await endX.fill('21');
+      await endY.fill('21');
+      await expect(bench(page).getByRole('status')).toContainText('Place end 2');
+
+      const handle = async () => {
+        if (angle === '3D') {
+          await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(0);
+          return preview.handles();
+        }
+        const knob = bench(page).locator('svg.plate .handle .knob');
+        await expect(knob).toBeVisible();
+        const box = await knob.boundingBox();
+        if (!box) throw new Error('The first end is not visible.');
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+      const before = await handle();
+      const press = { x: before.x + 16, y: before.y };
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [press] });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ ...press, x: press.x + 14 }]
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ ...press, x: press.x + 24 }]
+      });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await touch.detach();
+
+      await expect(secondX).toHaveValue('');
+      await expect(endX).not.toHaveValue('21');
+      const moved = await handle();
+      expect(Math.abs(moved.x - before.x - 24)).toBeLessThan(3);
+      expect(Math.abs(moved.y - before.y)).toBeLessThan(3);
+      const x = await endX.inputValue();
+      const y = await endY.inputValue();
+      await page.touchscreen.tap(moved.x - 14, moved.y);
+      await expect(bench(page).getByRole('status')).toContainText('Adjust the ends');
+      await expect(secondX).not.toHaveValue('');
+      await expect(endX).toHaveValue(x);
+      await expect(endY).toHaveValue(y);
+    });
+  }
 
   test('view choices and downloads are reachable, and support placement uses the panned coordinates', async ({
     page

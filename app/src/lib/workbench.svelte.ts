@@ -596,8 +596,9 @@ export class Workbench {
     const ends: Ends = [...draft.ends];
     ends[end] = [...ends[end]];
     ends[end][axis] = Math.round(mm * 1000);
+    const [first, second] = ends.map((point) => point.every(Number.isFinite));
     this.supportProblem = '';
-    this.supportDraft = { ...draft, ends };
+    this.supportDraft = { ...draft, ends, next: first === second ? draft.next : first ? 1 : 0 };
   };
 
   cancelSupport = (): void => {

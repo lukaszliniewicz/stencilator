@@ -507,7 +507,12 @@ impl Project {
 
     /// Takes tile mode's settings, and the colour settings both modes share.
     pub fn set_chart_settings(&mut self, settings: &ChartSettings) {
+        let canvas = self.tiles.canvas_mm;
         self.tiles = Tiles { grid_colour: self.tiles.grid_colour, ..Tiles::from(settings) };
+        if settings.sizing == Sizing::Bed {
+            self.stencils.bed_mm = settings.canvas_mm.into();
+            self.tiles.canvas_mm = canvas;
+        }
         self.colours = Colours {
             mode: settings.mode.into(),
             count: settings.n_colours,
@@ -935,6 +940,18 @@ mod tests {
         assert!(text.contains(r#""within_mm": ["#), "{text}");
         assert!(text.contains(r#""mode": "greyscale""#), "{text}");
         assert_eq!(read_project(&file).unwrap(), project);
+    }
+
+    #[test]
+    fn bed_chart_settings_update_the_bed_not_the_inactive_canvas() {
+        let mut project = Project::new(Source::Picture { name: "fox.png".to_owned(), data: vec![1, 2, 3] });
+        let canvas = project.tiles.canvas_mm;
+        let chart = ChartSettings { sizing: Sizing::Bed, canvas_mm: (220.0, 180.0), ..project.chart_settings() };
+        project.set_chart_settings(&chart);
+        assert_eq!(project.chart_settings(), chart);
+        let saved = read_project(&project.to_json()).unwrap();
+        assert_eq!(saved.chart_settings(), chart);
+        assert_eq!(saved.tiles.canvas_mm, canvas);
     }
 
     #[test]

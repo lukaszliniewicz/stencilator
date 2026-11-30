@@ -7,6 +7,12 @@ import type { Ends, Point } from '../engine/client';
 /** Four corners, in millimetres from the plate's bottom-left. */
 export type Foot = [Point, Point, Point, Point];
 
+/** A larger hit area for the lone end, without changing its visible size. */
+export const LONE_END_RADIUS_PX = 22;
+/** A press can drift by up to five screen pixels and still count as a tap. */
+export const withinDragSlop = (event: MouseEvent, [x, y]: Point): boolean =>
+  Math.hypot(event.clientX - x, event.clientY - y) <= 5;
+
 /** The engine's landing: square for raised bridges, half as deep for flat ones. */
 export const landingDepth = (widthMm: number, raised: boolean): number =>
   raised ? widthMm : widthMm / 2;

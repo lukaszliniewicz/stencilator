@@ -31,7 +31,7 @@ pub(crate) struct TilesArgs {
     /// Keep one tile per artwork pixel and calculate the tile side from the printer bed.
     #[arg(long, conflicts_with_all = ["canvas", "pixels", "tile"], help_heading = "Grid")]
     fit_to_bed: bool,
-    /// Side of a tile in millimetres [default: 5]
+    /// Side of a tile in millimetres, when not fitting to the bed [default: 5]
     #[arg(long, value_name = "MM", help_heading = "Grid")]
     tile: Option<f64>,
     /// Width of the grid lines in millimetres; 0 for none [default: 0.8]
@@ -68,7 +68,7 @@ pub(crate) struct TilesArgs {
 }
 
 impl TilesArgs {
-    fn apply(&self, project: &mut Project) {
+    fn apply(&self, project: &mut Project) -> Result<(), String> {
         project.mode = Mode::Tiles;
         let tiles = &mut project.tiles;
         if let Some((w, h)) = self.canvas {
@@ -82,6 +82,11 @@ impl TilesArgs {
             tiles.sizing = Sizing::Bed.into();
         }
         if let Some(tile) = self.tile {
+            if tiles.sizing == Sizing::Bed.into() {
+                return Err(
+                    "This project fits its tiles to the bed. Use --pixels or --canvas to set --tile.".to_owned()
+                );
+            }
             tiles.tile_mm = tile;
         }
         if let Some(line) = self.line {
@@ -95,13 +100,14 @@ impl TilesArgs {
         }
         self.colours.apply(project);
         self.stencil_settings.apply(project);
+        Ok(())
     }
 }
 
 pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
     let input = Input::new(Some(&args.input), &[]);
     let mut project = input.project()?;
-    args.apply(&mut project);
+    args.apply(&mut project)?;
     // Settings first, so that a typing mistake is reported before a large picture is read.
     project.check().map_err(|e| e.to_string())?;
     picture(&project)?;

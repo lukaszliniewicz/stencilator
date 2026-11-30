@@ -34,11 +34,14 @@
     value,
     label: text.registration.poses[value]
   }));
-  let frame = $state<'bed' | 'part'>('bed');
+  type Frame = 'bed' | 'part';
+  let topFrame = $state<Frame>('bed');
+  let perspectiveFrame = $state<Frame>('bed');
   let topFitted = $state(true);
   let perspectiveFitted = $state(true);
   let scale = $state(1);
-  let resetCount = $state(0);
+  let topReset = $state(0);
+  let perspectiveReset = $state(0);
   let room: DOMRectReadOnly | undefined = $state();
   let actions = $state<CanvasActions>();
   let fallback = $state(false);
@@ -47,6 +50,7 @@
   let focusBack = $state<{ opener: Element | null }>();
   const fromAbove = $derived(fallback || bench.plateView === 'top');
   const fitted = $derived(fromAbove ? topFitted : perspectiveFitted);
+  const shownFrame = $derived(fromAbove ? topFrame : perspectiveFrame);
   const parts = $derived(printParts(bench, true));
   const part = $derived(
     parts?.find(({ id }) => id === bench.bedPart) ??
@@ -102,19 +106,15 @@
 
   const world = $derived.by(() => {
     const placed: [number, number, number, number] = [offsetX, offsetY, width, depth];
-    // A part that fits stays framed by the bed alone. An overhanging part is framed with
-    // the bed so the whole outline outside it stays visible, including negative offsets.
+    // Include the part even during a rebuild: the old fit verdict may not describe
+    // its footprint on the newly applied bed.
     const boxes: [number, number, number, number][] =
-      frame === 'part' && part
-        ? [placed]
-        : over
-          ? [[0, 0, bedW, bedD], placed]
-          : [[0, 0, bedW, bedD]];
+      topFrame === 'part' && part ? [placed] : [[0, 0, bedW, bedD], placed];
     const left = Math.min(...boxes.map(([x]) => x));
     const top = Math.min(...boxes.map(([, y]) => y));
     const wProjected = Math.max(...boxes.map(([x, , w]) => x + w)) - left;
     const hProjected = Math.max(...boxes.map(([, y, , d]) => y + d)) - top;
-    const margin = frame === 'bed' ? 0.14 : 0.07;
+    const margin = topFrame === 'bed' ? 0.14 : 0.07;
     const padX = wProjected * margin;
     const padY = hProjected * margin;
     return [left - padX, top - padY, wProjected + 2 * padX, hProjected + 2 * padY].join(' ');
@@ -192,9 +192,14 @@
     if (document.activeElement === document.body) back.focus();
   });
 
-  function fit(to: 'bed' | 'part'): void {
-    frame = to;
-    resetCount++;
+  function fit(to: Frame): void {
+    if (fromAbove) {
+      topFrame = to;
+      topReset++;
+    } else {
+      perspectiveFrame = to;
+      perspectiveReset++;
+    }
   }
 </script>
 
@@ -302,7 +307,7 @@
       label={words.title}
       {help}
       helpId={`${id}-help`}
-      frameKey={[part.id, world, resetCount].join('-')}
+      frameKey={[part.id, world, topReset].join('-')}
       onmanual={() => {
         topFitted = false;
       }}
@@ -385,8 +390,8 @@
               active={!fromAbove}
               {turned}
               {over}
-              fit={frame}
-              {resetCount}
+              fit={perspectiveFrame}
+              resetCount={perspectiveReset}
               width={previewWidth}
               height={previewHeight}
               {dark}
@@ -410,7 +415,7 @@
       <button
         type="button"
         class="button"
-        aria-pressed={fitted && frame === 'bed'}
+        aria-pressed={fitted && shownFrame === 'bed'}
         onclick={() => {
           fit('bed');
         }}
@@ -420,7 +425,7 @@
       <button
         type="button"
         class="button"
-        aria-pressed={fitted && frame === 'part'}
+        aria-pressed={fitted && shownFrame === 'part'}
         onclick={() => {
           fit('part');
         }}

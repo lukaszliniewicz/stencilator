@@ -121,6 +121,25 @@ fn settings_out_of_range_are_refused_before_reading_the_image() {
 }
 
 #[test]
+fn a_saved_bed_grid_needs_an_explicit_sizing_change_to_set_the_tile_side() {
+    let dir = workspace("bed-tile");
+    let (ok, stderr) = stencilator(&dir, &["--fit-to-bed", "--save", "fitted.stencilator"]);
+    assert!(ok, "{stderr}");
+    for tile in ["6", "1000"] {
+        let (ok, _, stderr) =
+            run(&dir, &["tiles", "fitted.stencilator", "--tile", tile, "--save", "refused.stencilator"]);
+        assert!(!ok && stderr.contains("Use --pixels or --canvas to set --tile"), "{stderr}");
+        assert!(!dir.join("refused.stencilator").exists());
+    }
+    // 254 DPI keeps the reported tile size exact at 10 pixels/mm.
+    let pixels = report(&dir, &["tiles", "fitted.stencilator", "--pixels", "--tile", "6", "--dpi", "254"]);
+    assert_eq!(pixels["tile_mm"], 6.0);
+    let canvas = report(&dir, &["tiles", "fitted.stencilator", "--canvas", "120x90", "--tile", "6", "--dpi", "254"]);
+    assert_eq!(canvas["tile_mm"], 6.0);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn pixel_art_gets_one_tile_per_pixel_with_merges_and_skips() {
     let dir = workspace("pixels");
     let fox = fixture("pixel-art/fox.png");

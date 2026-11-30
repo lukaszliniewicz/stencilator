@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Box3,
     BoxGeometry,
@@ -29,7 +30,16 @@
   import type { Ends, PlateDrawing, Point, RoofProfile, SupportDrawing } from '../engine/client';
   import BridgePopover from './BridgePopover.svelte';
   import type { CanvasActions } from './bench-space';
-  import { feet, type Foot, landingDepth, Material, toMm, toUm } from './landing';
+  import {
+    feet,
+    type Foot,
+    landingDepth,
+    LONE_END_RADIUS_PX,
+    Material,
+    toMm,
+    toUm,
+    withinDragSlop
+  } from './landing';
   import type { PrintPart } from './print-parts';
   import { raisedDimensions } from './settings';
   import { text } from './text';
@@ -75,12 +85,13 @@
     ghost: { shape: Shape; feet: Foot[]; holds: boolean[] } | undefined;
     /** The ends that can be dragged: the selected bridge's, or those placed so far. */
     handles: { end: 0 | 1; point: Point; foot?: Foot; holds: boolean | undefined }[];
+    loneEnd: boolean;
     thicknessMm: number;
     sizeMm: Point;
   }
 
   type Hit =
-    | { kind: 'handle'; end: 0 | 1 }
+    | { kind: 'handle'; end: 0 | 1; nearby?: true }
     | { kind: 'bridge'; support: SupportDrawing }
     | { kind: 'plate'; point: Point };
 
@@ -101,12 +112,12 @@
     onmanual,
     onreset
   }: Props = $props();
-  const CLICK_DISTANCE = 5;
   let canvas = $state<HTMLCanvasElement>();
   let space = $state<HTMLDivElement>();
   let parts = $state.raw<{ part: PrintPart; meshes: PrintMeshes }>();
   let rig = $state.raw<ReturnType<typeof viewer>>();
   let meshFailed = $state(false);
+  let meshAttempt = $state(0);
   let hovered = $state.raw<SupportDrawing>();
   let cursor = $state('');
   /** An end being dragged: of the selected bridge, or of the draft if `support` is unset. */
@@ -116,6 +127,8 @@
     ends: Ends;
     pointer: number;
     offset: Point;
+    pressedAt: Point;
+    tapToPlace: boolean;
     moved: boolean;
     support: SupportDrawing | undefined;
   }>();
@@ -125,7 +138,7 @@
     ends: Ends;
     on: PlateDrawing | undefined;
   }>();
-  let press: { x: number; y: number; pointer: number } | undefined;
+  let press: { at: Point; pointer: number } | undefined;
   /** Places the bridge editor beside its bridge again, as the view turns. */
   let placeEditor: (() => void) | undefined;
   let hoverFrame = 0;
@@ -216,14 +229,15 @@
       ? [drawing.width_mm, drawing.height_mm]
       : [part.width, part.depth];
     const widthMm = bridgeWidth(selected);
-    const landings =
-      ends &&
-      feet(
-        ends,
-        widthMm,
-        landingDepth(widthMm, raised),
-        !dragging && !draft ? selected?.foot_flares_mm : undefined
-      );
+    const landings = draft
+      ? ghost?.feet
+      : ends &&
+        feet(
+          ends,
+          widthMm,
+          landingDepth(widthMm, raised),
+          !dragging ? selected?.foot_flares_mm : undefined
+        );
     return {
       bridges: draft
         ? []
@@ -247,6 +261,7 @@
               : []
           )
         : [],
+      loneEnd: !!draft && draft.ends.filter((point) => point.every(Number.isFinite)).length === 1,
       thicknessMm,
       sizeMm
     };
@@ -283,9 +298,19 @@
   });
 
   $effect(() => {
+    // Returning to 3D retries a failure, but does not restart a request still running.
+    if (active)
+      untrack(() => {
+        if (meshFailed) meshAttempt++;
+      });
+  });
+
+  $effect(() => {
     if (!bench.ready || geometryCurrent || failed) return;
     const requested = part;
+    const attempt = meshAttempt;
     let waiting = true;
+    const stillWaiting = (): boolean => waiting && attempt === meshAttempt;
     meshFailed = false;
     const request = requested.plate
       ? bench.printMeshes(requested.plate)
@@ -294,11 +319,12 @@
           .then((plate) => plate && { plate, frame: undefined, insetMm: 0 });
     void request.then(
       (next) => {
-        if (waiting && next) parts = { part: requested, meshes: next };
-        else if (waiting) meshFailed = true;
+        if (!stillWaiting()) return;
+        if (next) parts = { part: requested, meshes: next };
+        else meshFailed = true;
       },
       () => {
-        if (waiting) meshFailed = true;
+        if (stillWaiting()) meshFailed = true;
       }
     );
     return () => {
@@ -333,11 +359,11 @@
   });
 
   $effect(() => {
-    if (parts && rig) rig.bridges(scene, dark);
+    if (parts && rig) rig.bridges(parts.part === part ? scene : undefined, dark);
   });
 
   $effect(() => {
-    if (parts && rig) rig.details(drawing, bench.highlights, dark);
+    if (parts && rig) rig.details(geometryCurrent ? drawing : undefined, bench.highlights, dark);
   });
 
   $effect(() => {
@@ -456,6 +482,7 @@
     );
     let pickable: { mesh: Mesh; support: SupportDrawing }[] = [];
     let handles: { mesh: Mesh; end: 0 | 1 }[] = [];
+    let loneEnd = false;
     let limits = { thicknessMm: 0, sizeMm: [0, 0] as Point };
     const raycaster = new Raycaster();
     const pointer = new Vector2();
@@ -705,6 +732,14 @@
       return [local.x, local.y];
     }
 
+    /** The bounded plate surface used for placing a new end. */
+    function platePoint(clientX: number, clientY: number): Point | undefined {
+      const point = surface(clientX, clientY);
+      const [w, h] = limits.sizeMm;
+      if (point && point[0] >= 0 && point[1] >= 0 && point[0] <= w && point[1] <= h) return point;
+      return;
+    }
+
     /** What is under the pointer: a handle first, then a bridge, then the plate's top. */
     function pick(clientX: number, clientY: number): Hit | undefined {
       if (!top) return;
@@ -715,17 +750,27 @@
       );
       const grabbed = handle && handles.find(({ mesh }) => mesh === handle.object);
       if (grabbed) return { kind: 'handle', end: grabbed.end };
+      const knob = loneEnd ? handles[0] : undefined;
+      if (knob) {
+        const rect = canvas.getBoundingClientRect();
+        const centre = knob.mesh.getWorldPosition(new Vector3()).project(camera);
+        const dx = rect.left + ((centre.x + 1) / 2) * rect.width - clientX;
+        const dy = rect.top + ((1 - centre.y) / 2) * rect.height - clientY;
+        if (
+          Math.abs(centre.z) <= 1 &&
+          Math.abs(dx) <= LONE_END_RADIUS_PX &&
+          Math.abs(dy) <= LONE_END_RADIUS_PX
+        )
+          return { kind: 'handle', end: knob.end, nearby: true };
+      }
       const [bridge] = raycaster.intersectObjects(
         pickable.map(({ mesh }) => mesh),
         false
       );
       const chosen = bridge && pickable.find(({ mesh }) => mesh === bridge.object);
       if (chosen) return { kind: 'bridge', support: chosen.support };
-      const point = surface(clientX, clientY);
-      const [w, h] = limits.sizeMm;
-      if (point && point[0] >= 0 && point[1] >= 0 && point[0] <= w && point[1] <= h)
-        return { kind: 'plate', point };
-      return;
+      const point = platePoint(clientX, clientY);
+      return point ? { kind: 'plate', point } : undefined;
     }
 
     return {
@@ -782,9 +827,14 @@
         }
         render();
       },
-      bridges(state: BridgeScene, dark: boolean): void {
+      bridges(state: BridgeScene | undefined, dark: boolean): void {
         clearLayer();
+        if (!state) {
+          render();
+          return;
+        }
         limits = { thicknessMm: state.thicknessMm, sizeMm: state.sizeMm };
+        loneEnd = state.loneEnd;
         const accent = dark ? 0x60a5fa : 0x2563eb;
         for (const look of [hoverLook, ghostLook, handleLook]) look.color.set(accent);
         badHandle.color.set(dark ? 0xff6b6b : 0xdc2626);
@@ -831,7 +881,10 @@
         dark: boolean
       ): void {
         clearDetails();
-        if (!drawing) return;
+        if (!drawing) {
+          render();
+          return;
+        }
         const details = [
           [toggles.islands && drawing.islands, dark ? 0xf4aa44 : 0xd97706],
           [toggles.webs && drawing.thin_webs, dark ? 0xff6262 : 0xdc2626],
@@ -854,6 +907,7 @@
       },
       pick,
       surface,
+      platePoint,
       /** Where a bridge appears on the screen, to place its editor beside it. */
       screenRect(support: SupportDrawing): DOMRectReadOnly | undefined {
         const found = pickable.find((item) => item.support === support);
@@ -919,7 +973,7 @@
       return;
     }
     if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || !rig) return;
-    press = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
+    press = { at: [event.clientX, event.clientY], pointer: event.pointerId };
     if (!editable) return;
     const hit = rig.pick(event.clientX, event.clientY);
     const support = draft ? undefined : selected;
@@ -939,6 +993,8 @@
       ends,
       pointer: event.pointerId,
       offset: [point[0] - at[0], point[1] - at[1]],
+      pressedAt: [event.clientX, event.clientY],
+      tapToPlace: hit.nearby === true,
       moved: false,
       support
     };
@@ -952,11 +1008,14 @@
     if (current) {
       event.stopPropagation();
       if (current.pointer !== event.pointerId) return;
+      if (current.tapToPlace && !current.moved && withinDragSlop(event, current.pressedAt)) return;
       const point = rig.surface(event.clientX, event.clientY);
       if (!point) return;
       const at = toUm(point);
       at[0] += current.offset[0];
       at[1] += current.offset[1];
+      const previous = current.ends[current.end];
+      if (at[0] === previous[0] && at[1] === previous[1]) return;
       const ends: Ends = [...current.ends];
       ends[current.end] = at;
       drag = { ...current, ends, moved: true };
@@ -964,11 +1023,7 @@
       return;
     }
     // A press that travels turns the view, and is no click even if it comes back.
-    if (
-      press?.pointer === event.pointerId &&
-      Math.hypot(event.clientX - press.x, event.clientY - press.y) > CLICK_DISTANCE
-    )
-      press = undefined;
+    if (press?.pointer === event.pointerId && !withinDragSlop(event, press.at)) press = undefined;
     if (event.buttons) return;
     const { clientX, clientY } = event;
     cancelAnimationFrame(hoverFrame);
@@ -987,12 +1042,18 @@
   }
 
   function pointerUp(event: PointerEvent): void {
+    if (dragging) pointerMove(event);
     const current = dragging;
     if (current) {
       event.stopPropagation();
       if (current.pointer !== event.pointerId) return;
       stopDrag();
       cursor = 'grab';
+      if (!current.moved && current.tapToPlace && withinDragSlop(event, current.pressedAt)) {
+        const point = rig?.platePoint(event.clientX, event.clientY);
+        if (point) bench.setSupportEnd(toUm(point));
+        return;
+      }
       const { support, ends, moved } = current;
       if (!moved || !support) return;
       settling = { support, ends, on: drawing };
@@ -1004,12 +1065,7 @@
     }
     const start = press;
     press = undefined;
-    if (
-      !rig ||
-      start?.pointer !== event.pointerId ||
-      Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_DISTANCE
-    )
-      return;
+    if (!rig || start?.pointer !== event.pointerId || !withinDragSlop(event, start.at)) return;
     const hit = rig.pick(event.clientX, event.clientY);
     // Turning the view keeps the bridge editor open; a click away from the bridges closes
     // it, even while a move is being checked.
@@ -1095,7 +1151,9 @@
       {#if loading}<p class="loading note" role="status">
           {text.printPreview.loading}
         </p>{/if}
-      {#if meshFailed}<p class="loading note" role="status">{text.bed.unavailable}</p>{/if}
+      {#if meshFailed}<p class="loading note" role="status">
+          {text.printPreview.meshUnavailable}
+        </p>{/if}
       {#if parts?.meshes.frame && bench.assembly === 'exploded'}
         <p class="lift note">{text.registration.lift}</p>
       {/if}

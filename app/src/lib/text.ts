@@ -684,6 +684,7 @@ export const text = {
     views: { top: 'Top', '3d': '3D' },
     loading: 'Loading print geometry…',
     unavailable: '3D is unavailable. The top-down preview and exports still work.',
+    meshUnavailable: 'Could not load the 3D preview. Switch to Top and back to try again.',
     interaction:
       'Drag to turn. Right-drag or Shift-drag to pan, and scroll to zoom towards the cursor. On touch, use two fingers to pan or zoom. Use the arrow keys to turn, Shift and arrows to pan, plus or minus to zoom, and 0 to reset.'
   },

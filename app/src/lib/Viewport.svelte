@@ -67,7 +67,8 @@
 
   $effect(() => {
     // A fitted frame is also the new origin for the interactive view.
-    if (enabled && frameKey) reset();
+    // Switching to another view temporarily disables input, not its framing.
+    if (frameKey) reset();
   });
 
   $effect(() => {
