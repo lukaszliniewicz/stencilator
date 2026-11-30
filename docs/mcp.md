@@ -196,20 +196,32 @@ automatically), `added` (a saved addition) or `edited` (a suggestion that was
 moved or given its own dimensions). `span_mm` is the length of beam with nothing
 under it: the gap a flat bridge crosses, less what a long flat raised beam
 rises, and 0 under a triangular or teardrop roof, which slopes up from both
-feet. A saved edit that no longer fits has an `issue` code instead of a
+feet. Zero is not a guarantee of strength or spray coverage. For placed raised
+bridges, `gap_mm` measures between the pillars and `foot_flares_mm` lists the
+extra landing at each end, in the same order as `ends_mm`; 0 means plain.
+A saved edit that no longer fits has an `issue` code instead of a
 `span_mm`. A bridge with its own dimensions has `raised` with the ones it uses.
 The spots in a report (islands, thin webs, narrow openings) are in the same
 frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's box, and the
 `warnings` name its centre.
 
-`preview_plate` returns a PNG of one plate, then a line of JSON with the plate's
-size, the picture's scale (`px_per_mm`) and the same bridge list. The picture has
+By default `preview_plate` returns a top view of one plate, then a line of JSON
+with the plate's size, the picture's scale (`px_per_mm`) and the same bridge list. The PNG has
 a 10 mm grid labelled along the left and bottom edges, with 0 at the corner the
 positions are measured from. It marks the islands (orange), thin webs (red) and
 narrow openings (blue) of the report, and the bridges (blue, with their numbers
 in white circles); a saved edit that could not be placed is a dashed amber line.
 `size_px` (256 to 1600, default 800) is the longest side of the picture and `show`
 picks what to mark.
+
+Set `"view": "3d"` for an angled PNG of the same mesh used for STL and 3MF,
+without writing a file or needing a 3D app. Raised bridges are highlighted in blue.
+Use `azimuth_deg` (−180 to 180, default −15; zero looks from the plate's bottom
+edge) and `elevation_deg` (10 to 85, default 38) to change the angle. To inspect
+a foot or roof, pass `"bridge": 3` to zoom in on that placed bridge. The JSON gives
+the full plate's `mesh_height_mm` and bridge positions in millimetres on the
+plate, not on the picture.
+Use the top view for the grid and problem markers; omit `show` in 3D.
 
 `edit_bridges` changes the bridges of one plate, with the web app's rules, and
 returns the report of the edited design. Each change is one of:
@@ -235,6 +247,29 @@ design is saved there when every change succeeded; open it with
 `"source": {"kind": "project", "path": "..."}` to continue. Without a path
 nothing is saved. With `"preview": true` the result is the same JSON as text,
 followed by a picture of the edited plate.
+
+### Place bridges for the print and the spray
+
+- Start with the suggestions. Look for broad, solid landings away from tips,
+  thin webs and unrelated cutouts. Move a foot back from an opening when that
+  leaves more room for the landing or a clearer path for the spray. Leave a
+  margin around the full foot where the art allows; a flare that only just fits
+  is not necessarily a good landing. Check `foot_flares_mm`, `gap_mm` and the
+  clearance afterwards. Prefer a short crossing that still has good landings.
+- Spread attachments around a large island instead of clustering them at its
+  narrowest gap. Aim for two independent routes to the rim where the artwork
+  allows. Use a third only when it helps stability enough to justify another
+  obstruction. Recheck loose and single-support islands after moving, adding or
+  removing a bridge.
+- A raised bridge leaves the work face open, but its roof can still cast a spray
+  shadow. Use the 3D view from more than one angle when useful. Wider feet or
+  thicker roofs are not always better: check neighbouring details, the available
+  spray angle and your printer's tolerances. Propose a test print and spray on
+  scrap; a successful preview or a clean report does not prove either will work.
+- Use `edit_bridges` without `path` to trial placements, then repeat the chosen
+  edits to save a new project. With a saved design, try a new geometry setting
+  such as `freeform.raised_connectors.smooth_joins` as a patch first. Reopen a
+  saved copy and recheck it before exporting; leave the original intact.
 
 A refinement loop looks like this: `check_stencil` for the plates and bridges,
 `preview_plate` to see one, `edit_bridges` with a `path` to move or remove a

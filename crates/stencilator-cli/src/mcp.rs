@@ -123,7 +123,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Picture one free-form plate as a PNG on a mm grid, marking problems and numbered bridges, with the bridge list as text. Positions: mm from the plate's bottom-left corner, y up.",
+        description = "Picture one free-form plate as a PNG, with its bridge list as text. View 'top' (default) marks problems and numbered bridges on a mm grid. View '3d' shows the actual export mesh from an angle; optionally zoom in on a numbered bridge. Bridge positions: mm from the plate's bottom-left corner, y up.",
         annotations(title = "Picture a plate", read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn preview_plate(
@@ -192,9 +192,13 @@ impl ServerHandler for Server {
             .with_server_info(Implementation::new("stencilator", VERSION))
             .with_instructions(
                 "Make painting stencils locally. check_stencil reports printability and, for free-form plates, \
-                 numbers the bridges with their exact ends. To refine bridges: preview_plate to see a plate, \
-                 edit_bridges to remove, move, add or resize them (save as a new .stencilator file, then \
-                 open that), and export_stencil for STL, 3MF or the project. Plates are numbered from 1, \
+                 numbers the bridges with their exact ends. Use preview_plate from above, then in 3D (view: '3d', \
+                 optional bridge number) to check the actual landings and clearance. Prefer broad solid landings \
+                 set back from narrow edges and tips; leave room for feet and spray without making the crossing \
+                 needlessly long. Spread independent supports around an island where practical. Check gap_mm \
+                 and foot_flares_mm; zero free span is not zero gap. A clean report does not prove print or spray \
+                 performance. Use edit_bridges to trial changes without a path, or save to a new project and \
+                 reopen it before export. Plates are numbered from 1, \
                  as in the web app; bridge ends are mm from the plate's bottom-left corner, y up. All tool \
                  paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
                  takes pictures; free-form also takes SVG and text. describe_settings lists every setting.",

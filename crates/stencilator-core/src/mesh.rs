@@ -59,11 +59,12 @@ impl Mesh {
 
 type Corners = [[i32; 3]; 3];
 
-/// A sloped solid joined to a slab at its lower face. The faces omit the
-/// underside over `base`, where the slab also omits its top cap.
+/// A sloped solid joined to slabs. The attachment and slab faces omit the
+/// shared contact surfaces, at the lower `base` and optionally the `top`.
 pub(crate) struct Attachment {
     pub z: i32,
     pub base: Shapes,
+    pub top: Option<(i32, Shapes)>,
     pub faces: Vec<Corners>,
 }
 
@@ -104,24 +105,41 @@ pub(crate) fn mesh_attached(slabs: &[Slab], attachments: &[Attachment]) -> Resul
         let below = level.checked_sub(1).map_or(&empty, |i| &cleaned[i]);
         let above = cleaned.get(level).unwrap_or(&empty);
         let z = slabs.get(level).map_or(top.z1, |slab| slab.z0);
-        let mut roofs = attachments.iter().filter(|roof| roof.z == z).peekable();
-        if roofs.peek().is_none() {
+        let mut bases = attachments.iter().filter(|part| part.z == z).peekable();
+        if bases.peek().is_none() {
             cap(&difference(below, above), z, true, &mut corners)?;
         } else {
             let mut covered = above.clone();
-            for roof in roofs {
-                let feet = alignment.as_ref().map_or_else(|| roof.base.clone(), |a| a.shapes(&roof.base));
-                covered.extend(feet);
-                for face in &roof.faces {
+            for part in bases {
+                let base = alignment.as_ref().map_or_else(|| part.base.clone(), |a| a.shapes(&part.base));
+                covered.extend(base);
+                for face in &part.faces {
                     match &alignment {
-                        Some(a) => a.roof_face(face, z, &mut corners),
+                        Some(a) if let Some((top_z, _)) = &part.top => {
+                            let mut bottom = Vec::new();
+                            a.attachment_face(face, z, &mut bottom);
+                            for face in &bottom {
+                                a.attachment_face(face, *top_z, &mut corners);
+                            }
+                        }
+                        Some(a) => a.attachment_face(face, z, &mut corners),
                         None => corners.push(*face),
                     }
                 }
             }
             cap(&difference(below, &clean(&covered)), z, true, &mut corners)?;
         }
-        cap(&difference(above, below), z, false, &mut corners)?;
+        let tops = attachments.iter().filter_map(|part| part.top.as_ref()).filter(|(top_z, _)| *top_z == z);
+        let mut tops = tops.peekable();
+        if tops.peek().is_none() {
+            cap(&difference(above, below), z, false, &mut corners)?;
+        } else {
+            let mut covered = below.clone();
+            for (_, shapes) in tops {
+                covered.extend(alignment.as_ref().map_or_else(|| shapes.clone(), |a| a.shapes(shapes)));
+            }
+            cap(&difference(above, &clean(&covered)), z, false, &mut corners)?;
+        }
     }
     let mut mesh = weld(&corners)?;
     repair_t_junctions(&mut mesh)?;
@@ -169,10 +187,9 @@ impl Alignment {
         clean(&aligned)
     }
 
-    /// A roof face that meets the slabs at height `z`, aligned there as their outlines are:
-    /// its corners merged, and its edge along the foot outline split at the corners that
-    /// alignment adds to that outline, so that it meets the slab's walls edge for edge.
-    fn roof_face(&self, face: &Corners, z: i32, out: &mut Vec<Corners>) {
+    /// Align a face with a slab at height `z`: merge its corners and split its
+    /// contact edge so that it meets the slab's outline edge for edge.
+    fn attachment_face(&self, face: &Corners, z: i32, out: &mut Vec<Corners>) {
         let face = face.map(|[x, y, h]| {
             if h == z {
                 let p = self.point(Point::new(x, y));
@@ -181,7 +198,7 @@ impl Alignment {
                 [x, y, h]
             }
         });
-        // A sloped face meets the slab along at most one edge, its third corner above it.
+        // A sloped face meets the slab along at most one edge.
         let Some(i) = (0..3).find(|&i| face[i][2] == z && face[(i + 1) % 3][2] == z) else {
             out.push(face);
             return;
@@ -663,7 +680,7 @@ mod tests {
                 [[ax, ay, 2000], [bx, by, 2000], [500, 500, 3000]]
             })
             .collect();
-        let roof = Attachment { z: 2000, base: foot, faces };
+        let roof = Attachment { z: 2000, base: foot, top: None, faces };
         let report = inspect(&mesh_attached(&slabs, &[roof]).unwrap());
         assert!(report.is_closed() && report.pieces == 1, "{report:?}");
     }

@@ -919,7 +919,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 
   const design = await downloadProject(page);
   const buffer = await readFile(await design.path());
-  expect(buffer.toString('utf8')).toContain('"stencilator": 6');
+  expect(buffer.toString('utf8')).toContain('"stencilator": 7');
   expect(buffer.toString('utf8')).toContain('"support_edits": [');
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: 'Restored raised endpoints.stencilator',
@@ -1011,10 +1011,11 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.keyboard.press('Escape');
   const file = await downloadProject(page);
   const buffer = await readFile(await file.path());
-  expect(buffer.toString()).toContain('"stencilator": 6');
+  expect(buffer.toString()).toContain('"stencilator": 7');
   expect(buffer.toString()).toContain('"roof": "triangular"');
   expect(buffer.toString()).toContain('"normal_roof": true');
   expect(buffer.toString()).toContain('"chamfer_feet": true');
+  expect(buffer.toString()).toContain('"smooth_joins": true');
   await saved(page);
   await page.reload();
   await expect(first).toBeEnabled();
@@ -1050,6 +1051,65 @@ async function openRaisedText(page: Page): Promise<void> {
   await openSection(settings(page), 'Bridges');
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
 }
+
+test('a format-6 raised bridge keeps its old mesh until smooth joins are enabled', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  const legacy = {
+    stencilator: 6,
+    mode: 'freeform',
+    source: { kind: 'text', text: 'O', font_mm: 30, colour: '#1d2f5c' },
+    freeform: {
+      raised_connectors: { width_mm: 1.2, roof: 'teardrop', normal_roof: true, chamfer_feet: true }
+    }
+  };
+  const open = async (name: string, buffer: Buffer) => {
+    await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
+      name: `${name}.stencilator`,
+      mimeType: 'application/json',
+      buffer
+    });
+    await expect(projectTitle(page, name)).toBeVisible();
+    await saved(page);
+  };
+  const print = async () => {
+    await exportButton(page).click();
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save 3MF', exact: true }).click();
+    const bytes = await readFile(await (await file).path());
+    await backToWorkbench(page).click();
+    return bytes;
+  };
+
+  await page.goto('/');
+  await workspaceReady(page);
+  await open('Legacy joins', Buffer.from(JSON.stringify(legacy)));
+  const before = await print();
+  const copy = await readFile(await (await downloadProject(page)).path());
+  expect(JSON.parse(copy.toString())).toMatchObject(legacy);
+  expect(copy.toString()).not.toContain('smooth_joins');
+  await open('Legacy copy', copy);
+  expect(await print()).toEqual(before);
+
+  await openSection(settings(page), 'Bridges');
+  await settings(page).getByText('Raised bridge defaults', { exact: true }).click();
+  const smooth = settings(page).getByRole('checkbox', {
+    name: 'Smooth foot bevels and roof joins'
+  });
+  await expect(smooth).not.toBeChecked();
+  await smooth.check();
+  const upgraded = await readFile(await (await downloadProject(page)).path());
+  expect(JSON.parse(upgraded.toString())).toMatchObject({
+    stencilator: 7,
+    freeform: { raised_connectors: { ...legacy.freeform.raised_connectors, smooth_joins: true } }
+  });
+  const changed = await print();
+  expect(changed).not.toEqual(before);
+  await open('Smooth copy', upgraded);
+  expect(await print()).toEqual(changed);
+  expect(problems).toEqual([]);
+});
 
 /** Starts a text project with raised supports and shows its plate. */
 async function showRaisedPlate(page: Page): Promise<void> {

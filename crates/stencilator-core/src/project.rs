@@ -9,7 +9,8 @@
 //! Flat bridges need format 2 and a registration frame needs format 3. Raised
 //! connectors, support edits, custom dimensions for disabled supports, paint order
 //! and finishing need format 4. Shaped roofs and per-connector dimensions need
-//! format 5. Bed sizing, chamfered feet and normal roof thickness need format 6.
+//! format 5. Bed sizing, chamfered feet and normal roof thickness need format 6;
+//! continuous bevels and flush shoulders need format 7.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -34,7 +35,7 @@ use crate::quantise::ColourMode;
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = BED_SIZING_FORMAT;
+pub const FORMAT: u32 = SMOOTH_JOINS_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -43,6 +44,7 @@ const REGISTRATION_FORMAT: u32 = 3;
 const SHAPING_FORMAT: u32 = 4;
 const CONNECTOR_FORMAT: u32 = 5;
 const BED_SIZING_FORMAT: u32 = 6;
+const SMOOTH_JOINS_FORMAT: u32 = 7;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -755,7 +757,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if self.tiles.sizing == TileSizing::Bed
+        if raised.into_iter().flatten().any(|r| r.smooth_joins) {
+            (SMOOTH_JOINS_FORMAT, "smooth raised connector joins")
+        } else if self.tiles.sizing == TileSizing::Bed
             || freeform.size == ArtworkSize::Bed
             || raised.into_iter().flatten().any(|r| r.chamfer_feet || r.normal_roof)
         {
@@ -1028,8 +1032,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 7}"#),
-            "This project was saved by a newer version of Stencilator (format 7); this one opens up to format 6. \
+            message(r#"{"stencilator": 8}"#),
+            "This project was saved by a newer version of Stencilator (format 8); this one opens up to format 7. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1072,6 +1076,7 @@ mod tests {
             width_mm: 1.61,
             chamfer_feet: false,
             normal_roof: false,
+            smooth_joins: false,
             ..RaisedSettings::default()
         });
         settings.support_edits = vec![
@@ -1146,7 +1151,7 @@ mod tests {
         let mut project = read_project(old).unwrap();
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
         assert_eq!(raised.roof, crate::plate::RoofProfile::Teardrop);
-        assert!(!raised.normal_roof && !raised.chamfer_feet);
+        assert!(!raised.normal_roof && !raised.chamfer_feet && !raised.smooth_joins);
         assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 5);
 
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
@@ -1157,6 +1162,21 @@ mod tests {
         assert_eq!(reopened.stencilator, 6);
         assert_eq!(reopened.plate_settings(), project.plate_settings());
         assert_eq!(reopened.to_json(), bytes);
+
+        project.freeform.raised_connectors.as_mut().unwrap().smooth_joins = true;
+        let bytes = project.to_json();
+        let reopened = read_project(&bytes).unwrap();
+        assert_eq!(reopened.stencilator, 7);
+        assert_eq!(reopened.plate_settings(), project.plate_settings());
+        assert_eq!(reopened.to_json(), bytes);
+        let mut old_stamp: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        old_stamp["stencilator"] = 6.into();
+        assert!(
+            read_project(&serde_json::to_vec(&old_stamp).unwrap())
+                .unwrap_err()
+                .to_string()
+                .ends_with("needs format 7.")
+        );
     }
 
     #[test]

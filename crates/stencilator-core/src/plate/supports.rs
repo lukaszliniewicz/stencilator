@@ -63,6 +63,10 @@ pub struct RaisedSettings {
     /// Older saved projects without this field retain their plain feet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chamfer_feet: bool,
+    /// Use a continuous foot bevel and carry the sloped roof to the outer pillar walls.
+    /// Saved projects without this setting retain their original joins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_joins: bool,
 }
 
 impl Default for RaisedSettings {
@@ -75,6 +79,7 @@ impl Default for RaisedSettings {
             roof: RoofProfile::Flat,
             normal_roof: true,
             chamfer_feet: true,
+            smooth_joins: true,
         }
     }
 }
@@ -327,6 +332,9 @@ pub struct SupportDrawing {
     pub foot_flares_mm: Option<[f64; 2]>,
     /// The free span of the beam, or the gap crossed by a flat bridge.
     pub span_mm: f64,
+    /// Distance between the inside faces of the pillars, even under a sloped roof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
     /// Where the edit is stored in the project, if this is a manual support.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<usize>,
@@ -502,11 +510,15 @@ impl Supports {
         let beams: Vec<_> = self.placed.iter().map(|p| padded(p.beam.outline())).collect();
         let mut used: Vec<Shapes> = Vec::new();
         for (i, p) in self.placed.iter_mut().enumerate() {
-            if p.raised.is_some_and(|raised| um(raised.clearance_mm) - self.thickness < FOOT_FLARE) {
+            let Some(raised) = p.raised else { continue };
+            if !bevel_fits_height(raised, self.thickness) {
                 continue;
             }
             for (end, chamfer) in p.chamfer.iter_mut().enumerate() {
-                let foot = vec![p.beam.foot(end, p.beam.width, FOOT_FLARE)];
+                let footprint = p.beam.foot(end, p.beam.width, FOOT_FLARE);
+                // Keep the bevel inside the solid, clear of the mesher's
+                // near-edge alignment tolerance.
+                let foot = if raised.smooth_joins { padded(footprint.clone()) } else { vec![footprint.clone()] };
                 if !difference(&foot, surface.top).is_empty()
                     || !difference(&foot, &vec![surface.base[p.pieces[end]].clone()]).is_empty()
                     || beams.iter().enumerate().any(|(j, beam)| j != i && !intersection(&foot, beam).is_empty())
@@ -514,7 +526,7 @@ impl Supports {
                 {
                     continue;
                 }
-                used.push(padded(p.beam.foot(end, p.beam.width, FOOT_FLARE)));
+                used.push(padded(footprint));
                 *chamfer = true;
             }
         }
@@ -652,6 +664,7 @@ impl Supports {
                     .contains(&true)
                     .then(|| p.chamfer.map(|flare| mm(i32::from(flare) * FOOT_FLARE))),
                 span_mm: mm(p.free_span()),
+                gap_mm: p.raised.map(|_| mm(p.gap)),
                 edit: p.edit,
                 issue: None,
                 raised: p.raised,
@@ -662,6 +675,7 @@ impl Supports {
                 feet_path: String::new(),
                 foot_flares_mm: None,
                 span_mm: 0.0,
+                gap_mm: None,
                 edit: Some(p.edit),
                 issue: Some(p.issue),
                 raised: p.raised,
@@ -670,7 +684,7 @@ impl Supports {
     }
 
     pub(super) fn extend_slabs(&self, slabs: &mut Vec<Slab>, thickness: i32) -> Result<Vec<Attachment>, Error> {
-        let mut roofs = Vec::new();
+        let mut attachments = Vec::new();
         let mut levels = vec![thickness];
         for p in &self.placed {
             let Some(raised) = p.raised else { continue };
@@ -679,19 +693,26 @@ impl Supports {
             let top = clearance + reach(p.gap);
             levels.push(clearance);
             if p.chamfer.contains(&true) {
-                if clearance - thickness < FOOT_FLARE {
+                if !bevel_fits_height(raised, thickness) {
                     return Err(Error::Settings(
                         "There is no room for the chamfered connector feet. Rebuild the plate at this thickness."
                             .to_owned(),
                     ));
                 }
-                levels.extend([thickness + STEP, thickness + FOOT_FLARE]);
+                levels.push(thickness + FOOT_FLARE);
+                if raised.smooth_joins {
+                    for (end, _) in p.chamfer.iter().enumerate().filter(|(_, flare)| **flare) {
+                        attachments.push(bevel(p.beam, end, thickness));
+                    }
+                } else {
+                    levels.push(thickness + STEP);
+                }
             }
             if raised.roof.is_flat() {
                 levels.extend((clearance..top).step_by(STEP as usize));
                 levels.extend([top, top + um(raised.beam_mm)]);
             } else {
-                roofs.push(roof(p.beam, raised)?);
+                attachments.push(roof(p.beam, raised)?);
             }
         }
         levels.sort_unstable();
@@ -703,7 +724,16 @@ impl Supports {
                 let Some(raised) = p.raised else { continue };
                 let clearance = um(raised.clearance_mm);
                 if z0 < clearance {
-                    shapes.extend(feet_at(p, z0 - thickness));
+                    if raised.smooth_joins {
+                        let foot = p.beam.feet(p.beam.width);
+                        shapes.extend(
+                            foot.into_iter().zip(p.chamfer).filter_map(|(shape, flared)| {
+                                (!flared || z0 >= thickness + FOOT_FLARE).then_some(shape)
+                            }),
+                        );
+                    } else {
+                        shapes.extend(feet_at(p, z0 - thickness));
+                    }
                     continue;
                 }
                 if !raised.roof.is_flat() {
@@ -722,8 +752,34 @@ impl Supports {
             }
             slabs.push(Slab { z0, z1, shapes });
         }
-        Ok(roofs)
+        Ok(attachments)
     }
+}
+
+fn bevel_fits_height(raised: RaisedSettings, thickness: i32) -> bool {
+    let available = um(raised.clearance_mm) - thickness;
+    // A continuous bevel joins to a pillar slab, so some pillar must
+    // remain between its top and the roof. Legacy steps are slabs themselves.
+    available > FOOT_FLARE || (!raised.smooth_joins && available == FOOT_FLARE)
+}
+
+/// The four ruled faces of a flared foot. The gap-facing face stays vertical.
+fn bevel(beam: Beam, end: usize, low: i32) -> Attachment {
+    let base = beam.foot(end, beam.width, FOOT_FLARE);
+    let top = beam.foot(end, beam.width, 0);
+    let high = low + FOOT_FLARE;
+    let mut faces = Vec::with_capacity(8);
+    for index in 0..4 {
+        let next = (index + 1) % 4;
+        let vertex = |section: &Shape, k: usize, h| {
+            let point = section[0][k];
+            [point.x, point.y, h]
+        };
+        let [a, b] = [index, next].map(|k| vertex(&base, k, low));
+        let [c, d] = [next, index].map(|k| vertex(&top, k, high));
+        faces.extend([[a, b, c], [a, c, d]]);
+    }
+    Attachment { z: low, base: vec![base], top: Some((high, vec![top])), faces }
 }
 
 fn feet_at(p: &Placed, above_plate: i32) -> [Shape; 2] {
@@ -771,7 +827,7 @@ fn arc(start: f64, radius: f64, clearance: i32) -> impl Iterator<Item = (f64, i3
 /// Offset the smooth arc and its tangent, *then* sample them. Clip the profile
 /// to the pillar wall and its horizontal cap before taking any arc stations.
 #[allow(clippy::cast_possible_truncation, reason = "roof heights fit comfortably in i32")]
-fn outer_shoulder(depth: f64, radius: f64, clearance: i32, thickness: i32) -> Vec<(f64, i32)> {
+fn outer_shoulder(depth: f64, radius: f64, clearance: i32, thickness: i32, join: Option<f64>) -> Vec<(f64, i32)> {
     let t = f64::from(thickness);
     let centre = depth + radius;
     let outer_radius = radius + t;
@@ -790,16 +846,21 @@ fn outer_shoulder(depth: f64, radius: f64, clearance: i32, thickness: i32) -> Ve
     let base = clearance + thickness;
     let mut outer = vec![(0.0, clearance + wall.round_ties_even() as i32)];
     // Two micrometres along the span stay distinct after rounding even on a diagonal.
-    if cap >= 2.0 {
+    if cap >= 2.0 && join.is_none() {
         outer.push((cap, base));
     }
     if on_arc {
         for (x, z) in arc(depth - t, outer_radius, clearance) {
             let (previous, _) = *outer.last().expect("the outer profile starts at the wall");
-            if x - previous >= 2.0 && z >= base {
+            if x - previous >= 2.0 && z >= base && (join.is_none() || z > base) {
                 outer.push((x, z));
             }
         }
+    } else if let Some(midpoint) = join.filter(|midpoint| cap >= 2.0 && *midpoint - cap >= 4.0) {
+        // Blend in extra material over the pillar, then recover the exact
+        // 45-degree offset before the peak rather than carrying a flat ledge.
+        let x = midpoint.midpoint(cap);
+        outer.push((x, clearance + (x + intercept).round_ties_even() as i32));
     }
     outer
 }
@@ -817,9 +878,13 @@ fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
     let crest = clearance + peak(beam, raised.roof);
     let midpoint = beam.length / 2.0;
     let outer = if raised.normal_roof {
-        outer_shoulder(depth, radius, clearance, thickness)
+        outer_shoulder(depth, radius, clearance, thickness, raised.smooth_joins.then_some(midpoint))
     } else {
-        left.iter().map(|&(x, z)| (x, z + thickness)).collect()
+        left.iter()
+            .enumerate()
+            .filter(|(i, _)| !raised.smooth_joins || *i != 1)
+            .map(|(_, &(x, z))| (x, z + thickness))
+            .collect()
     };
     let stations = |side: &[(f64, i32)], peak| {
         side.iter()
@@ -838,7 +903,7 @@ fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
     let mut quad = |a, b, c, d| faces.extend([[a, b, c], [a, c, d]]);
     let last = lower.len() - 1;
     quad(lower[0].1[0], upper[0].1[0], upper[0].1[1], lower[0].1[1]);
-    if !raised.normal_roof {
+    if !raised.normal_roof && !raised.smooth_joins {
         // Preserve the faces and their order for saved vertical-thickness roofs.
         for i in 0..last {
             let ([near, far], [next_near, next_far]) = (lower[i].1, lower[i + 1].1);
@@ -851,7 +916,7 @@ fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
             }
         }
         quad(lower[last].1[0], lower[last].1[1], upper[last].1[1], upper[last].1[0]);
-        return Ok(Attachment { z: clearance, base: beam.feet(beam.width).into(), faces });
+        return Ok(Attachment { z: clearance, base: beam.feet(beam.width).into(), top: None, faces });
     }
     for pair in upper.windows(2) {
         let ([a, b], [c, d]) = (pair[0].1, pair[1].1);
@@ -872,7 +937,7 @@ fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
     for &[a, b, c] in indices.as_chunks::<3>().0 {
         faces.extend([[a, b, c].map(|i| outline[i].1[0]), [a, c, b].map(|i| outline[i].1[1])]);
     }
-    Ok(Attachment { z: clearance, base: beam.feet(beam.width).into(), faces })
+    Ok(Attachment { z: clearance, base: beam.feet(beam.width).into(), top: None, faces })
 }
 
 #[cfg(test)]
@@ -894,31 +959,62 @@ mod tests {
         assert_eq!(supports.placed[0].chamfer, [true, false]);
         assert_eq!(supports.placed[0].beam.ends, ends);
         let mut slabs = vec![Slab { z0: 0, z1: 1_200, shapes: plain }];
-        let roofs = supports.extend_slabs(&mut slabs, 1_200).unwrap();
-        let report = inspect(&mesh_attached(&slabs, &roofs).unwrap());
+        let attachments = supports.extend_slabs(&mut slabs, 1_200).unwrap();
+        let mesh = mesh_attached(&slabs, &attachments).unwrap();
+        let report = inspect(&mesh);
         assert!(report.is_closed() && report.pieces == 1, "{report:?}");
+        assert_eq!(attachments.iter().filter(|attachment| attachment.top.is_some()).count(), 1);
+        assert!(!mesh.vertices.iter().any(|v| v[2] == 1_400), "the foot must not have a halfway tread");
+        let has_slope = mesh.triangles.iter().any(|face| {
+            let vertices = face.map(|i| mesh.vertices[i as usize]);
+            vertices.iter().all(|v| v[0] <= 1_300)
+                && vertices.iter().any(|v| v[2] == 1_200)
+                && vertices.iter().any(|v| v[2] == 1_600)
+        });
+        assert!(has_slope, "the back of the foot must rise from the wider landing to the pillar");
         // A caller meshing at another thickness cannot overrun the clearance.
         assert!(matches!(supports.extend_slabs(&mut Vec::new(), 3_800), Err(Error::Settings(_))));
+        assert!(matches!(supports.extend_slabs(&mut Vec::new(), 3_600), Err(Error::Settings(_))));
     }
 
     #[test]
     fn narrow_pillars_and_short_spans_still_make_closed_roofs() {
         for profile in [RoofProfile::Triangular, RoofProfile::Teardrop] {
-            for beam_mm in [0.4, 1.0, 1.446, 5.0] {
-                for step in [[1_209, 0], [1_400, 0], [1_000, 1_000], [2_000, 1_000], [30_000, 0]] {
-                    let raised = RaisedSettings { width_mm: 0.6, beam_mm, roof: profile, ..RaisedSettings::default() };
-                    let beam = Beam::new([[0, 0], step], 600);
-                    let roof = roof(beam, raised).unwrap();
-                    let slab = Slab { z0: 0, z1: roof.z, shapes: roof.base.clone() };
-                    let mesh = mesh_attached(&[slab], &[roof]).unwrap();
-                    let report = inspect(&mesh);
-                    assert!(report.is_closed() && report.pieces == 1, "{profile:?}, {beam_mm}, {step:?}: {report:?}");
-                    let top = um(raised.clearance_mm) + peak(beam, profile) + roof_thickness_at_peak(raised);
-                    assert_eq!(mesh.vertices.iter().map(|v| v[2]).max(), Some(top));
-                    let radius = shoulder_radius(beam.length / 2.0 - 600.0, profile);
-                    let outer = outer_shoulder(600.0, radius, um(raised.clearance_mm), um(beam_mm));
-                    assert!(outer.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1), "{outer:?}");
-                    assert!(outer.last().unwrap().0 < beam.length / 2.0 && outer.last().unwrap().1 <= top);
+            for width_mm in [0.6, 5.0] {
+                let width = um(width_mm);
+                let depth = f64::from(width);
+                for beam_mm in [0.4, 1.0, 1.446, 5.0] {
+                    for step in [[2 * width + 9, 0], [2 * width + 200, 0], [2 * width, 1_000], [30_000, 0]] {
+                        let beam = Beam::new([[0, 0], step], width);
+                        for normal_roof in [false, true] {
+                            let raised = RaisedSettings {
+                                width_mm,
+                                beam_mm,
+                                roof: profile,
+                                normal_roof,
+                                ..RaisedSettings::default()
+                            };
+                            let roof = roof(beam, raised).unwrap();
+                            let slab = Slab { z0: 0, z1: roof.z, shapes: roof.base.clone() };
+                            let mesh = mesh_attached(&[slab], &[roof]).unwrap();
+                            let report = inspect(&mesh);
+                            assert!(report.is_closed() && report.pieces == 1, "{raised:?}, {step:?}: {report:?}");
+                            let top = um(raised.clearance_mm) + peak(beam, profile) + roof_thickness_at_peak(raised);
+                            assert_eq!(mesh.vertices.iter().map(|v| v[2]).max(), Some(top));
+                            if normal_roof {
+                                let radius = shoulder_radius(beam.length / 2.0 - depth, profile);
+                                let outer = outer_shoulder(
+                                    depth,
+                                    radius,
+                                    um(raised.clearance_mm),
+                                    um(beam_mm),
+                                    Some(beam.length / 2.0),
+                                );
+                                assert!(outer.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1), "{outer:?}");
+                                assert!(outer.last().unwrap().0 < beam.length / 2.0 && outer.last().unwrap().1 <= top);
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -15,6 +15,9 @@ use crate::Error;
 use crate::drawing::options as font_options;
 use crate::plate::Plate;
 
+mod mesh;
+pub use mesh::{MeshPreviewOptions, mesh_preview_png};
+
 /// Accepted lengths of the picture's longest side, in pixels.
 pub const PREVIEW_PX: RangeInclusive<u32> = 256..=1600;
 
@@ -85,6 +88,17 @@ pub struct PlatePreview {
     pub px_per_mm: f64,
 }
 
+fn check_size(size_px: u32) -> Result<(), Error> {
+    if PREVIEW_PX.contains(&size_px) {
+        return Ok(());
+    }
+    Err(Error::Settings(format!(
+        "The preview size must be between {} and {} pixels.",
+        PREVIEW_PX.start(),
+        PREVIEW_PX.end()
+    )))
+}
+
 /// `plate` and its `problems` as a PNG with `font` for the labels.
 ///
 /// The plate's bottom-left corner, which the support coordinates are measured from, is
@@ -101,13 +115,7 @@ pub fn plate_preview_png(
     options: &PreviewOptions,
     font: &[u8],
 ) -> Result<PlatePreview, Error> {
-    if !PREVIEW_PX.contains(&options.size_px) {
-        return Err(Error::Settings(format!(
-            "The preview size must be between {} and {} pixels.",
-            PREVIEW_PX.start(),
-            PREVIEW_PX.end()
-        )));
-    }
+    check_size(options.size_px)?;
     let drawing = plate_drawing(plate, problems);
     let longest = f64::from(options.size_px);
     let (width_mm, height_mm) = (drawing.width_mm, drawing.height_mm);

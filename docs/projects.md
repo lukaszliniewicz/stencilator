@@ -69,6 +69,12 @@ the slope rather than vertically, and `chamfer_feet` to `true` to widen each
 foot where there is room, away from the opening. Both flags default to
 `false` in saved JSON, preserving the geometry of files that omit them.
 The app, CLI and MCP enable both for newly added raised connector settings.
+`smooth_joins` makes fitted foot bevels continuous rather than stepped, and
+carries the sloped roof all the way to the outside of each pillar without a flat
+ledge. New raised connectors enable it; older projects keep their saved joins
+until you opt in. In the CLI, pass `--smooth-joins` to opt in or
+`--smooth-joins=false` to switch back. A foot that lacks room for the full bevel
+keeps its plain square base.
 A placed raised support edit can also include a `raised` object with any of
 `width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
 project's raised connector settings. The CLI sets the project roof with
@@ -82,6 +88,7 @@ project's raised connector settings. The CLI sets the project roof with
 | 4      | Raised connectors, manual supports, saved inactive support dimensions, paint order or finishing |
 | 5      | Triangular or teardrop roofs, or dimensions set for individual raised connectors                |
 | 6      | Fit-to-bed sizing, chamfered connector feet or thickness measured across the roof slope          |
+| 7      | Continuous foot bevels and flush sloped-roof shoulders                                             |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

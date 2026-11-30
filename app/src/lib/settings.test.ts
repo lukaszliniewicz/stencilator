@@ -43,6 +43,7 @@ describe('settings', () => {
       connectorRoof: 'flat',
       normalRoof: true,
       chamferFeet: true,
+      smoothJoins: true,
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
@@ -61,7 +62,7 @@ describe('settings', () => {
     });
   });
 
-  it('preserves old roof thickness and plain feet when a project omits both flags', () => {
+  it('preserves old roof thickness, feet and joins when a project omits the flags', () => {
     const project = toProjectSettings({
       ...defaults,
       supportKind: 'raised',
@@ -69,17 +70,36 @@ describe('settings', () => {
     });
     expect(project.freeform.raised_connectors).toMatchObject({
       normal_roof: true,
-      chamfer_feet: true
+      chamfer_feet: true,
+      smooth_joins: true
     });
     delete project.freeform.raised_connectors?.normal_roof;
     delete project.freeform.raised_connectors?.chamfer_feet;
+    delete project.freeform.raised_connectors?.smooth_joins;
     const restored = fromProjectSettings(project);
     expect(restored).toMatchObject({
       connectorRoof: 'teardrop',
       normalRoof: false,
-      chamferFeet: false
+      chamferFeet: false,
+      smoothJoins: false
     });
     expect(toProjectSettings(restored)).toEqual(project);
+  });
+
+  it('preserves format-6 joins even when raised bridges are temporarily turned off', () => {
+    const project = toProjectSettings({
+      ...defaults,
+      supportKind: 'raised',
+      connectorRoof: 'teardrop'
+    });
+    delete project.freeform.raised_connectors?.smooth_joins;
+    const restored = fromProjectSettings(project);
+    const inactive = toProjectSettings({ ...restored, supportKind: 'none' });
+    expect(inactive.freeform.inactive_raised_connectors).toEqual(
+      project.freeform.raised_connectors
+    );
+    const reenabled = { ...fromProjectSettings(inactive), supportKind: 'raised' as const };
+    expect(toProjectSettings(reenabled)).toEqual(project);
   });
 
   it('keep what was stored and replace what is broken', () => {

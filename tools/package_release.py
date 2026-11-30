@@ -68,7 +68,7 @@ def manifest(version: str, platform: str, entry_point: str) -> dict[str, object]
             },
             {
                 "name": "preview_plate",
-                "description": "Picture one plate with its problems and numbered bridges.",
+                "description": "Picture one plate on a marked grid or preview its 3D print mesh.",
             },
             {
                 "name": "edit_bridges",

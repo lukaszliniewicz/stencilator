@@ -20,7 +20,9 @@ mod preview;
 mod supports;
 pub use bridge_edits::{BridgeChange, BridgeRefusal, BridgeScope, RaisedDimensions, apply_bridge_changes};
 pub use finishing::{FinishSettings, Mark, MarkReport};
-pub use preview::{PREVIEW_PX, PlatePreview, PreviewLayers, PreviewOptions, plate_preview_png};
+pub use preview::{
+    MeshPreviewOptions, PREVIEW_PX, PlatePreview, PreviewLayers, PreviewOptions, mesh_preview_png, plate_preview_png,
+};
 pub use supports::{
     Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
     SupportKind,
@@ -533,8 +535,8 @@ impl Plate {
         check_thickness(thickness_mm)?;
         let thickness = um(thickness_mm);
         let mut slabs = self.finish.slabs(&self.solid, thickness)?;
-        let roofs = self.supports.extend_slabs(&mut slabs, thickness)?;
-        mesh_attached(&slabs, &roofs)
+        let attachments = self.supports.extend_slabs(&mut slabs, thickness)?;
+        mesh_attached(&slabs, &attachments)
     }
 
     /// The plate as binary STL in millimetres.

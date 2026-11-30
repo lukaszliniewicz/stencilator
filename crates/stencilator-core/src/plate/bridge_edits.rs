@@ -311,6 +311,7 @@ mod tests {
             path: String::new(),
             feet_path: String::new(),
             span_mm: 6.0,
+            gap_mm: None,
             edit,
             issue: None,
             raised: Some(RaisedSettings::default()),

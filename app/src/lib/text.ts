@@ -564,7 +564,7 @@ export const text = {
   supports: {
     heading: 'Bridges',
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
-    note: 'Flat bridges leave unpainted lines. Raised bridges stand clear of the work, so the openings paint fully.',
+    note: 'Flat bridges leave unpainted lines. Raised bridges leave the work face open but can still cast a spray shadow.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
     chamferFeet: 'Chamfer feet where they fit',
     chamferFeetNote:
@@ -581,6 +581,9 @@ export const text = {
     normalRoof: 'Measure thickness across the slope',
     legacyRoofNote:
       'Older projects measure the thickness vertically. Turn this on to thicken sloped roofs.',
+    smoothJoins: 'Smooth foot bevels and roof joins',
+    legacyJoinsNote:
+      'Turn this on for sloping foot bevels and to remove the ledge at each end of a sloped roof.',
     footprint: 'Solid feet · dashed beam above',
     clickBridge:
       'Select a bridge to edit it. Drag either end to move it, or press Delete to remove it.',

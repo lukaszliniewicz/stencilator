@@ -192,9 +192,12 @@ async fn bridges_are_numbered_with_their_ends_and_where_they_came_from() {
         assert_eq!(
             *bridges(&report),
             vec![
-                json!({"id": 1, "ends_mm": [[25.0, 35.5], [25.0, 43.7]], "source": "suggested", "span_mm": 5.8}),
-                json!({"id": 2, "ends_mm": [[25.0, 8.7], [25.0, 17.0]], "source": "suggested", "span_mm": 5.9}),
-                json!({"id": 3, "ends_mm": ORIGINAL, "source": "suggested", "span_mm": 7.3}),
+                json!({"id": 1, "ends_mm": [[25.0, 35.5], [25.0, 43.7]], "source": "suggested", "span_mm": 5.8,
+                    "gap_mm": 5.8, "foot_flares_mm": [0.4, 0.4]}),
+                json!({"id": 2, "ends_mm": [[25.0, 8.7], [25.0, 17.0]], "source": "suggested", "span_mm": 5.9,
+                    "gap_mm": 5.9, "foot_flares_mm": [0.4, 0.4]}),
+                json!({"id": 3, "ends_mm": ORIGINAL, "source": "suggested", "span_mm": 7.3,
+                    "gap_mm": 7.3, "foot_flares_mm": [0.4, 0.4]}),
             ]
         );
         // Without supports there is no list; with flat bridges there is one too.
@@ -204,6 +207,7 @@ async fn bridges_are_numbered_with_their_ends_and_where_they_came_from() {
         let flat = json!({"source": {"kind": "text", "text": "O"}, "settings": {"freeform": {"bridge_width_mm": 1.2}}});
         let report = client.call("check_stencil", json!({"design": flat})).await["structuredContent"].clone();
         assert!(bridges(&report).len() > 1);
+        assert!(bridges(&report).iter().all(|b| b.get("gap_mm").is_none() && b.get("foot_flares_mm").is_none()));
         client.finish().await;
     })
     .await;
@@ -414,6 +418,56 @@ async fn a_plate_picture_is_the_requested_size_and_the_same_every_time() {
         assert_ne!(without["content"][0]["data"], with["content"][0]["data"]);
         let message = client.refused("preview_plate", json!({"design": letter(), "plate": 1, "size_px": 100})).await;
         assert!(message.contains("between 256 and 1600"), "{message}");
+        client.finish().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_3d_preview_can_orbit_and_focus_without_saving() {
+    within(async {
+        let temp = tempfile::tempdir().unwrap();
+        let mut client = Client::start(temp.path()).await;
+        let mut design = letter();
+        design["settings"]["freeform"]["raised_connectors"]["roof"] = json!("teardrop");
+        let check = client.call("check_stencil", json!({"design": design})).await;
+        let plate = &check["structuredContent"]["plates"][0];
+        assert_eq!(plate["bridges"][0]["span_mm"], 0.0);
+        assert!(plate["bridges"][0]["gap_mm"].as_f64().unwrap() > 0.0);
+        assert_eq!(plate["bridges"][0]["foot_flares_mm"].as_array().unwrap().len(), 2);
+        let args = json!({"design": design, "plate": 1, "view": "3d", "size_px": 480});
+        let overview = client.call("preview_plate", args.clone()).await;
+        let again = client.call("preview_plate", args.clone()).await;
+        assert_eq!(overview["content"], again["content"]);
+        assert_eq!(overview["content"][0]["mimeType"], "image/png");
+        let png = STANDARD.decode(overview["content"][0]["data"].as_str().unwrap()).unwrap();
+        let (w, h) = size_of(&png);
+        assert_eq!(w.max(h), 480);
+        let text =
+            |value: &Value| -> Value { serde_json::from_str(value["content"][1]["text"].as_str().unwrap()).unwrap() };
+        let overview_text = text(&overview);
+        assert_eq!(overview_text["view"], "3d");
+        assert_eq!(overview_text["mesh_height_mm"], plate["height_with_supports_mm"]);
+        assert_eq!(overview_text["bridges"], plate["bridges"]);
+        assert!(overview_text["focused_bridge"].is_null());
+
+        let mut orbit_args = args.clone();
+        orbit_args["azimuth_deg"] = json!(70);
+        orbit_args["elevation_deg"] = json!(15);
+        let rotated = client.call("preview_plate", orbit_args.clone()).await;
+        assert_ne!(rotated["content"][0]["data"], overview["content"][0]["data"]);
+        orbit_args["bridge"] = json!(1);
+        let detail = client.call("preview_plate", orbit_args.clone()).await;
+        assert_ne!(detail["content"][0]["data"], rotated["content"][0]["data"]);
+        assert_eq!(text(&detail)["focused_bridge"], 1);
+        assert_eq!(text(&detail)["azimuth_deg"], 70.0);
+        orbit_args["bridge"] = json!(99);
+        assert!(client.refused("preview_plate", orbit_args).await.contains("There is no bridge 99"));
+
+        let mut invalid = args;
+        invalid["elevation_deg"] = json!(3);
+        assert!(client.refused("preview_plate", invalid).await.contains("between 10 and 85"));
+        assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
         client.finish().await;
     })
     .await;

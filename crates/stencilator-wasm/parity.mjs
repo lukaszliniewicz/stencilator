@@ -158,7 +158,7 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true },
+        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true, smooth_joins: true },
         registration_clearance_mm: 0.3,
         finish: { chamfer_mm: 0.4, mark: "ral", match_ral: true },
       },
@@ -193,7 +193,7 @@ const freeform = [
   {
     name: "raised O with triangular roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true } } },
+    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
   },
   {
@@ -215,8 +215,14 @@ const freeform = [
   {
     name: "raised O with normal-thickness teardrop roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop"],
+  },
+  {
+    name: "raised O with format-6 stepped feet and roof shoulders",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop", "--smooth-joins=false"],
   },
   {
     name: "bed-fitted keyed badge",

@@ -47,6 +47,7 @@ export interface Settings {
   connectorRoof: RoofProfile;
   normalRoof: boolean;
   chamferFeet: boolean;
+  smoothJoins: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   paintOrder: string[];
@@ -95,6 +96,7 @@ const DEFAULTS: Readonly<Settings> = {
   connectorRoof: 'flat',
   normalRoof: true,
   chamferFeet: true,
+  smoothJoins: true,
   supportEdits: [],
   registrationClearanceMm: null,
   paintOrder: [],
@@ -191,6 +193,7 @@ export function sanitise(value: unknown): Settings {
         : DEFAULTS.connectorRoof,
     normalRoof: stored.normalRoof !== false,
     chamferFeet: stored.chamferFeet !== false,
+    smoothJoins: stored.smoothJoins !== false,
     supportEdits: [],
     registrationClearanceMm: null,
     paintOrder: [],
@@ -419,6 +422,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     warn_mm: entered(s.warnSpanMm),
     ...(s.normalRoof ? { normal_roof: true } : {}),
     ...(s.chamferFeet ? { chamfer_feet: true } : {}),
+    ...(s.smoothJoins ? { smooth_joins: true } : {}),
     ...(s.connectorRoof !== 'flat' ? { roof: s.connectorRoof } : {})
   };
   const customFlat = Number.isFinite(s.bridgeWidthMm) && s.bridgeWidthMm !== DEFAULTS.bridgeWidthMm;
@@ -430,7 +434,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       s.warnSpanMm !== DEFAULTS.warnSpanMm ||
       s.connectorRoof !== DEFAULTS.connectorRoof ||
       !s.normalRoof ||
-      !s.chamferFeet);
+      !s.chamferFeet ||
+      !s.smoothJoins);
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -514,6 +519,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     connectorRoof: raised?.roof ?? DEFAULTS.connectorRoof,
     normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
+    smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     paintOrder: f.paint_order ?? [],

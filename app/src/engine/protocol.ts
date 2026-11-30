@@ -38,6 +38,7 @@ interface RaisedSettings extends Omit<RaisedDimensions, 'roof'> {
   warn_mm: number;
   normal_roof?: boolean;
   chamfer_feet?: boolean;
+  smooth_joins?: boolean;
 }
 
 export type ArtworkSize =

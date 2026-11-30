@@ -117,6 +117,9 @@ pub(crate) struct FreeformArgs {
     /// Ceiling profile above a raised connector's clearance.
     #[arg(long, value_enum, help_heading = "Plates")]
     connector_roof: Option<ConnectorRoof>,
+    /// Use continuous foot bevels and flush sloped roofs. Pass =false for the old joins.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Plates")]
+    smooth_joins: Option<bool>,
     /// Warn about free spans longer than this [default: 40]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     warn_span: Option<f64>,
@@ -288,11 +291,12 @@ impl FreeformArgs {
             }
         }
         let dimensions = [self.connector_clearance, self.beam_thickness, self.warn_span];
-        if dimensions.iter().any(Option::is_some) || self.connector_roof.is_some() {
+        if dimensions.iter().any(Option::is_some) || self.connector_roof.is_some() || self.smooth_joins.is_some() {
             let raised = f.raised_connectors.as_mut().ok_or("Add --raised-connectors to set beam dimensions.")?;
             raised.clearance_mm = self.connector_clearance.unwrap_or(raised.clearance_mm);
             raised.beam_mm = self.beam_thickness.unwrap_or(raised.beam_mm);
             raised.warn_mm = self.warn_span.unwrap_or(raised.warn_mm);
+            raised.smooth_joins = self.smooth_joins.unwrap_or(raised.smooth_joins);
             if let Some(roof) = self.connector_roof {
                 raised.roof = match roof {
                     ConnectorRoof::Flat => RoofProfile::Flat,
@@ -520,6 +524,10 @@ pub(crate) fn bridges_json(plate: &Plate, edits: &[SupportEdit]) -> Value {
                     "beam_mm": raised.beam_mm,
                     "roof": raised.roof,
                 });
+            }
+            if let Some(gap) = bridge.gap_mm {
+                entry["gap_mm"] = json!(gap);
+                entry["foot_flares_mm"] = json!(bridge.foot_flares_mm.unwrap_or([0.0; 2]));
             }
             entry
         })

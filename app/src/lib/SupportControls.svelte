@@ -93,6 +93,17 @@
         {words.normalRoof}
       </label>
       {#if !bench.settings.normalRoof}<p class="note">{words.legacyRoofNote}</p>{/if}
+      <label class="connector-option">
+        <input
+          type="checkbox"
+          checked={bench.settings.smoothJoins}
+          onchange={(event) => {
+            bench.change('smoothJoins', event.currentTarget.checked);
+          }}
+        />
+        {words.smoothJoins}
+      </label>
+      {#if !bench.settings.smoothJoins}<p class="note">{words.legacyJoinsNote}</p>{/if}
     </details>
     <label class="connector-option">
       <input
