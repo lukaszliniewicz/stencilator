@@ -7,6 +7,8 @@
 //! asked of the plate through the `check` function the caller passes in, which rebuilds the
 //! plate from the edits made so far.
 
+use std::collections::BTreeSet;
+
 use super::supports::STEP;
 use super::{
     Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
@@ -81,6 +83,16 @@ pub enum BridgeChange<'a> {
     Restore,
 }
 
+impl<'a> BridgeChange<'a> {
+    /// The existing support this change acts on, if any.
+    fn support(&self) -> Option<&'a SupportDrawing> {
+        match *self {
+            Self::Remove(support) | Self::Move(support, _) | Self::Resize(support, _) => Some(support),
+            Self::Add(_) | Self::Restore => None,
+        }
+    }
+}
+
 /// Which plate's supports are being edited, and what they follow by default.
 #[derive(Debug, Clone, Copy)]
 pub struct BridgeScope {
@@ -105,7 +117,8 @@ pub enum BridgeRefusal {
     TooMany,
     /// Only raised connectors have dimensions.
     NotRaised,
-    /// An earlier change already replaced the saved edit this one refers to.
+    /// An earlier change already changed this support, or replaced the saved edit it refers
+    /// to.
     Stale,
     /// The plate rejected the proposal, in the engine's words.
     Invalid(String),
@@ -113,7 +126,8 @@ pub enum BridgeRefusal {
 
 /// The saved edits after `changes`, applied in order, or the position of the first change
 /// that cannot be made and why. Nothing is half done: the edits come back only if every
-/// change succeeded.
+/// change succeeded. Each support can be changed once, since the drawings show the plate as
+/// it was before any of the changes.
 ///
 /// `check` is asked, before each move, addition or resize, whether the plate built from
 /// the edits so far can take the support: with the edits, the new ends, the position of the
@@ -134,7 +148,11 @@ where
     // Positions in the original list stay valid while edits are removed: a removed edit
     // leaves an empty slot, and the list the plate sees skips the empty slots.
     let mut slots: Vec<Option<SupportEdit>> = edits.iter().copied().map(Some).collect();
+    let mut touched = BTreeSet::new();
     for (index, change) in changes.iter().enumerate() {
+        if change.support().is_some_and(|support| !touched.insert((support.edit, support.ends))) {
+            return Err((index, BridgeRefusal::Stale));
+        }
         apply(&mut slots, scope, change, &mut check).map_err(|refusal| (index, refusal))?;
     }
     Ok(slots.into_iter().flatten().collect())
@@ -409,6 +427,30 @@ mod tests {
         // A support whose saved edit an earlier change replaced is stale.
         let refused =
             apply_bridge_changes(&edits, &scope(), &[BridgeChange::Restore, BridgeChange::Remove(&first)], accept);
+        assert_eq!(refused, Err((1, BridgeRefusal::Stale)));
+    }
+
+    #[test]
+    fn a_support_is_changed_once_per_call() {
+        // A second change would start from where the support was before the first: a moved
+        // addition would go back, and a suggestion would gain a second saved edit.
+        let mut wide = RaisedDimensions::of(RaisedSettings::default());
+        wide.width_mm = 2.0;
+        let added = drawing(A, Some(0));
+        let refused = apply_bridge_changes(
+            &[edit(None, Some(A))],
+            &scope(),
+            &[BridgeChange::Move(&added, B), BridgeChange::Resize(&added, wide)],
+            accept,
+        );
+        assert_eq!(refused, Err((1, BridgeRefusal::Stale)));
+        let suggested = drawing(B, None);
+        let refused = apply_bridge_changes(
+            &[],
+            &scope(),
+            &[BridgeChange::Move(&suggested, A), BridgeChange::Resize(&suggested, wide)],
+            accept,
+        );
         assert_eq!(refused, Err((1, BridgeRefusal::Stale)));
     }
 

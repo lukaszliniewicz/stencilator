@@ -327,6 +327,13 @@ async fn a_placement_the_plate_cannot_take_says_why_and_writes_nothing() {
         assert_eq!(bridges(&result["report"]).len(), 3);
         assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
 
+        // A mistake later in the request does not hide an earlier change that fails.
+        let changes = json!([{"move": 1, "ends_mm": [[20.0, 10.0], [20.0, 12.0]]}, {"remove": 9}]);
+        let result = client.call("edit_bridges", json!({"design": letter(), "plate": 1, "changes": changes})).await;
+        let reported = result["structuredContent"]["changes"].as_array().unwrap();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert_eq!(reported[0]["issue"], "span");
+
         // Mistakes in the request are changes that fail, too; nothing is written.
         for (change, mentions) in [
             (json!({"remove": 9}), "no bridge 9"),

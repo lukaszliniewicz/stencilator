@@ -387,6 +387,11 @@ fn tool_result(result: Result<Reply, String>) -> CallToolResult {
 }
 
 fn compact(mut report: Value) -> Value {
+    // An edit's reply carries the edited design's report inside it.
+    if let Some(inner) = report.get_mut("report").filter(|inner| inner.is_object()) {
+        *inner = compact(inner.take());
+        return report;
+    }
     // Complex art can put thousands of feature locations in the report. The full
     // report is available as a file; keep the tool result small enough to read.
     // Bridges are what a later edit refers to, so they stay however long they are.

@@ -24,7 +24,7 @@ use stencilator_core::project::{Colour, Project};
 
 use super::design::Design;
 use super::workspace::{MAX_INPUT_BYTES, Workspace};
-use super::{Reply, active};
+use super::{Reply, active, compact};
 use crate::freeform::{self, bridges_json};
 use crate::hex;
 use crate::sources::label_font;
@@ -288,111 +288,112 @@ fn ends_um(ends: [[f64; 2]; 2], size: (i32, i32)) -> Result<Ends, Failure> {
 type Plan<'a> = (Vec<BridgeChange<'a>>, Vec<Option<usize>>);
 
 /// The requested changes as the engine's, with each bridge number resolved against the
-/// bridges as they were. The ids come back in step, for explaining a stale number.
+/// bridges as they were, up to the first change that cannot be read, which comes back with
+/// its position and why. The ids come back in step, for explaining a stale number.
 fn plan<'a>(
     requested: &[Change],
     drawings: &'a [SupportDrawing],
     size: (i32, i32),
-) -> Result<Plan<'a>, (usize, Failure)> {
+) -> (Plan<'a>, Option<(usize, Failure)>) {
     let mut changes = Vec::with_capacity(requested.len());
     let mut ids = Vec::with_capacity(requested.len());
     let mut used = Vec::new();
     for (index, change) in requested.iter().enumerate() {
-        let one = |failure: Failure| (index, failure);
-        let actions = [
-            change.remove.is_some(),
-            change.move_to.is_some(),
-            change.add.is_some(),
-            change.resize.is_some(),
-            change.restore.is_some(),
-        ];
-        if actions.into_iter().filter(|&given| given).count() != 1 {
-            return Err(one(Failure::says(
-                "Give exactly one of remove, move, add, resize and restore in each change.",
-            )));
+        match plan_one(change, drawings, size, &mut used) {
+            Ok((planned, id)) => {
+                changes.push(planned);
+                ids.push(id);
+            }
+            Err(failure) => return ((changes, ids), Some((index, failure))),
         }
-        let dimensions = [change.width_mm, change.clearance_mm, change.beam_mm];
-        let id = change.remove.or(change.move_to).or(change.resize);
-        let resolved = id
-            .map(|id| {
-                let position = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
-                let found = position.filter(|_| used.iter().all(|&earlier| Some(earlier) != position));
-                match (position.and_then(|p| drawings.get(p)), found) {
-                    (Some(drawing), Some(position)) => {
-                        used.push(position);
-                        Ok((drawing, position + 1))
-                    }
-                    (Some(_), None) => Err(Failure::says(format!(
-                        "Bridge {id} is already changed in this request. Send one change per bridge."
-                    ))),
-                    (None, _) => Err(Failure::says(format!(
-                        "There is no bridge {id}. This plate has {} (numbered from 1).",
-                        drawings.len()
-                    ))),
-                }
-            })
-            .transpose()
-            .map_err(one)?;
-        let stray = |fields: &[(&str, bool)]| {
-            fields
-                .iter()
-                .find(|(_, given)| *given)
-                .map(|(name, _)| Failure::says(format!("{name} does not go with this change.")))
-        };
-        let has_dimensions = dimensions.iter().any(Option::is_some) || change.roof.is_some();
-        let planned = if change.remove.is_some() {
-            if let Some(failure) = stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)]) {
-                return Err(one(failure));
-            }
-            BridgeChange::Remove(resolved.map(|(drawing, _)| drawing).ok_or_else(|| one(Failure::says("No bridge.")))?)
-        } else if change.move_to.is_some() {
-            if let Some(failure) = stray(&[("A dimension", has_dimensions)]) {
-                return Err(one(failure));
-            }
-            let ends = change.ends_mm.ok_or_else(|| one(Failure::says("Move needs ends_mm.")))?;
-            let drawing = resolved.map(|(drawing, _)| drawing).ok_or_else(|| one(Failure::says("No bridge.")))?;
-            BridgeChange::Move(drawing, ends_um(ends, size).map_err(one)?)
-        } else if let Some(new) = &change.add {
-            if let Some(failure) = stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)]) {
-                return Err(one(failure));
-            }
-            BridgeChange::Add(ends_um(new.ends_mm, size).map_err(one)?)
-        } else if change.resize.is_some() {
-            if let Some(failure) = stray(&[("ends_mm", change.ends_mm.is_some())]) {
-                return Err(one(failure));
-            }
-            if !has_dimensions {
-                return Err(one(Failure::says("Resize needs width_mm, clearance_mm, beam_mm or roof.")));
-            }
-            if dimensions.iter().flatten().any(|value| !value.is_finite()) {
-                return Err(one(Failure::says("The dimensions must be numbers of millimetres.")));
-            }
-            let drawing = resolved.map(|(drawing, _)| drawing).ok_or_else(|| one(Failure::says("No bridge.")))?;
-            let Some(current) = drawing.raised else {
-                return Err(one(Failure::refusal(BridgeRefusal::NotRaised, None)));
-            };
-            BridgeChange::Resize(
-                drawing,
-                RaisedDimensions {
-                    width_mm: change.width_mm.unwrap_or(current.width_mm),
-                    clearance_mm: change.clearance_mm.unwrap_or(current.clearance_mm),
-                    beam_mm: change.beam_mm.unwrap_or(current.beam_mm),
-                    roof: change.roof.map_or(current.roof, RoofProfile::from),
-                },
-            )
-        } else {
-            if change.restore != Some(true) {
-                return Err(one(Failure::says("Use \"restore\": true, or leave it out.")));
-            }
-            if let Some(failure) = stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)]) {
-                return Err(one(failure));
-            }
-            BridgeChange::Restore
-        };
-        changes.push(planned);
-        ids.push(resolved.map(|(_, id)| id));
     }
-    Ok((changes, ids))
+    ((changes, ids), None)
+}
+
+/// One requested change as the engine's, and the number of the bridge it changes. `used`
+/// holds the positions of the bridges that earlier changes refer to.
+fn plan_one<'a>(
+    change: &Change,
+    drawings: &'a [SupportDrawing],
+    size: (i32, i32),
+    used: &mut Vec<usize>,
+) -> Result<(BridgeChange<'a>, Option<usize>), Failure> {
+    let actions = [
+        change.remove.is_some(),
+        change.move_to.is_some(),
+        change.add.is_some(),
+        change.resize.is_some(),
+        change.restore.is_some(),
+    ];
+    if actions.into_iter().filter(|&given| given).count() != 1 {
+        return Err(Failure::says("Give exactly one of remove, move, add, resize and restore in each change."));
+    }
+    let dimensions = [change.width_mm, change.clearance_mm, change.beam_mm];
+    let id = change.remove.or(change.move_to).or(change.resize);
+    let resolved = id
+        .map(|id| {
+            let position = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
+            let found = position.filter(|_| used.iter().all(|&earlier| Some(earlier) != position));
+            match (position.and_then(|p| drawings.get(p)), found) {
+                (Some(drawing), Some(position)) => {
+                    used.push(position);
+                    Ok((drawing, position + 1))
+                }
+                (Some(_), None) => Err(Failure::says(format!(
+                    "Bridge {id} is already changed in this request. Send one change per bridge."
+                ))),
+                (None, _) => Err(Failure::says(format!(
+                    "There is no bridge {id}. This plate has {} (numbered from 1).",
+                    drawings.len()
+                ))),
+            }
+        })
+        .transpose()?;
+    let bridge = || resolved.map(|(drawing, _)| drawing).ok_or_else(|| Failure::says("No bridge."));
+    let stray = |fields: &[(&str, bool)]| match fields.iter().find(|(_, given)| *given) {
+        Some((name, _)) => Err(Failure::says(format!("{name} does not go with this change."))),
+        None => Ok(()),
+    };
+    let has_dimensions = dimensions.iter().any(Option::is_some) || change.roof.is_some();
+    let planned = if change.remove.is_some() {
+        stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)])?;
+        BridgeChange::Remove(bridge()?)
+    } else if change.move_to.is_some() {
+        stray(&[("A dimension", has_dimensions)])?;
+        let ends = change.ends_mm.ok_or_else(|| Failure::says("Move needs ends_mm."))?;
+        BridgeChange::Move(bridge()?, ends_um(ends, size)?)
+    } else if let Some(new) = &change.add {
+        stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)])?;
+        BridgeChange::Add(ends_um(new.ends_mm, size)?)
+    } else if change.resize.is_some() {
+        stray(&[("ends_mm", change.ends_mm.is_some())])?;
+        if !has_dimensions {
+            return Err(Failure::says("Resize needs width_mm, clearance_mm, beam_mm or roof."));
+        }
+        if dimensions.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(Failure::says("The dimensions must be numbers of millimetres."));
+        }
+        let drawing = bridge()?;
+        let Some(current) = drawing.raised else {
+            return Err(Failure::refusal(BridgeRefusal::NotRaised, None));
+        };
+        BridgeChange::Resize(
+            drawing,
+            RaisedDimensions {
+                width_mm: change.width_mm.unwrap_or(current.width_mm),
+                clearance_mm: change.clearance_mm.unwrap_or(current.clearance_mm),
+                beam_mm: change.beam_mm.unwrap_or(current.beam_mm),
+                roof: change.roof.map_or(current.roof, RoofProfile::from),
+            },
+        )
+    } else {
+        if change.restore != Some(true) {
+            return Err(Failure::says("Use \"restore\": true, or leave it out."));
+        }
+        stray(&[("ends_mm", change.ends_mm.is_some()), ("A dimension", has_dimensions)])?;
+        BridgeChange::Restore
+    };
+    Ok((planned, resolved.map(|(_, id)| id)))
 }
 
 /// The plate being changed, in the design as it was given.
@@ -404,8 +405,13 @@ struct Target<'a> {
 }
 
 /// The saved edits after the changes, or which change was refused and why. Each support is
-/// tried against the plate that the edits so far would make.
-fn apply(target: &Target<'_>, changes: &[BridgeChange<'_>]) -> Result<Vec<SupportEdit>, (usize, BridgeRefusal)> {
+/// tried against the plate that the edits so far would make. `go_on` is asked before each
+/// rebuild; once it fails, so does the change being tried, with its message.
+fn apply(
+    target: &Target<'_>,
+    changes: &[BridgeChange<'_>],
+    go_on: impl Fn() -> Result<(), String>,
+) -> Result<Vec<SupportEdit>, (usize, BridgeRefusal)> {
     let saved = target.project.plate_settings().support_edits;
     let mut working = target.project.clone();
     let mut tried: Option<(Vec<SupportEdit>, Vec<Plate>)> = None;
@@ -414,6 +420,7 @@ fn apply(target: &Target<'_>, changes: &[BridgeChange<'_>]) -> Result<Vec<Suppor
             &target.built.plates
         } else {
             if tried.as_ref().is_none_or(|(edits, _)| edits != current) {
+                go_on().map_err(Error::Geometry)?;
                 working.freeform.support_edits = current.to_vec();
                 tried = Some((current.to_vec(), target.built.plates_for(&working).map_err(Error::Geometry)?));
             }
@@ -464,10 +471,14 @@ pub(super) fn edit(
         BridgeScope { paint: colour, kind, defaults: settings.raised_connectors, thickness_mm: settings.thickness_mm };
     active(context)?;
 
-    let outcome = plan(&request.changes, &drawings, size).and_then(|(changes, ids)| {
-        let target = Target { project: &project, built: &built, paint, scope };
-        apply(&target, &changes).map_err(|(index, refusal)| (index, Failure::refusal(refusal, ids[index])))
-    });
+    // The changes before one that cannot be read are still tried, so that the failure
+    // reported is the first in the request. A cancelled request stops between rebuilds
+    // and is reported as cancelled just below.
+    let ((changes, ids), unplanned) = plan(&request.changes, &drawings, size);
+    let target = Target { project: &project, built: &built, paint, scope };
+    let outcome = apply(&target, &changes, || active(context))
+        .map_err(|(index, refusal)| (index, Failure::refusal(refusal, ids[index])))
+        .and_then(|edits| unplanned.map_or(Ok(edits), Err));
     active(context)?;
 
     let (applied, outcomes, built) = match outcome {
@@ -515,7 +526,7 @@ pub(super) fn edit(
         return Ok(Reply::Report(result));
     }
     let edited = locate(&built, request.plate)?;
-    let mut blocks = vec![ContentBlock::text(result.to_string())];
+    let mut blocks = vec![ContentBlock::text(compact(result).to_string())];
     blocks.extend(
         picture(&built, edited, request.plate, &project.plate_settings().support_edits, PreviewOptions::default())?
             .into_iter()

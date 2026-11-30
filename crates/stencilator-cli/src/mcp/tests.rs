@@ -106,3 +106,21 @@ async fn cancel_export(uses_discovery: bool) {
     service.await.unwrap();
     assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
 }
+
+#[test]
+fn an_edit_reply_is_trimmed_inside_and_keeps_its_bridges() {
+    let bridges = json!([{"ends_mm": [[1.0, 2.0], [3.0, 4.0]]}]);
+    let report = json!({
+        "palette": vec![json!({"colour": "#000000"}); 20],
+        "warnings": vec![json!("x".repeat(2_000)); 20],
+        "plates": [{"paint": 0, "colour": "#000000", "problems": "x".repeat(1_000), "bridges": bridges}],
+    });
+    let reply = super::compact(json!({"applied": true, "changes": [], "report": report, "written": []}));
+    let report = &reply["report"];
+    assert_eq!(report["report_truncated"], true);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 12);
+    assert_eq!(report["warning_count"], 20);
+    assert_eq!(report["plates"], json!([{"paint": 0, "colour": "#000000", "bridges": bridges}]));
+    assert_eq!(reply["applied"], true);
+    assert!(reply.get("report_truncated").is_none(), "{reply}");
+}
