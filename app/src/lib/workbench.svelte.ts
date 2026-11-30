@@ -454,8 +454,8 @@ export class Workbench {
       this.settings.registrationClearanceMm = 0.3;
       this.settings.registrationExtraHeightMm ??= 0.6;
     } else {
-      this.settings.registrationExtraHeightMm ??= 0;
       this.change('registrationClearanceMm', null);
+      this.settings.registrationExtraHeightMm ??= 0;
     }
   };
 

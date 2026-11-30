@@ -229,6 +229,10 @@ const CONNECTOR_RANGES = {
   beamMm: [0.4, 5]
 } as const;
 
+// Match the engine's frame ranges when retaining settings for a disabled frame.
+const FRAME_RIM_MM = [4, 20] as const;
+const FRAME_EXTRA_HEIGHT_MM = [0, 3] as const;
+
 /**
  * The engine's accepted settings ranges, which a saved default must meet in every mode.
  * The interface leaves a live out-of-range entry for the engine to explain; a restored or
@@ -442,6 +446,17 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       !s.normalRoof ||
       !s.chamferFeet ||
       !s.smoothJoins);
+  const frameClearance = s.registrationClearanceMm;
+  const frameOn = frameClearance !== null;
+  const frameHeight = s.registrationExtraHeightMm;
+  // Hidden fields must not block saving. With the frame off, explicit zero remembers a
+  // flush frame; an absent height means use the browser default when first enabled.
+  const keepRim =
+    s.registrationRimMm !== DEFAULTS.registrationRimMm &&
+    (frameOn || inRange(s.registrationRimMm, FRAME_RIM_MM));
+  const keepHeight =
+    frameHeight !== null &&
+    (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -467,17 +482,9 @@ export function toProjectSettings(s: Settings): ProjectSettings {
         : {}),
       ...(s.supportKind !== 'raised' && customRaised ? { inactive_raised_connectors: raised } : {}),
       ...(s.supportEdits.length ? { support_edits: s.supportEdits } : {}),
-      ...(s.registrationClearanceMm !== null
-        ? {
-            registration_clearance_mm: entered(s.registrationClearanceMm),
-            ...(s.registrationRimMm !== DEFAULTS.registrationRimMm
-              ? { registration_rim_mm: entered(s.registrationRimMm) }
-              : {}),
-            ...(s.registrationExtraHeightMm !== null && s.registrationExtraHeightMm !== 0
-              ? { registration_extra_height_mm: entered(s.registrationExtraHeightMm) }
-              : {})
-          }
-        : {}),
+      ...(frameOn ? { registration_clearance_mm: entered(frameClearance) } : {}),
+      ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
+      ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== 'none' || s.matchRal
         ? {

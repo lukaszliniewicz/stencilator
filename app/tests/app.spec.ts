@@ -3466,6 +3466,40 @@ test('Fit in sizes only the artwork; Fit to bed follows changes to the rim, not 
   await expect(fit).toContainText('97 × 100 mm · 2.3 mm tall');
 });
 
+test('a disabled keyed frame remembers its rim and flush height after reopening', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await changeBed(page, '100', '100');
+  await openSection(settings(page), 'Artwork size');
+  await settings(page).getByRole('button', { name: 'Fit to bed', exact: true }).click();
+
+  await openSection(settings(page), 'Plate & registration');
+  const frame = settings(page).getByLabel('Use a keyed frame');
+  const rim = settings(page).getByLabel('Rim width (mm)');
+  const height = settings(page).getByLabel('Height above plate (mm)');
+  const result = (size: string) => settings(page).getByText(`Resulting size: ${size} mm`);
+  await frame.check();
+  await rim.fill('8');
+  await height.fill('0');
+  await expect(result('60.4 × 60.4')).toBeVisible();
+
+  await frame.uncheck();
+  await expect(result('80 × 80')).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await openSection(settings(page), 'Plate & registration');
+  await expect(frame).not.toBeChecked();
+  await openSection(settings(page), 'Artwork size');
+  await expect(result('80 × 80')).toBeVisible();
+  await frame.check();
+  await expect(rim).toHaveValue('8');
+  await expect(height).toHaveValue('0');
+  await expect(result('60.4 × 60.4')).toBeVisible();
+});
+
 test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {
   await page.goto('/');
   await openPicture(page);

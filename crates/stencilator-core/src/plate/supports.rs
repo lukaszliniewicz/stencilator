@@ -986,12 +986,14 @@ mod tests {
                 for beam_mm in [0.4, 1.0, 1.446, 5.0] {
                     for step in [[2 * width + 9, 0], [2 * width + 200, 0], [2 * width, 1_000], [30_000, 0]] {
                         let beam = Beam::new([[0, 0], step], width);
-                        for normal_roof in [false, true] {
+                        for (normal_roof, smooth_joins) in [(false, false), (false, true), (true, false), (true, true)]
+                        {
                             let raised = RaisedSettings {
                                 width_mm,
                                 beam_mm,
                                 roof: profile,
                                 normal_roof,
+                                smooth_joins,
                                 ..RaisedSettings::default()
                             };
                             let roof = roof(beam, raised).unwrap();

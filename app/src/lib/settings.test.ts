@@ -83,6 +83,40 @@ describe('settings', () => {
     expect(toProjectSettings(fromProjectSettings(custom))).toEqual(custom);
   });
 
+  it.each([0, 1.1])('remembers a disabled frame with %s mm extra height', (height) => {
+    const project = toProjectSettings({
+      ...defaults,
+      projectMode: 'freeform',
+      registrationRimMm: 7,
+      registrationExtraHeightMm: height
+    });
+    expect(project.freeform).not.toHaveProperty('registration_clearance_mm');
+    expect(project.freeform).toMatchObject({
+      registration_rim_mm: 7,
+      registration_extra_height_mm: height
+    });
+    const reopened = fromProjectSettings(project);
+    expect(reopened).toMatchObject({
+      registrationClearanceMm: null,
+      registrationRimMm: 7,
+      registrationExtraHeightMm: height
+    });
+    expect(toProjectSettings(reopened)).toEqual(project);
+  });
+
+  it('omits invalid hidden frame dimensions but sends visible ones for validation', () => {
+    const noFrame = {
+      ...defaults,
+      registrationRimMm: 3,
+      registrationExtraHeightMm: Number.NaN
+    };
+    expect(toProjectSettings(noFrame)).toEqual(toProjectSettings(defaults));
+    expect(toProjectSettings({ ...noFrame, registrationClearanceMm: 0.3 }).freeform).toMatchObject({
+      registration_rim_mm: 3,
+      registration_extra_height_mm: -1
+    });
+  });
+
   it('preserves old roof thickness, feet and joins when a project omits the flags', () => {
     const project = toProjectSettings({
       ...defaults,

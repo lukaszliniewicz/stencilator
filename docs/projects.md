@@ -56,8 +56,10 @@ fit the printer bed, including the outer lines.
 `freeform.registration_clearance_mm` enables a keyed frame. Optional
 `registration_rim_mm` sets its border width (4–20 mm; 5 mm by default), and
 `registration_extra_height_mm` raises the rim above the plate (0–3 mm; 0 mm when
-absent). With `"bed"` sizing, a wider rim leaves less room for artwork. The rim
-does not rescale artwork set to its own or a fixed size.
+absent). These dimensions can be retained when the frame is off; they only
+affect sizing and exports when clearance is set. With `"bed"` sizing, a wider
+rim leaves less room for artwork. The rim does not rescale artwork set to its
+own or a fixed size.
 
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.
