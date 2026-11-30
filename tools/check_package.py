@@ -14,23 +14,20 @@ from zipfile import ZipFile
 from .package_release import DOCUMENTS
 
 
-def smoke(binary: Path, version: str, workspace: Path) -> None:
-    reported = subprocess.check_output(
-        [binary, "--version"], encoding="utf-8", timeout=15
-    )
-    assert reported.strip() == f"stencilator {version}", reported
-
+def ask(
+    binary: Path, workspace: Path, method: str, params: dict[str, object]
+) -> dict[str, object]:
+    """Send one request to the MCP server and return its result."""
     request: dict[str, object] = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "tools/call",
+        "method": method,
         "params": {
             "_meta": {
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientCapabilities": {},
             },
-            "name": "check_stencil",
-            "arguments": {"design": {"source": {"kind": "text", "text": "O"}}},
+            **params,
         },
     }
     completed = subprocess.run(
@@ -44,7 +41,28 @@ def smoke(binary: Path, version: str, workspace: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     response = cast(dict[str, object], json.loads(completed.stdout))
     assert response["id"] == request["id"], response
-    result = cast(dict[str, object], response["result"])
+    return cast(dict[str, object], response["result"])
+
+
+def smoke(binary: Path, version: str, workspace: Path, tools: set[str]) -> None:
+    reported = subprocess.check_output(
+        [binary, "--version"], encoding="utf-8", timeout=15
+    )
+    assert reported.strip() == f"stencilator {version}", reported
+
+    # The bundle's manifest must name exactly the tools the server offers.
+    listed = cast(
+        list[dict[str, object]], ask(binary, workspace, "tools/list", {})["tools"]
+    )
+    assert {tool["name"] for tool in listed} == tools, listed
+
+    design = {"source": {"kind": "text", "text": "O"}}
+    result = ask(
+        binary,
+        workspace,
+        "tools/call",
+        {"name": "check_stencil", "arguments": {"design": design}},
+    )
     assert result["isError"] is False, result
     content = cast(dict[str, object], result["structuredContent"])
     assert content["mode"] == "freeform", content
@@ -88,6 +106,10 @@ def check(bundle: Path) -> None:
             workspace_config["type"] == "directory"
             and workspace_config["required"] is True
         )
+        tools = {
+            cast(str, tool["name"])
+            for tool in cast(list[dict[str, object]], manifest["tools"])
+        }
         assert archive.read(executable) == extension.read(entry)
         for document in (*DOCUMENTS, "THIRD-PARTY-LICENSES.txt"):
             assert extension.read(document) == archive.read(document) != b"", document
@@ -105,7 +127,7 @@ def check(bundle: Path) -> None:
                 binary = Path(package.extract(member, root / folder))
                 if sys.platform != "win32":
                     binary.chmod(mode)
-                smoke(binary, version, workspace)
+                smoke(binary, version, workspace, tools)
     print(f"{bundle.stem}: both checksums, archives and MCP executables passed")
 
 

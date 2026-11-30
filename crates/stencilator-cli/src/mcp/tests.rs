@@ -14,6 +14,8 @@ use tokio::sync::{Mutex, oneshot};
 
 use super::{Server, Workspace};
 
+mod bridges;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 #[tokio::test]
@@ -83,13 +85,13 @@ async fn cancel_export(uses_discovery: bool) {
     at_publish.await.unwrap();
 
     send(json!({"id": 3, "method": "tools/list", "params": {}})).await;
-    assert_eq!(reply(3).await["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(reply(3).await["tools"].as_array().unwrap().len(), 5);
 
     send(json!({"method": "notifications/cancelled", "params": {"requestId": 2}})).await;
     // The SDK processes cancellation in the transport loop before handling
     // the next request, so the second tools/list reply is our acknowledgement.
     send(json!({"id": 4, "method": "tools/list", "params": {}})).await;
-    assert_eq!(reply(4).await["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(reply(4).await["tools"].as_array().unwrap().len(), 5);
     release.send(()).unwrap();
 
     send(json!({"id": 5, "method": "tools/call", "params": {
@@ -103,4 +105,22 @@ async fn cancel_export(uses_discovery: bool) {
     assert!(replies.next_line().await.unwrap().is_none());
     service.await.unwrap();
     assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn an_edit_reply_is_trimmed_inside_and_keeps_its_bridges() {
+    let bridges = json!([{"ends_mm": [[1.0, 2.0], [3.0, 4.0]]}]);
+    let report = json!({
+        "palette": vec![json!({"colour": "#000000"}); 20],
+        "warnings": vec![json!("x".repeat(2_000)); 20],
+        "plates": [{"paint": 0, "colour": "#000000", "problems": "x".repeat(1_000), "bridges": bridges}],
+    });
+    let reply = super::compact(json!({"applied": true, "changes": [], "report": report, "written": []}));
+    let report = &reply["report"];
+    assert_eq!(report["report_truncated"], true);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 12);
+    assert_eq!(report["warning_count"], 20);
+    assert_eq!(report["plates"], json!([{"paint": 0, "colour": "#000000", "bridges": bridges}]));
+    assert_eq!(reply["applied"], true);
+    assert!(reply.get("report_truncated").is_none(), "{reply}");
 }

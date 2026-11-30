@@ -112,10 +112,15 @@ impl Session {
         self.request("tools/call", &json!({"name": name, "arguments": arguments}))
     }
 
+    /// The full report. The command line's has no bridge lists, so they are left out here.
     fn check(&mut self, design: &Value) -> Value {
-        let result = self.call("check_stencil", &json!({"design": design}));
+        let result = self.call("check_stencil", &json!({"design": design, "detail": "full"}));
         assert_eq!(result["isError"], false, "{result}");
-        result["structuredContent"].clone()
+        let mut report = result["structuredContent"].clone();
+        for plate in report.get_mut("plates").and_then(Value::as_array_mut).into_iter().flatten() {
+            plate.as_object_mut().unwrap().remove("bridges");
+        }
+        report
     }
 
     fn export(&mut self, design: &Value, path: &str) -> Value {
@@ -179,7 +184,7 @@ fn discovers_and_calls_a_tool_without_a_legacy_handshake() {
     assert!(list["ttlMs"].is_number());
     assert_eq!(list["cacheScope"], "public");
     let names: Vec<_> = list["tools"].as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
-    assert_eq!(names, ["check_stencil", "export_stencil"]);
+    assert_eq!(names, ["check_stencil", "describe_settings", "edit_bridges", "export_stencil", "preview_plate"]);
 
     let design = json!({"source": {"kind": "text", "text": "O"}});
     let check = session.call("check_stencil", &json!({"design": design}));
@@ -224,15 +229,21 @@ fn settings_are_discovered_as_a_sparse_patch_and_preserve_saved_edits() {
     let mut session = Session::start(temp.path());
     let listed = session.request("tools/list", &json!({}));
     let tool = listed["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "export_stencil").unwrap();
-    let design_schema = &tool["inputSchema"]["$defs"]["Design"];
+    let design_schema = &tool["inputSchema"]["properties"]["design"];
     assert_eq!(design_schema["required"], json!(["source"]));
-    let patch = &design_schema["properties"]["settings"];
+    let hint = &design_schema["properties"]["settings"];
+    assert_eq!(hint["additionalProperties"], true);
+    assert!(hint["description"].as_str().unwrap().contains("describe_settings"));
+    // The full list of settings is a sparse patch: left out means unchanged, and unknown is an error.
+    let patch = &session.call("describe_settings", &json!({}))["structuredContent"];
     assert!(!patch.to_string().contains(r#""default":"#));
     assert_eq!(patch["additionalProperties"], false);
     let stencils = &patch["properties"]["stencils"];
     assert_eq!(stencils["additionalProperties"], false);
     assert_eq!(stencils["properties"]["thickness_mm"]["type"], "number");
-    assert!(tool["inputSchema"]["properties"]["path"]["description"].as_str().unwrap().contains(".jpeg"));
+    assert!(tool["inputSchema"]["properties"]["path"]["description"].as_str().unwrap().contains(".jpg"));
+    let section = &session.call("describe_settings", &json!({"section": "stencils"}))["structuredContent"];
+    assert_eq!(section["schema"], *stencils);
 
     let edits = json!([{"paint": "#1d2f5c", "kind": "raised", "original": [[1000, 2000], [3000, 4000]]}]);
     let order = json!(["#ef7d2d", "#1d2f5c"]);
@@ -273,7 +284,8 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
     let tool = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap();
     assert_eq!(tool("check_stencil")["annotations"]["readOnlyHint"], true);
     assert_eq!(tool("export_stencil")["annotations"]["destructiveHint"], false);
-    assert!(tool("check_stencil")["inputSchema"].to_string().contains("chamfer_mm"));
+    let described = session.call("describe_settings", &json!({}));
+    assert!(described["structuredContent"].to_string().contains("chamfer_mm"));
 
     let design = json!({
         "source": {"kind": "text", "text": "O", "font_mm": 16},

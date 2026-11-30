@@ -13,7 +13,7 @@ use crate::project::Colour;
 
 /// Maximum number of manually edited supports in a project.
 pub const MAX_SUPPORT_EDITS: usize = 512;
-const STEP: i32 = 200;
+pub(super) const STEP: i32 = 200;
 const SHORT_SPAN: i32 = 30_000;
 const MAX_REACH: i32 = 8_000;
 

@@ -10,8 +10,8 @@ use stencilator_core::colour::Rgb;
 use stencilator_core::drawing::{parse_svg, text_drawing};
 use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
-    Mark, Plate, PlateReport, RaisedSettings, RoofProfile, Spot, SupportKind, build_plates, check_plate, plate_files,
-    plates_3mf, registration_frame, reports_json,
+    Mark, Plate, PlateProblems, PlateReport, RaisedSettings, RoofProfile, Spot, SupportEdit, SupportKind, build_plates,
+    inspect_plate, plate_files, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
 use stencilator_core::registration::{Frame, FrameReport};
@@ -381,28 +381,46 @@ pub(crate) struct Built {
     map: LabelMap,
     skip: Vec<Rgb>,
     pub(crate) plates: Vec<Plate>,
-    reports: Vec<PlateReport>,
+    pub(crate) reports: Vec<PlateReport>,
+    /// The shapes behind each plate's report, for drawing them.
+    pub(crate) problems: Vec<PlateProblems>,
     pub(crate) frame: Option<Frame>,
     frame_report: Option<FrameReport>,
 }
 
 /// Builds the plates and checks them without reading or writing any files.
 pub(crate) fn build(project: &Project) -> Result<Built, String> {
+    assemble(label(project)?.merged(&project.merges()), project)
+}
+
+fn assemble(map: LabelMap, project: &Project) -> Result<Built, String> {
     let settings = project.plate_settings();
-    let map = label(project)?.merged(&project.merges());
     let skip = project.stencil_skip();
     let plates = build_plates(&map, &settings, &skip).map_err(|e| e.to_string())?;
-    let reports = plates
+    let (reports, problems): (Vec<_>, Vec<_>) = plates
         .iter()
-        .map(|plate| check_plate(plate, &settings))
+        .map(|plate| inspect_plate(plate, &settings))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .unzip();
     let frame = registration_frame(&plates);
     let frame_report = frame.as_ref().map(|frame| frame.report(settings.bed_mm));
-    Ok(Built { map, skip, plates, reports, frame, frame_report })
+    Ok(Built { map, skip, plates, reports, problems, frame, frame_report })
 }
 
 impl Built {
+    /// The plates that the project's settings give for this artwork, unchecked: for trying
+    /// a change to the supports without tracing the artwork again.
+    pub(crate) fn plates_for(&self, project: &Project) -> Result<Vec<Plate>, String> {
+        build_plates(&self.map, &project.plate_settings(), &self.skip).map_err(|e| e.to_string())
+    }
+
+    /// The same artwork built again with the project's current settings.
+    pub(crate) fn rebuilt(self, project: &Project) -> Result<Built, String> {
+        assemble(self.map, project)
+    }
+
     pub(crate) fn report<'a>(&'a self, project: &'a Project, written: &'a [&'a Path]) -> Report<'a> {
         Report {
             project,
@@ -452,8 +470,65 @@ fn place(spot: &Spot) -> String {
     format!("x {:.1}, y {:.1}", spot.x_mm + spot.width_mm / 2.0, spot.y_mm + spot.height_mm / 2.0)
 }
 
-/// The first few places, and how many more.
-fn places(spots: &[Spot]) -> String {
+/// How much of each problem a report lists: every spot, or the count and the largest.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Detail {
+    Full,
+    Summary,
+}
+
+/// The spots, largest area first.
+fn largest_first(spots: &[Spot]) -> Vec<&Spot> {
+    let mut sorted: Vec<&Spot> = spots.iter().collect();
+    sorted.sort_by(|a, b| b.area_mm2.total_cmp(&a.area_mm2));
+    sorted
+}
+
+/// A problem's spots as a count and the largest few, which is all a summary keeps.
+fn spots_summary(spots: &[Spot]) -> Value {
+    let largest: Vec<&Spot> = largest_first(spots).into_iter().take(LISTED).collect();
+    json!({ "count": spots.len(), "largest": largest })
+}
+
+/// A plate's bridges, numbered from 1 as the web app numbers them, with where each came
+/// from. `edits` are the project's saved support edits.
+pub(crate) fn bridges_json(plate: &Plate, edits: &[SupportEdit]) -> Value {
+    let bridges: Vec<Value> = plate
+        .support_drawings()
+        .iter()
+        .enumerate()
+        .map(|(index, bridge)| {
+            let edit = bridge.edit.and_then(|i| edits.get(i));
+            let source = match (bridge.edit, edit) {
+                (None, _) => "suggested",
+                (Some(_), Some(edit)) if edit.original.is_some() => "edited",
+                _ => "added",
+            };
+            let [a, b] = bridge.ends.map(|end| end.map(|v| um(f64::from(v) / 1000.0)));
+            let mut entry = json!({ "id": index + 1, "ends_mm": [a, b], "source": source });
+            match bridge.issue {
+                None => entry["span_mm"] = json!((bridge.span_mm * 100.0).round() / 100.0),
+                Some(issue) => entry["issue"] = json!(issue.code()),
+            }
+            if let (Some(_), Some(raised)) = (edit.and_then(|edit| edit.raised), bridge.raised) {
+                entry["raised"] = json!({
+                    "width_mm": raised.width_mm,
+                    "clearance_mm": raised.clearance_mm,
+                    "beam_mm": raised.beam_mm,
+                    "roof": raised.roof,
+                });
+            }
+            entry
+        })
+        .collect();
+    Value::Array(bridges)
+}
+
+/// The first few places, and how many more; or, in a summary, the largest.
+fn places(spots: &[Spot], detail: Detail) -> String {
+    if detail == Detail::Summary {
+        return largest_first(spots).first().map_or_else(String::new, |s| format!("the largest at {}", place(s)));
+    }
     let listed: Vec<String> = spots.iter().take(LISTED).map(place).collect();
     let more = spots.len().saturating_sub(LISTED);
     let text = format!("at {}", listed.join("; "));
@@ -475,6 +550,10 @@ impl Report<'_> {
     }
 
     pub(crate) fn warnings(&self) -> Vec<String> {
+        self.warnings_with(Detail::Full)
+    }
+
+    fn warnings_with(&self, detail: Detail) -> Vec<String> {
         let settings = self.project.plate_settings();
         let mut warnings = Vec::new();
         for report in self.reports {
@@ -497,7 +576,7 @@ impl Report<'_> {
                     "{name}: {} thinner than {} mm may break, {}",
                     count(report.thin_webs.len(), "web", "webs"),
                     settings.min_web_mm,
-                    places(&report.thin_webs)
+                    places(&report.thin_webs, detail)
                 ));
             }
             if !report.narrow_openings.is_empty() {
@@ -505,7 +584,7 @@ impl Report<'_> {
                     "{name}: {} narrower than {} mm may close up in printing, {}",
                     count(report.narrow_openings.len(), "opening", "openings"),
                     settings.min_opening_mm,
-                    places(&report.narrow_openings)
+                    places(&report.narrow_openings, detail)
                 ));
             }
             let mut traced_mm2 = report.opening_mm2;
@@ -516,12 +595,12 @@ impl Report<'_> {
                     warnings.push(format!(
                         "{name}: {} only one flat bridge towards the rim, {}",
                         count(single.len(), "island has", "islands have"),
-                        places(single)
+                        places(single, detail)
                     ));
                 }
             }
             traced_mm2 = report.traced_mm2.unwrap_or(traced_mm2);
-            warnings.extend(Self::shaping_warnings(report, &name));
+            warnings.extend(Self::shaping_warnings(report, &name, detail));
             if report.paint_mm2 > 0.0 && traced_mm2 < TRACED_ENOUGH * report.paint_mm2 {
                 warnings.push(format!(
                     "{name}: only {:.0} % of the paint's area could be traced; detail finer than the {} mm cells is lost",
@@ -574,7 +653,7 @@ impl Report<'_> {
         warnings
     }
 
-    fn shaping_warnings(report: &PlateReport, name: &str) -> Vec<String> {
+    fn shaping_warnings(report: &PlateReport, name: &str, detail: Detail) -> Vec<String> {
         let mut warnings = Vec::new();
         if let Some(raised) = &report.raised_connectors {
             let single = &raised.single_support_islands;
@@ -582,7 +661,7 @@ impl Report<'_> {
                 warnings.push(format!(
                     "{name}: {} only one raised support towards the rim, {}",
                     count(single.len(), "island has", "islands have"),
-                    places(single),
+                    places(single, detail),
                 ));
             }
             if raised.long_spans > 0 {
@@ -626,7 +705,24 @@ impl Report<'_> {
         self.plates.iter().find(|p| p.paint == paint).map(Plate::file_name)
     }
 
+    /// The whole report, as the command line prints it with `--json`. The browser build
+    /// makes the same plate reports, so this one has no bridge lists.
     pub(crate) fn json(&self, warnings: &[String]) -> Value {
+        self.document(warnings, Detail::Full, false)
+    }
+
+    /// The whole report, with each plate that has supports listing them as `bridges`.
+    pub(crate) fn json_with_bridges(&self, warnings: &[String]) -> Value {
+        self.document(warnings, Detail::Full, true)
+    }
+
+    /// The report with each problem as a count and its largest spots, and one warning per
+    /// plate and kind of problem. Plates that have supports list them as `bridges`.
+    pub(crate) fn summary_json(&self) -> Value {
+        self.document(&self.warnings_with(Detail::Summary), Detail::Summary, true)
+    }
+
+    fn document(&self, warnings: &[String], detail: Detail, bridges: bool) -> Value {
         let map = self.map;
         let palette: Vec<Value> = map
             .palette
@@ -646,7 +742,7 @@ impl Report<'_> {
             "cell_mm": f64::from(map.cell_um) / 1000.0,
             "thickness_mm": self.project.stencils.thickness_mm,
             "palette": palette,
-            "plates": reports_json(self.plates, self.reports),
+            "plates": self.plates_json(detail, bridges),
             "written": self.written.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             "warnings": warnings,
         });
@@ -654,6 +750,34 @@ impl Report<'_> {
             report["frame"] = json!(frame);
         }
         report
+    }
+
+    fn plates_json(&self, detail: Detail, bridges: bool) -> Value {
+        let mut plates = reports_json(self.plates, self.reports);
+        let settings = self.project.plate_settings();
+        let supported = bridges && (settings.bridge_width_mm.is_some() || settings.raised_connectors.is_some());
+        let entries = plates.as_array_mut().into_iter().flatten();
+        for ((entry, plate), report) in entries.zip(self.plates).zip(self.reports) {
+            if supported {
+                entry["bridges"] = bridges_json(plate, &settings.support_edits);
+            }
+            if detail == Detail::Summary {
+                if let Some(entry) = entry.as_object_mut() {
+                    entry.remove("stencil");
+                }
+                entry["islands"] = spots_summary(&report.islands);
+                entry["thin_webs"] = spots_summary(&report.thin_webs);
+                entry["narrow_openings"] = spots_summary(&report.narrow_openings);
+                if let Some(flat) = &report.flat_bridges {
+                    entry["flat_bridges"]["single_bridge_islands"] = spots_summary(&flat.single_bridge_islands);
+                }
+                if let Some(raised) = &report.raised_connectors {
+                    entry["raised_connectors"]["single_support_islands"] =
+                        spots_summary(&raised.single_support_islands);
+                }
+            }
+        }
+        plates
     }
 
     fn print(&self) {
