@@ -75,7 +75,7 @@
           <div class="about">
             <strong>{text.registration.heading}</strong>
             <p class="note">
-              {words.partSize(frame.width_mm, frame.height_mm, thickness)}
+              {words.partSize(frame.width_mm, frame.height_mm, frame.thickness_mm ?? thickness)}
               {#if bench.current && bench.valid}
                 · {text.bed.fit[frame.bed_fit]}{/if}
             </p>

@@ -298,7 +298,9 @@ export function createHandlers(
       f.cell_mm,
       f.min_patch_mm2,
       stencils.merges,
-      f.size === 'bed' ? [stencils.bed_mm, f.margin_mm, f.registration_clearance_mm] : null
+      f.size === 'bed'
+        ? [stencils.bed_mm, f.margin_mm, f.registration_clearance_mm, f.registration_rim_mm]
+        : null
     ]);
     if (w.labelled?.key !== key) {
       const labels = artwork.labels(w.project);

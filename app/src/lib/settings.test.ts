@@ -48,6 +48,8 @@ describe('settings', () => {
       warnSpanMm: 40,
       supportEdits: [],
       registrationClearanceMm: null,
+      registrationRimMm: 5,
+      registrationExtraHeightMm: null,
       paintOrder: [],
       mark: 'none',
       chamferMm: 0,
@@ -60,6 +62,25 @@ describe('settings', () => {
       skipped: [],
       stencilCanvasColour: false
     });
+  });
+
+  it('keeps an older frame flush and round-trips custom frame dimensions', () => {
+    const legacy = toProjectSettings({ ...defaults, registrationClearanceMm: 0.3 });
+    expect(legacy.freeform).not.toHaveProperty('registration_extra_height_mm');
+    expect(legacy.freeform).not.toHaveProperty('registration_rim_mm');
+    expect(toProjectSettings(fromProjectSettings(legacy))).toEqual(legacy);
+
+    const custom = toProjectSettings({
+      ...defaults,
+      registrationClearanceMm: 0.3,
+      registrationRimMm: 7,
+      registrationExtraHeightMm: 0.6
+    });
+    expect(custom.freeform).toMatchObject({
+      registration_rim_mm: 7,
+      registration_extra_height_mm: 0.6
+    });
+    expect(toProjectSettings(fromProjectSettings(custom))).toEqual(custom);
   });
 
   it('preserves old roof thickness, feet and joins when a project omits the flags', () => {

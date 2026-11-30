@@ -53,6 +53,12 @@ room for the margins and, if enabled, the entire registration frame.
 `tiles.sizing: "bed"` preserves the artwork’s pixel grid and sizes the tiles to
 fit the printer bed, including the outer lines.
 
+`freeform.registration_clearance_mm` enables a keyed frame. Optional
+`registration_rim_mm` sets its border width (4–20 mm; 5 mm by default), and
+`registration_extra_height_mm` raises the rim above the plate (0–3 mm; 0 mm when
+absent). With `"bed"` sizing, a wider rim leaves less room for artwork. The rim
+does not rescale artwork set to its own or a fixed size.
+
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.
 `freeform.paint_order` puts the listed paints first. Manual support edits are
@@ -89,6 +95,7 @@ project's raised connector settings. The CLI sets the project roof with
 | 5      | Triangular or teardrop roofs, or dimensions set for individual raised connectors                |
 | 6      | Fit-to-bed sizing, chamfered connector feet or thickness measured across the roof slope          |
 | 7      | Continuous foot bevels and flush sloped-roof shoulders                                             |
+| 8      | Custom registration frame rim width or height                                                   |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

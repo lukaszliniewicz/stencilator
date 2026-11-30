@@ -412,7 +412,7 @@ fn assemble(map: LabelMap, project: &Project) -> Result<Built, String> {
         .into_iter()
         .unzip();
     let frame = registration_frame(&plates);
-    let frame_report = frame.as_ref().map(|frame| frame.report(settings.bed_mm));
+    let frame_report = frame.as_ref().map(|frame| frame.report(settings.bed_mm, settings.thickness_mm));
     Ok(Built { map, skip, plates, reports, problems, frame, frame_report })
 }
 

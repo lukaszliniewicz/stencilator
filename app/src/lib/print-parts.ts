@@ -34,7 +34,7 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
         name: text.registration.heading,
         width: frame.width_mm,
         depth: frame.height_mm,
-        height: build.thicknessMm,
+        height: frame.thickness_mm ?? build.thicknessMm,
         fit: frame.bed_fit
       });
     }

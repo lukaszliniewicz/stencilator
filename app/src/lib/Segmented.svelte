@@ -1,9 +1,11 @@
 <script lang="ts" generics="T extends string">
+  import type { Snippet } from 'svelte';
   // A row of buttons of which exactly one is pressed.
   interface Option {
     value: T;
     label: string;
     disabled?: boolean;
+    description?: string;
   }
 
   interface Props {
@@ -14,22 +16,32 @@
     /** Share the width equally, as in the settings panel. */
     stretch?: boolean;
     wrap?: boolean;
+    content?: Snippet<[T, string]>;
   }
 
-  let { label, options, value, onpick, stretch = false, wrap = false }: Props = $props();
+  let { label, options, value, onpick, stretch = false, wrap = false, content }: Props = $props();
 </script>
 
-<div class="segmented" class:stretch class:wrap role="group" aria-label={label}>
+<div
+  class="segmented"
+  class:stretch
+  class:wrap
+  class:icons={!!content}
+  role="group"
+  aria-label={label}
+>
   {#each options as option (option.value)}
     <button
       type="button"
       aria-pressed={option.value === value}
+      aria-label={content ? option.label : undefined}
+      title={option.description}
       disabled={option.disabled ?? false}
       onclick={() => {
         onpick(option.value);
       }}
     >
-      {option.label}
+      {#if content}{@render content(option.value, option.label)}{:else}{option.label}{/if}
     </button>
   {/each}
 </div>
@@ -67,6 +79,22 @@
     flex: 1;
     min-height: 36px;
     padding: 0 6px;
+  }
+
+  .icons button {
+    display: inline-grid;
+    place-items: center;
+    min-width: 0;
+  }
+
+  .icons button:first-child {
+    flex: 0 0 auto;
+  }
+
+  @media (pointer: coarse) {
+    .icons button {
+      min-height: 44px;
+    }
   }
 
   button + button {

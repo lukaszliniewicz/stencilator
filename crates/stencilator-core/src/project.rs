@@ -10,7 +10,7 @@
 //! connectors, support edits, custom dimensions for disabled supports, paint order
 //! and finishing need format 4. Shaped roofs and per-connector dimensions need
 //! format 5. Bed sizing, chamfered feet and normal roof thickness need format 6;
-//! continuous bevels and flush shoulders need format 7.
+//! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -32,10 +32,11 @@ use crate::colour::Rgb;
 use crate::geometry::{UM_PER_MM, um};
 use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
+use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = SMOOTH_JOINS_FORMAT;
+pub const FORMAT: u32 = FRAME_DIMENSIONS_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -45,6 +46,7 @@ const SHAPING_FORMAT: u32 = 4;
 const CONNECTOR_FORMAT: u32 = 5;
 const BED_SIZING_FORMAT: u32 = 6;
 const SMOOTH_JOINS_FORMAT: u32 = 7;
+const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -338,6 +340,12 @@ pub struct Freeform {
     /// Gap at each edge of the registration frame in millimetres, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_clearance_mm: Option<f64>,
+    /// Width of the rim around the keyed plate, in millimetres (default 5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_rim_mm: Option<f64>,
+    /// Height above the plain plate, in millimetres (default 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_extra_height_mm: Option<f64>,
     /// Trial raised connectors, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_connectors: Option<RaisedSettings>,
@@ -370,6 +378,8 @@ impl Default for Freeform {
             min_opening_mm: plates.min_opening_mm,
             bridge_width_mm: plates.bridge_width_mm,
             registration_clearance_mm: plates.registration_clearance_mm,
+            registration_rim_mm: plates.registration_rim_mm,
+            registration_extra_height_mm: plates.registration_extra_height_mm,
             raised_connectors: plates.raised_connectors,
             inactive_bridge_width_mm: None,
             inactive_raised_connectors: None,
@@ -545,12 +555,13 @@ impl Project {
 
     fn artwork_bed_size(&self) -> Size {
         let f = &self.freeform;
-        // This accessor can be called before validation. Only convert a usable gap;
+        // This accessor can be called before validation. Only convert usable dimensions;
         // the plate settings still report any invalid value.
+        let rim = f.registration_rim_mm.filter(|width| FRAME_RIM_MM.contains(width)).unwrap_or(DEFAULT_RIM_MM);
         let (x, y) = f
             .registration_clearance_mm
             .filter(|gap| FRAME_CLEARANCE_MM.contains(gap))
-            .map_or((0, 0), |gap| crate::registration::frame_allowance_um(um(gap)));
+            .map_or((0, 0), |gap| frame_allowance_um(um(gap), um(rim)));
         // Snap the available artwork area down to complete cells before grid() rounds
         // its result. This also keeps an exact bed fit after exporting in micrometres.
         let cell = f64::from(um(f.cell_mm).max(1));
@@ -588,6 +599,8 @@ impl Project {
             bed_mm: (self.stencils.bed_mm[0], self.stencils.bed_mm[1]),
             bridge_width_mm: f.bridge_width_mm,
             registration_clearance_mm: f.registration_clearance_mm,
+            registration_rim_mm: f.registration_rim_mm,
+            registration_extra_height_mm: f.registration_extra_height_mm,
             raised_connectors: f.raised_connectors,
             support_edits: f.support_edits.clone(),
             paint_order: f.paint_order.iter().map(|colour| colour.0).collect(),
@@ -604,6 +617,8 @@ impl Project {
         self.freeform.min_opening_mm = settings.min_opening_mm;
         self.freeform.bridge_width_mm = settings.bridge_width_mm;
         self.freeform.registration_clearance_mm = settings.registration_clearance_mm;
+        self.freeform.registration_rim_mm = settings.registration_rim_mm;
+        self.freeform.registration_extra_height_mm = settings.registration_extra_height_mm;
         self.freeform.raised_connectors = settings.raised_connectors;
         self.freeform.support_edits.clone_from(&settings.support_edits);
         self.freeform.paint_order = settings.paint_order.iter().copied().map(Colour).collect();
@@ -703,7 +718,7 @@ impl Project {
             let Size::Within(w, h) = artwork.size else { unreachable!() };
             if w < 1.0 || h < 1.0 {
                 return Err(Error::Settings(
-                    "There is no room for artwork inside the margins and frame. Reduce the margin, remove the frame or use a larger bed.".to_owned(),
+                    "There is no room for artwork inside the margins and frame. Try a smaller margin or rim, remove the frame or use a larger bed.".to_owned(),
                 ));
             }
         }
@@ -757,7 +772,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if raised.into_iter().flatten().any(|r| r.smooth_joins) {
+        if freeform.registration_rim_mm.is_some() || freeform.registration_extra_height_mm.is_some() {
+            (FRAME_DIMENSIONS_FORMAT, "adjustable registration frame dimensions")
+        } else if raised.into_iter().flatten().any(|r| r.smooth_joins) {
             (SMOOTH_JOINS_FORMAT, "smooth raised connector joins")
         } else if self.tiles.sizing == TileSizing::Bed
             || freeform.size == ArtworkSize::Bed
@@ -1032,8 +1049,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 8}"#),
-            "This project was saved by a newer version of Stencilator (format 8); this one opens up to format 7. \
+            message(r#"{"stencilator": 9}"#),
+            "This project was saved by a newer version of Stencilator (format 9); this one opens up to format 8. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1203,6 +1220,31 @@ mod tests {
         assert_eq!(bed_fit(size, opened.stencils.bed_mm.into()), BedFit::AsDrawn);
         assert!(size.1 > 55.0 && size.1 <= 55.25, "{size:?}");
 
+        project.freeform.registration_rim_mm = Some(8.0);
+        project.freeform.registration_extra_height_mm = Some(0.6);
+        let bytes = project.to_json();
+        let reopened = read_project(&bytes).unwrap();
+        assert_eq!(reopened.stencilator, 8);
+        assert_eq!(reopened.to_json(), bytes);
+        let mut old_stamp: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        old_stamp["stencilator"] = 7.into();
+        assert!(
+            read_project(&serde_json::to_vec(&old_stamp).unwrap())
+                .unwrap_err()
+                .to_string()
+                .ends_with("needs format 8.")
+        );
+        let smaller = label_drawing(&drawing, &reopened.artwork_settings()).unwrap();
+        assert_eq!(artwork.width_mm() - smaller.width_mm(), 6.0);
+        let plates = build_plates(&smaller, &reopened.plate_settings(), &[]).unwrap();
+        assert_eq!(registration_frame(&plates).unwrap().size_um, frame.size_um);
+
+        project.freeform.registration_rim_mm = Some(3.0);
+        assert!(project.check().unwrap_err().to_string().contains("rim width"));
+        project.freeform.registration_rim_mm = Some(8.0);
+        project.freeform.registration_extra_height_mm = Some(3.1);
+        assert!(project.check().unwrap_err().to_string().contains("extra height"));
+        project.freeform.registration_extra_height_mm = Some(0.6);
         project.freeform.margin_mm = 30.0;
         assert!(project.check().unwrap_err().to_string().contains("no room for artwork"));
     }

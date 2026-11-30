@@ -234,6 +234,18 @@ const freeform = [
     args: [badge, "--fit-to-bed", "--bed", "81.33x70.49", "--registration=0.35", "--margin", "4"],
   },
   {
+    name: "bed-fitted badge with custom frame dimensions",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: {
+      freeform: {
+        size: "bed", registration_clearance_mm: 0.35, registration_rim_mm: 7.5,
+        registration_extra_height_mm: 0.6, margin_mm: 4,
+      },
+      stencils: { bed_mm: [81.33, 70.49] },
+    },
+    fromProject: true,
+  },
+  {
     name: "badge in reverse coat order",
     project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
     settings: {

@@ -50,6 +50,8 @@ export interface Settings {
   smoothJoins: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
+  registrationRimMm: number;
+  registrationExtraHeightMm: number | null;
   paintOrder: string[];
   mark: Mark;
   chamferMm: number;
@@ -99,6 +101,8 @@ const DEFAULTS: Readonly<Settings> = {
   smoothJoins: true,
   supportEdits: [],
   registrationClearanceMm: null,
+  registrationRimMm: 5,
+  registrationExtraHeightMm: null,
   paintOrder: [],
   mark: 'none',
   chamferMm: 0,
@@ -196,6 +200,8 @@ export function sanitise(value: unknown): Settings {
     smoothJoins: stored.smoothJoins !== false,
     supportEdits: [],
     registrationClearanceMm: null,
+    registrationRimMm: DEFAULTS.registrationRimMm,
+    registrationExtraHeightMm: null,
     paintOrder: [],
     mark: stored.mark === 'number' || stored.mark === 'ral' ? stored.mark : 'none',
     chamferMm: number('chamferMm'),
@@ -462,7 +468,15 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(s.supportKind !== 'raised' && customRaised ? { inactive_raised_connectors: raised } : {}),
       ...(s.supportEdits.length ? { support_edits: s.supportEdits } : {}),
       ...(s.registrationClearanceMm !== null
-        ? { registration_clearance_mm: entered(s.registrationClearanceMm) }
+        ? {
+            registration_clearance_mm: entered(s.registrationClearanceMm),
+            ...(s.registrationRimMm !== DEFAULTS.registrationRimMm
+              ? { registration_rim_mm: entered(s.registrationRimMm) }
+              : {}),
+            ...(s.registrationExtraHeightMm !== null && s.registrationExtraHeightMm !== 0
+              ? { registration_extra_height_mm: entered(s.registrationExtraHeightMm) }
+              : {})
+          }
         : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== 'none' || s.matchRal
@@ -522,6 +536,8 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
+    registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
+    registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
     paintOrder: f.paint_order ?? [],
     mark: f.finish?.mark ?? DEFAULTS.mark,
     chamferMm: f.finish?.chamfer_mm ?? DEFAULTS.chamferMm,

@@ -15,7 +15,8 @@
   const kind = $derived(bench.supportKind);
   const raised = $derived(kind === 'raised');
   const plate = $derived(bench.selectedPlate);
-  const supports = $derived(bench.drawing?.supports ?? []);
+  const list = $derived(bench.supportListDrawing);
+  const supports = $derived(list?.supports ?? []);
   const editing = $derived(!!bench.supportDraft || bench.checkingSupport);
   const hasEdits = $derived(
     bench.settings.supportEdits.some((edit) => edit.paint === plate?.colour && edit.kind === kind)
@@ -133,12 +134,12 @@
       <h3 class="label">{words.onPlate(plate.paint)}</h3>
       {#if supports.length}
         <ul class="quiet-scroll">
-          {#each supports as support, i (support)}
+          {#each supports as support, i (i)}
             <li>
               <button
                 type="button"
                 class="support"
-                disabled={!bench.ready || editing}
+                disabled={!bench.ready || !bench.drawing || editing}
                 aria-haspopup="dialog"
                 onclick={() => {
                   bench.selectSupport(support);
@@ -159,7 +160,7 @@
             </li>
           {/each}
         </ul>
-      {:else if bench.drawing}
+      {:else if list}
         <p class="note">{words.none}</p>
       {/if}
       <div class="button-row">

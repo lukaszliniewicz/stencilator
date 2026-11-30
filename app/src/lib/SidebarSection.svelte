@@ -24,7 +24,7 @@
 
 <section aria-labelledby={id}>
   <div class="heading">
-    <h3 class="label">
+    <h3>
       <button
         type="button"
         {id}
@@ -80,6 +80,9 @@
 
   h3 {
     min-width: 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 650;
   }
 
   h3 button {
@@ -93,8 +96,6 @@
     font: inherit;
     color: inherit;
     text-align: start;
-    text-transform: inherit;
-    letter-spacing: inherit;
   }
 
   h3 button:hover,
@@ -110,6 +111,7 @@
 
   h3 button[aria-expanded='true'] svg {
     transform: rotate(90deg);
+    color: var(--tint-text);
   }
 
   .help {

@@ -22,7 +22,8 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    no stencil, such as the colour of the surface itself.
 3. **Check the print bed.** Use **Change bed…** to pick a printer profile or
    enter the usable width and depth from your slicer. Check which parts need
-   a quarter-turn. Switch between **3D** and **Top** to inspect the plate.
+   a quarter-turn. Use the view widget in the canvas to switch between **3D** and
+   **Top** and inspect the plate.
    Free-form plates also mark loose pieces, thin webs and narrow openings.
 4. **Open Export.** Tiles gives you a chart and an STL for each paint. Print
    the PDF chart at actual size (100%). Free-form gives you a 3MF with the
@@ -50,12 +51,14 @@ font, which has bridges drawn into the letters.
 
 ### Line up the colours
 
-Under **Plate & registration**, enable **Use a keyed frame** to make a frame
-that each plate fits into the same way round. Keep the frame still on the work
-and seat each plate against the same corner. The frame comes with the plates in
-the 3MF or STL ZIP.
+Choose **Add keyed frame** from the plus button on the print bed, or enable it
+under **Plate & registration**. The key seats each plate the same way round.
+Adjust the rim width or its height above the plate there. With **Fit to bed**,
+a wider rim makes the artwork smaller to keep the frame inside the bed. Keep
+the frame still on the work and seat each plate against the same corner. The
+frame comes with the plates in the 3MF or STL ZIP.
 
-Set the coat order in the paint list and check **Painted result** for the
+Set the coat order in the paint list and check **Spray preview** for the
 shapes the coats will cover, including gaps from flat bridges. This preview
 uses the openings against the work; it doesn't simulate spray angle or bleed.
 Under **Detail & finishing**, you can widen the spray side of the openings,

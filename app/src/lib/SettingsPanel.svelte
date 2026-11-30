@@ -7,12 +7,15 @@
   import SidebarSection from './SidebarSection.svelte';
   import SupportControls from './SupportControls.svelte';
   import { text } from './text';
+  import ToolbarIcon from './ToolbarIcon.svelte';
   import type { Workbench } from './workbench.svelte';
 
   interface Props {
     bench: Workbench;
     sizeHeading?: HTMLButtonElement | undefined;
     sizeOpen?: boolean;
+    frameHeading?: HTMLButtonElement | undefined;
+    frameOpen?: boolean;
     placeSupport: () => void;
   }
 
@@ -20,6 +23,8 @@
     bench,
     sizeHeading = $bindable(),
     sizeOpen = $bindable(false),
+    frameHeading = $bindable(),
+    frameOpen = $bindable(false),
     placeSupport
   }: Props = $props();
 
@@ -49,6 +54,7 @@
     (['natural', 'width', 'height', 'within', 'bed'] as const).map((value: SizeMode) => ({
       value,
       label: free.sizes[value],
+      description: `${free.sizes[value]}: ${free.sizeDescriptions[value]}`,
       disabled: value === 'natural' && !!source
     }))
   );
@@ -86,7 +92,11 @@
         value={s.sizeMode}
         onpick={set('sizeMode')}
         stretch
-      />
+      >
+        {#snippet content(value: SizeMode, label: string)}
+          {#if value === 'natural'}{label}{:else}<ToolbarIcon name={`size-${value}`} />{/if}
+        {/snippet}
+      </Segmented>
       {#if s.sizeMode === 'natural'}
         <p class="note">{free.naturalSize}</p>
       {:else if s.sizeMode === 'bed'}
@@ -108,9 +118,14 @@
             />
           {/if}
         </div>
+        {#if s.sizeMode === 'within'}
+          <p class="note">{free.sizeDescriptions.within}</p>
+        {/if}
       {/if}
-      {#if bench.current && bench.valid && result}
-        <p class="note">{text.help.resulting(result.widthMm, result.heightMm)}</p>
+      {#if bench.valid && result}
+        <p class="note" class:pending={!bench.current}>
+          {text.help.resulting(result.widthMm, result.heightMm)}
+        </p>
       {/if}
     </SidebarSection>
   {:else}
@@ -191,6 +206,8 @@
   <SidebarSection
     title={bench.isFreeform ? text.help.plateDetails : text.settings.stencils}
     help={bench.isFreeform ? text.help.frame : undefined}
+    bind:heading={frameHeading}
+    bind:open={frameOpen}
   >
     <div class="pair">
       <NumberField
@@ -213,15 +230,27 @@
         {text.registration.enable}
       </label>
       {#if s.registrationClearanceMm !== null}
+        <NumberField
+          label={text.registration.clearance}
+          value={s.registrationClearanceMm}
+          step={0.05}
+          onchange={set('registrationClearanceMm')}
+        />
         <div class="pair">
           <NumberField
-            label={text.registration.clearance}
-            value={s.registrationClearanceMm}
-            step={0.05}
-            onchange={set('registrationClearanceMm')}
+            label={text.registration.rim}
+            value={s.registrationRimMm}
+            step={0.5}
+            onchange={set('registrationRimMm')}
+          />
+          <NumberField
+            label={text.registration.extraHeight}
+            value={s.registrationExtraHeightMm ?? 0}
+            step={0.1}
+            onchange={set('registrationExtraHeightMm')}
           />
         </div>
-        <p class="note">{text.registration.fitNote}</p>
+        <p class="note">{text.registration.dimensionsNote}</p>
       {/if}
     {/if}
   </SidebarSection>
@@ -288,6 +317,10 @@
 </div>
 
 <style>
+  .pending {
+    color: var(--text-3);
+  }
+
   .pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
