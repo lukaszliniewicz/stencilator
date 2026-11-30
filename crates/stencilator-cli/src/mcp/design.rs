@@ -1,11 +1,14 @@
 //! Artwork and project settings at the MCP boundary.
 
+#![allow(clippy::doc_markdown, reason = "these comments are the descriptions a model reads")]
+
 use std::path::{Path, PathBuf};
 
+use schemars::generate::SchemaSettings;
 use schemars::transform::transform_subschemas;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use stencilator_core::project::{
     BUILT_IN_FONT, Colour, Font, Project, STENCIL_FONT, Settings, Source, TEXT_MM, read_project,
 };
@@ -15,25 +18,89 @@ use crate::{parse_colour, sources};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub(super) struct Design {
+    #[schemars(schema_with = "artwork_schema")]
     source: Artwork,
-    /// Change only the given settings, with the same names and units as a project file.
-    /// An array replaces the old array. Use null to clear an optional setting, such as
-    /// `registration_clearance_mm`; use `"size": "natural"` for an SVG or text at its own size.
+    /// Settings to change, named as in a project file (unknown names are errors). Common: mode;
+    /// freeform.size ({width_mm} | {height_mm} | {within_mm: [w, h]} | "natural");
+    /// freeform.bridge_width_mm or freeform.raised_connectors ({} for defaults);
+    /// freeform.registration_clearance_mm; stencils.thickness_mm; stencils.bed_mm; colours.count.
+    /// See describe_settings.
     #[serde(default)]
-    #[schemars(schema_with = "settings_patch_schema", transform = describe_patch)]
+    #[schemars(schema_with = "settings_schema")]
     settings: Option<Map<String, Value>>,
 }
 
-fn settings_patch_schema(generator: &mut SchemaGenerator) -> Schema {
+/// Any object here; the names and values are checked when the design is built, and
+/// `describe_settings` has the full list.
+fn settings_schema(_: &mut SchemaGenerator) -> Schema {
+    schemars::json_schema!({ "type": "object", "additionalProperties": true })
+}
+
+/// One flat shape for the four kinds of artwork, which keeps the tool list short; the
+/// fields that go with each kind are checked when the design is read.
+fn artwork_schema(_: &mut SchemaGenerator) -> Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "description": "file or project: path of a PNG, JPEG, WebP, SVG or .stencilator file, or of a saved \
+                        project of any name. svg: markup. text: lines split by newlines, with optional font_mm \
+                        (30), colour (\"#1d2f5c\") and font.",
+        "properties": {
+            "kind": { "enum": ["file", "project", "svg", "text"] },
+            "path": { "type": "string" },
+            "svg": { "type": "string" },
+            "text": { "type": "string" },
+            "font_mm": { "type": "number" },
+            "colour": { "type": "string" },
+            "font": { "enum": ["noto-sans-bold", "allerta-stencil"] }
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+    })
+}
+
+// The parts of the settings that `describe_settings` can narrow to.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub(super) enum Section {
+    Colours,
+    Tiles,
+    Freeform,
+    Stencils,
+}
+
+impl Section {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Colours => "colours",
+            Self::Tiles => "tiles",
+            Self::Freeform => "freeform",
+            Self::Stencils => "stencils",
+        }
+    }
+}
+
+/// The schema of everything `design.settings` accepts, or of one section of it.
+pub(super) fn describe_settings(section: Option<Section>) -> Value {
     // Leave full project schemas alone. Here omissions inherit values from the
     // source, and unknown settings are errors even though project files accept them.
-    generator
-        .settings()
-        .clone()
-        .with(|settings| settings.inline_subschemas = true)
-        .into_generator()
-        .subschema_for::<Option<Settings>>()
+    let mut generator =
+        SchemaSettings::draft2020_12().with(|settings| settings.inline_subschemas = true).into_generator();
+    let mut schema = generator.subschema_for::<Option<Settings>>();
+    describe_patch(&mut schema);
+    let schema = Value::from(schema);
+    let Some(section) = section else { return schema };
+    let pointer = format!("/properties/{}", section.name());
+    let found = schema
+        .pointer(&pointer)
+        .or_else(|| {
+            schema.get("anyOf").and_then(Value::as_array).into_iter().flatten().find_map(|part| part.pointer(&pointer))
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({ "section": section.name(), "schema": found })
 }
 
 fn describe_patch(schema: &mut Schema) {
@@ -44,7 +111,7 @@ fn describe_patch(schema: &mut Schema) {
     transform_subschemas(&mut describe_patch, schema);
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Artwork {
     /// Open a PNG, JPEG, WebP, SVG or .stencilator file.
@@ -75,7 +142,7 @@ enum Artwork {
     },
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum BuiltInFont {
     NotoSansBold,

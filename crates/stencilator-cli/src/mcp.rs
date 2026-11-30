@@ -1,5 +1,6 @@
 //! Local MCP access to the same project builds, reports and exports as the CLI.
 
+mod bridges;
 mod design;
 #[cfg(test)]
 mod tests;
@@ -26,8 +27,10 @@ use stencilator_core::stencil::stencil_files;
 use stencilator_core::zip::zip;
 use tokio::sync::Mutex;
 
-use self::design::{Design, extension};
+use self::bridges::{EditRequest, PreviewRequest};
+use self::design::{Design, Section, extension};
 use self::workspace::{MAX_INPUT_BYTES, Workspace};
+use crate::freeform::Detail;
 use crate::{freeform, tiles};
 
 const CANCELLED: &str = "The stencil request was cancelled.";
@@ -61,15 +64,33 @@ pub(crate) fn run(args: &McpArgs) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 struct CheckRequest {
     design: Design,
+    /// "summary" (default): problems as counts and largest spots. "full": every spot.
+    #[serde(default)]
+    detail: Level,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+enum Level {
+    #[default]
+    Summary,
+    Full,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DescribeRequest {
+    /// One part only; all if left out.
+    section: Option<Section>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportRequest {
     design: Design,
-    /// New file, relative to the workspace, in an existing folder. Use .stencilator for
-    /// an editable project, .json for the full report, .zip for STLs, .3mf for free-form,
-    /// or .pdf, .png, .jpg or .jpeg for a tile chart.
+    /// New file in an existing folder: .stencilator, .json (report), .zip (STLs), .3mf
+    /// (free-form), .pdf, .png or .jpg (tile chart).
     path: PathBuf,
 }
 
@@ -81,7 +102,7 @@ struct Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Check a tile or free-form stencil design. Report the paints, dimensions, print-bed fit and printability warnings without writing files.",
+        description = "Check a design: paints, size, bed fit and printability warnings; writes nothing. Free-form plates with bridges list them (id, ends in mm from the plate's bottom-left corner, y up). Plates count from 1, as in the web app.",
         annotations(title = "Check stencils", read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn check_stencil(
@@ -92,13 +113,60 @@ impl Server {
         self.run_tool(context, move |workspace, context| {
             let (project, built) = build(workspace, request.design, context)?;
             active(context)?;
-            Ok(built.report(&project, &[]))
+            let detail = match request.detail {
+                Level::Summary => Detail::Summary,
+                Level::Full => Detail::Full,
+            };
+            Ok(Reply::Report(built.report_with(&project, &[], detail)))
         })
         .await
     }
 
     #[tool(
-        description = "Export one new file for a stencil design and report what may not print well. A .stencilator file opens in the web app. A .zip or free-form .3mf includes any registration frame. Existing files are never overwritten.",
+        description = "Picture one free-form plate as a PNG on a mm grid, marking problems and numbered bridges, with the bridge list as text. Positions: mm from the plate's bottom-left corner, y up.",
+        annotations(title = "Picture a plate", read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn preview_plate(
+        &self,
+        Parameters(request): Parameters<PreviewRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.run_tool(context, move |workspace, context| bridges::preview(workspace, request, context)).await
+    }
+
+    #[tool(
+        description = "Remove, move, add or resize bridges on one free-form plate, by the web app's rules. Ids and ends come from check_stencil or preview_plate. If one change fails none is kept. Saves only to a new .stencilator file, when path is given.",
+        annotations(
+            title = "Edit plate bridges",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_bridges(
+        &self,
+        Parameters(request): Parameters<EditRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.run_tool(context, move |workspace, context| bridges::edit(workspace, request, context)).await
+    }
+
+    #[tool(
+        description = "List the settings a design accepts, as JSON schema.",
+        annotations(
+            title = "Describe settings",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn describe_settings(&self, Parameters(request): Parameters<DescribeRequest>) -> CallToolResult {
+        tool_result(Ok(Reply::Report(design::describe_settings(request.section))))
+    }
+
+    #[tool(
+        description = "Export one new file for a design and report what may not print well. .stencilator opens in the web app; .zip and free-form .3mf include any registration frame. Never overwrites.",
         annotations(
             title = "Export a stencil file",
             read_only_hint = false,
@@ -112,7 +180,7 @@ impl Server {
         Parameters(request): Parameters<ExportRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        self.run_tool(context, move |workspace, context| export(workspace, request, context)).await
+        self.run_tool(context, move |workspace, context| export(workspace, request, context).map(Reply::Report)).await
     }
 }
 
@@ -123,10 +191,13 @@ impl ServerHandler for Server {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("stencilator", VERSION))
             .with_instructions(
-                "Make painting stencils locally. check_stencil reports printability without writing files. \
-                 export_stencil creates one new file; use .stencilator for a project the web app can open. \
-                 All tool paths are relative to the workspace chosen at launch. Tile mode takes pictures; \
-                 free-form also takes SVG and text.",
+                "Make painting stencils locally. check_stencil reports printability and, for free-form plates, \
+                 numbers the bridges with their exact ends. To refine bridges: preview_plate to see a plate, \
+                 edit_bridges to remove, move, add or resize them (save as a new .stencilator file, then \
+                 open that), and export_stencil for STL, 3MF or the project. Plates are numbered from 1, \
+                 as in the web app; bridge ends are mm from the plate's bottom-left corner, y up. All tool \
+                 paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
+                 takes pictures; free-form also takes SVG and text. describe_settings lists every setting.",
             )
     }
 }
@@ -135,7 +206,7 @@ impl Server {
     async fn run_tool(
         &self,
         context: RequestContext<RoleServer>,
-        work: impl FnOnce(&Workspace, &RequestContext<RoleServer>) -> Result<Value, String> + Send + 'static,
+        work: impl FnOnce(&Workspace, &RequestContext<RoleServer>) -> Result<Reply, String> + Send + 'static,
     ) -> CallToolResult {
         // One build at a time to bound memory use. The blocking worker keeps
         // its slot until it exits, while stdio can still receive cancellation.
@@ -145,7 +216,10 @@ impl Server {
         };
         let result = tokio::task::spawn_blocking(move || {
             active(&context)?;
-            work(&workspace, &context).map(compact)
+            work(&workspace, &context).map(|reply| match reply {
+                Reply::Report(report) => Reply::Report(compact(report)),
+                other @ Reply::Content(_) => other,
+            })
         })
         .await
         .unwrap_or_else(|_| Err("The stencil build stopped unexpectedly. Try again with a simpler design.".to_owned()));
@@ -158,6 +232,26 @@ fn active(context: &RequestContext<RoleServer>) -> Result<(), String> {
         return Err(CANCELLED.to_owned());
     }
     Ok(())
+}
+
+/// What a tool answers with.
+enum Reply {
+    /// A report as structured content, with a text copy.
+    Report(Value),
+    /// Content blocks, such as a picture and the text that explains it.
+    Content(Vec<ContentBlock>),
+}
+
+/// A free-form design built, for the tools that work on plates.
+fn build_freeform(
+    workspace: &Workspace,
+    design: Design,
+    context: &RequestContext<RoleServer>,
+) -> Result<(Project, freeform::Built), String> {
+    match build(workspace, design, context)? {
+        (project, Built::Freeform(built)) => Ok((project, built)),
+        (_, Built::Tiles(_)) => Err("Plates and bridges are for free-form designs. Set mode to freeform.".to_owned()),
+    }
 }
 
 fn build(
@@ -221,12 +315,27 @@ enum Built {
 }
 
 impl Built {
+    /// The full report, as the `.json` export and the command line have it.
     fn report(&self, project: &Project, written: &[&Path]) -> Value {
         match self {
             Self::Tiles(chart) => tiles::Summary::new(chart, project, &project.stencil_skip(), written).json(),
             Self::Freeform(built) => {
                 let report = built.report(project, written);
                 report.json(&report.warnings())
+            }
+        }
+    }
+
+    /// The report for `check_stencil`, which also numbers the bridges.
+    fn report_with(&self, project: &Project, written: &[&Path], detail: Detail) -> Value {
+        match self {
+            Self::Tiles(_) => self.report(project, written),
+            Self::Freeform(built) => {
+                let report = built.report(project, written);
+                match detail {
+                    Detail::Full => report.json_with_bridges(&report.warnings()),
+                    Detail::Summary => report.summary_json(),
+                }
             }
         }
     }
@@ -269,27 +378,52 @@ impl Built {
     }
 }
 
-fn tool_result(result: Result<Value, String>) -> CallToolResult {
+fn tool_result(result: Result<Reply, String>) -> CallToolResult {
     match result {
-        Ok(report) => CallToolResult::structured(report),
+        Ok(Reply::Report(report)) => CallToolResult::structured(report),
+        Ok(Reply::Content(content)) => CallToolResult::success(content),
         Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
     }
 }
 
 fn compact(mut report: Value) -> Value {
+    // An edit's reply carries the edited design's report inside it.
+    if let Some(inner) = report.get_mut("report").filter(|inner| inner.is_object()) {
+        *inner = compact(inner.take());
+        return report;
+    }
     // Complex art can put thousands of feature locations in the report. The full
     // report is available as a file; keep the tool result small enough to read.
+    // Bridges are what a later edit refers to, so they stay however long they are.
+    let mut bridges: Vec<Option<Value>> = report
+        .get_mut("plates")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .map(|plate| plate.as_object_mut().and_then(|plate| plate.remove("bridges")))
+        .collect();
     if report.to_string().len() > 32 * 1024 {
-        for (field, count, keep) in
-            [("palette", "paint_count", 8), ("plates", "plate_count", 0), ("warnings", "warning_count", 12)]
-        {
+        for (field, count, keep) in [("palette", "paint_count", 8), ("warnings", "warning_count", 12)] {
             if let Some(items) = report.get_mut(field).and_then(Value::as_array_mut) {
                 let total = items.len();
                 items.truncate(keep);
                 report[count] = Value::from(total);
             }
         }
+        let total = bridges.len();
+        if let Some(plates) = report.get_mut("plates").and_then(Value::as_array_mut) {
+            for plate in plates {
+                *plate = serde_json::json!({ "paint": plate["paint"], "colour": plate["colour"] });
+            }
+            report["plate_count"] = Value::from(total);
+        }
         report["report_truncated"] = Value::Bool(true);
+    }
+    let plates = report.get_mut("plates").and_then(Value::as_array_mut).into_iter().flatten();
+    for (plate, list) in plates.zip(bridges.iter_mut()) {
+        if let Some(list) = list.take() {
+            plate["bridges"] = list;
+        }
     }
     report
 }

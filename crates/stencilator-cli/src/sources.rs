@@ -113,3 +113,8 @@ pub(crate) fn font_data(project: &Project) -> Result<Vec<&[u8]>, String> {
     let built_in: Vec<(&str, &[u8])> = BUILT_IN.iter().map(|&(_, file, data)| (file, data)).collect();
     project.font_data(&built_in).map_err(|e| format!("{e} Give it with --font."))
 }
+
+/// The built-in font that labels in pictures are set in.
+pub(crate) fn label_font() -> &'static [u8] {
+    BUILT_IN[0].2
+}

@@ -101,7 +101,7 @@ fn solid(group: &Group, paints: &mut BTreeSet<Rgb>) -> bool {
 }
 
 /// Options that read nothing but the drawing and the given fonts.
-fn options(fonts: &[&[u8]]) -> Result<usvg::Options<'static>, Error> {
+pub(crate) fn options(fonts: &[&[u8]]) -> Result<usvg::Options<'static>, Error> {
     let mut db = fontdb::Database::new();
     for font in fonts {
         let before = db.len();

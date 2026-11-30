@@ -67,8 +67,20 @@ def manifest(version: str, platform: str, entry_point: str) -> dict[str, object]
                 "description": "Inspect a design without writing files.",
             },
             {
+                "name": "preview_plate",
+                "description": "Picture one plate with its problems and numbered bridges.",
+            },
+            {
+                "name": "edit_bridges",
+                "description": "Remove, move, add or resize the bridges on one plate.",
+            },
+            {
                 "name": "export_stencil",
                 "description": "Export a new stencil, chart or project file.",
+            },
+            {
+                "name": "describe_settings",
+                "description": "List the settings a design accepts.",
             },
         ],
     }
