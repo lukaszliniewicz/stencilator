@@ -198,6 +198,8 @@ export interface PlateDrawing {
   narrow_openings: string;
   chamfer?: string;
   mark?: string;
+  /** Where a new support's feet must rest, when that is not `plate`. */
+  landing?: string;
   supports?: SupportDrawing[];
 }
 

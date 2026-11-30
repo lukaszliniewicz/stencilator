@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import BackupDialog from './lib/BackupDialog.svelte';
   import Bench from './lib/Bench.svelte';
+  import CanvasBar from './lib/CanvasBar.svelte';
   import Files from './lib/Files.svelte';
   import FreeformBench from './lib/FreeformBench.svelte';
   import FreeformFiles from './lib/FreeformFiles.svelte';
@@ -321,7 +322,6 @@
     projects={() => {
       show('projects');
     }}
-    focusCanvas={() => void focusCanvas()}
     files={openFiles}
     back={backToCanvas}
   />
@@ -417,6 +417,7 @@
             <Files {bench} dark={theme.dark} shared={sharedFiles} />
           {/if}
         {:else}
+          <CanvasBar {bench} />
           {#if bench.view === 'bed'}
             <PrintBed
               {bench}

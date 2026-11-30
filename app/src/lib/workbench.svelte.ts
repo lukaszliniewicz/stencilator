@@ -192,10 +192,18 @@ export class Workbench {
   view: View = $state('chart');
   plateView = $state<'top' | '3d'>('top');
   comparePaint = $state(false);
+  /** Which printability issues the Top view marks on the plate. */
+  highlights = $state({ islands: true, webs: true, openings: true });
+  /** The plate seated in its frame, or lifted above it, in the 3D view. */
+  assembly = $state<'seated' | 'exploded'>('seated');
   bedPart = $state<'frame' | null>(null);
   screen: Screen = $state('bench');
   selected = $state(0);
   #support = $state.raw<SupportDrawing>();
+  /** A bridge that was just moved, to select again once the plate has been redrawn. */
+  #reselect: { plate: string; ends: Ends } | undefined;
+  /** Whether the person chose the selected bridge, rather than it being selected again. */
+  #chosen = false;
   supportDraft = $state.raw<SupportDraft>();
   supportProblem = $state('');
   checkingSupport = $state(false);
@@ -358,6 +366,14 @@ export class Workbench {
         (outcome) => {
           if (!outcome.superseded && this.selectedPlate === plate) {
             this.#drawn = { forPlate: plate, drawing: outcome.result };
+            const moved = this.#reselect;
+            this.#reselect = undefined;
+            if (moved?.plate === plate.colour && !this.supportDraft && !this.checkingSupport) {
+              this.#chosen = false;
+              this.#support = outcome.result.supports?.find(
+                (support) => !support.issue && sameEnds(support.ends, moved.ends)
+              );
+            }
           }
         },
         (error: unknown) => {
@@ -391,7 +407,7 @@ export class Workbench {
     this.current = false;
     this.#buildSerial++;
     this.editVersion++;
-    this.cancelSupport();
+    this.#dropSupport();
   }
 
   change = <K extends keyof Settings>(key: K, value: Settings[K]): void => {
@@ -470,8 +486,8 @@ export class Workbench {
     this.view = view;
   };
 
+  /** Both plate views can select and place bridges, so a draft carries over. */
   showPlate = (view: 'top' | '3d'): void => {
-    if (view !== 'top') this.cancelSupport();
     this.plateView = view;
   };
 
@@ -500,23 +516,33 @@ export class Workbench {
     if (!this.ready || this.supportDraft || this.checkingSupport) return;
     this.screen = 'bench';
     this.view = 'stencil';
-    this.plateView = 'top';
     this.supportProblem = '';
+    this.#chosen = true;
     this.#support = support;
   };
 
+  /** Whether the bridge editor takes focus as it opens: not when it reopens by itself. */
+  get supportChosen(): boolean {
+    return this.#chosen;
+  }
+
+  /** Closes the bridge editor, which also keeps a bridge being moved from reopening it. */
   closeSupport = (): void => {
+    this.#reselect = undefined;
+    this.#deselect();
+  };
+
+  #deselect(): void {
     this.#support = undefined;
     // A check that is still running finishes and reports on the plate instead.
     if (!this.checkingSupport) this.supportProblem = '';
-  };
+  }
 
   editSupport = (support?: SupportDrawing): void => {
     const plate = this.selectedPlate;
     if (!this.ready || !plate || this.supportKind === 'none' || this.checkingSupport) return;
     this.screen = 'bench';
     this.view = 'stencil';
-    this.plateView = 'top';
     this.supportProblem = '';
     this.closeSupport();
     this.supportDraft = {
@@ -539,6 +565,21 @@ export class Workbench {
     this.supportDraft = { ...draft, ends, next: draft.next === 0 ? 1 : 0 };
   };
 
+  /** Puts one end of the draft where it was dragged. */
+  setSupportEndAt = (end: 0 | 1, point: Point): void => {
+    const draft = this.supportDraft;
+    if (!draft || this.checkingSupport) return;
+    const ends: Ends = [...draft.ends];
+    ends[end] = point;
+    const other = end === 0 ? 1 : 0;
+    this.supportProblem = '';
+    this.supportDraft = {
+      ...draft,
+      ends,
+      next: ends[other].every(Number.isFinite) ? draft.next : other
+    };
+  };
+
   setSupportCoordinate = (end: 0 | 1, axis: 0 | 1, mm: number): void => {
     const draft = this.supportDraft;
     if (!draft || this.checkingSupport) return;
@@ -550,12 +591,18 @@ export class Workbench {
   };
 
   cancelSupport = (): void => {
+    this.#reselect = undefined;
+    this.#dropSupport();
+  };
+
+  /** Stops placing or checking a bridge, but still selects a moved one once it is redrawn. */
+  #dropSupport(): void {
     this.#supportRequest++;
-    this.closeSupport();
+    this.#deselect();
     this.supportDraft = undefined;
     this.supportProblem = '';
     this.checkingSupport = false;
-  };
+  }
 
   applySupport = async (): Promise<void> => {
     const draft = this.supportDraft;
@@ -569,6 +616,31 @@ export class Workbench {
         ? undefined
         : this.settings.supportEdits[draft.support.edit]?.raised;
     await this.#startSupportCheck(draft.plate, draft.support, draft.ends, local);
+  };
+
+  /** Checks and keeps new ends for the selected bridge, as dragged on the plate. */
+  moveSupport = async (support: SupportDrawing, ends: Ends): Promise<void> => {
+    const plate = this.selectedPlate;
+    if (
+      !this.ready ||
+      !plate ||
+      support.issue ||
+      this.selectedSupport !== support ||
+      this.supportDraft ||
+      this.checkingSupport ||
+      sameEnds(support.ends, ends)
+    )
+      return;
+    this.supportProblem = '';
+    const local =
+      support.edit === undefined ? undefined : this.settings.supportEdits[support.edit]?.raised;
+    // Plain numbers, since reactive state from a component cannot be posted to the worker.
+    const plain: Ends = [
+      [ends[0][0], ends[0][1]],
+      [ends[1][0], ends[1][1]]
+    ];
+    this.#reselect = { plate: plate.colour, ends: plain };
+    await this.#startSupportCheck(plate, support, plain, local);
   };
 
   resizeSupport = async (
@@ -648,6 +720,7 @@ export class Workbench {
 
   /** Says why a check failed, naming the bridge if its editor was closed in the meantime. */
   #refuseSupport(support: SupportDrawing | undefined, problem: string): void {
+    this.#reselect = undefined;
     this.supportProblem = problem;
     if (!support || this.supportDraft || this.selectedSupport === support) return;
     const index = this.drawing?.supports?.indexOf(support) ?? -1;

@@ -11,7 +11,6 @@
     pickTheme,
     projectButton = $bindable<HTMLButtonElement | undefined>(),
     projects,
-    focusCanvas,
     files,
     back
   }: {
@@ -20,7 +19,6 @@
     pickTheme: (theme: ThemeChoice) => void;
     projectButton: HTMLButtonElement | undefined;
     projects: () => void;
-    focusCanvas: () => void;
     files: () => void;
     back: () => void;
   } = $props();
@@ -62,7 +60,7 @@
     <div class="actions">
       {#if active}
         {#if !inFiles}
-          <Toolbar bench={workspace.bench} {focusCanvas} busy={workspace.busy} />
+          <Toolbar bench={workspace.bench} busy={workspace.busy} />
         {/if}
         {#if inFiles}
           <button type="button" class="button primary" onclick={back}>

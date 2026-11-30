@@ -59,14 +59,9 @@
       disabled: value === 'natural' && !!source
     }))
   );
-  const showPaintReduction = $derived(!bench.typed || s.mode !== 'colour' || s.colours < 2);
   const SIZINGS = (['pixels', 'canvas'] as const).map((value) => ({
     value,
     label: text.settings.sizings[value]
-  }));
-  const MODES = (['colour', 'greyscale', 'black-white'] as const).map((value) => ({
-    value,
-    label: text.settings.modes[value]
   }));
 </script>
 
@@ -118,13 +113,6 @@
             />
           {/if}
         </div>
-      {/if}
-      {#if !showPaintReduction}
-        <ColourField
-          label={text.settings.background}
-          value={s.background}
-          onchange={set('background')}
-        />
       {/if}
       {#if bench.current && bench.valid && result}
         <p class="note">{text.help.resulting(result.widthMm, result.heightMm)}</p>
@@ -190,32 +178,6 @@
           <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
         {/if}
       {/if}
-    </SidebarSection>
-  {/if}
-
-  {#if showPaintReduction}
-    <SidebarSection title={text.settings.paints}>
-      <Segmented
-        label={text.settings.mode}
-        options={MODES}
-        value={s.mode}
-        stretch
-        onpick={set('mode')}
-      />
-      <div class="pair">
-        <NumberField
-          label={text.settings.colours}
-          value={s.colours}
-          disabled={s.mode === 'black-white'}
-          onchange={set('colours')}
-        />
-      </div>
-      {#if s.mode === 'black-white'}<p class="note">{text.settings.twoPaints}</p>{/if}
-      <ColourField
-        label={text.settings.background}
-        value={s.background}
-        onchange={set('background')}
-      />
     </SidebarSection>
   {/if}
 

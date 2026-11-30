@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { name }: { name: 'view' | 'undo' | 'redo' | 'light' | 'dark' | 'auto' } = $props();
+  let { name }: { name: 'undo' | 'redo' | 'light' | 'dark' | 'auto' } = $props();
 </script>
 
 <svg
@@ -13,10 +13,7 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === 'view'}
-    <path d="M2 10s2.9-5 8-5 8 5 8 5-2.9 5-8 5-8-5-8-5Z" />
-    <circle cx="10" cy="10" r="2.1" />
-  {:else if name === 'undo'}
+  {#if name === 'undo'}
     <path d="m7 3-4 4 4 4M3.5 7H12a4.5 4.5 0 0 1 0 9H9" />
   {:else if name === 'redo'}
     <path d="m13 3 4 4-4 4m3.5-4H8a4.5 4.5 0 0 0 0 9h3" />

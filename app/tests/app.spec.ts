@@ -71,10 +71,14 @@ const settings = (page: Page) => page.getByRole('complementary', { name: 'Settin
 const bench = (page: Page) => page.getByRole('main');
 const artwork = (page: Page) => page.getByRole('complementary', { name: 'Artwork & paints' });
 const artworkPaints = (page: Page) => openSection(artwork(page), 'Paints');
-const viewTrigger = (page: Page) =>
-  page.getByRole('banner').getByRole('button', { name: 'View', exact: true });
-const viewOption = (page: Page, name: string) =>
-  page.getByRole('banner').getByRole('button', { name, exact: true });
+/** The canvas bar's views, or for Top and 3D its segmented control for the plate. */
+const viewButton = (page: Page, name: string) =>
+  bench(page)
+    .getByRole('group', {
+      name: name === 'Top' || name === '3D' ? 'Plate view' : 'View',
+      exact: true
+    })
+    .getByRole('button', { name, exact: true });
 
 async function openSection(panel: Locator, name: string): Promise<void> {
   const button = panel.getByRole('heading', { name, exact: true }).getByRole('button');
@@ -82,14 +86,11 @@ async function openSection(panel: Locator, name: string): Promise<void> {
 }
 
 async function showView(page: Page, name: string): Promise<void> {
-  await viewTrigger(page).click();
-  await viewOption(page, name).click();
+  await viewButton(page, name).click();
 }
 
 async function expectView(page: Page, name: string): Promise<void> {
-  await viewTrigger(page).click();
-  await expect(viewOption(page, name)).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.press('Escape');
+  await expect(viewButton(page, name)).toHaveAttribute('aria-pressed', 'true');
 }
 
 async function startNew(page: Page): Promise<void> {
@@ -562,7 +563,7 @@ test('an SVG becomes checked plates and reopens with its project settings', asyn
   await expect(page.getByRole('button', { name: 'Tiles', exact: true })).toBeDisabled();
   await showView(page, 'Plate');
   await expect(page.getByRole('img', { name: 'Plate 1 · #1D2F5C' })).toBeVisible();
-  const islands = page.getByRole('checkbox', { name: 'Islands', exact: true });
+  const islands = bench(page).getByRole('checkbox', { name: /^Islands\b/ });
   await islands.uncheck();
   await expect(islands).not.toBeChecked();
   await changeBed(page, '80', '256');
@@ -641,11 +642,11 @@ test('flat bridges hold a text island and stay with the saved project', async ({
   const loose = page.getByText('1 loose island', { exact: true });
   await expect(loose).toBeVisible();
 
-  await openSection(settings(page), 'Island supports');
-  const modes = page.getByRole('group', { name: 'Island supports' });
+  await openSection(settings(page), 'Bridges');
+  const modes = page.getByRole('group', { name: 'Bridges' });
   const bridges = modes.getByRole('button', { name: 'Flat', exact: true });
   const added = page.getByText(/^2 flat bridges ·/);
-  const width = page.getByRole('region', { name: 'Island supports' }).getByLabel('Width (mm)');
+  const width = page.getByRole('region', { name: 'Bridges' }).getByLabel('Width (mm)');
   await bridges.click();
   await expect(added).toBeVisible();
   await expect(loose).toHaveCount(0);
@@ -720,20 +721,20 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await page.goto('/');
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
-  await openSection(settings(page), 'Island supports');
+  await openSection(settings(page), 'Bridges');
   await artworkPaints(page);
-  const supports = page.getByRole('region', { name: 'Island supports' });
+  const supports = page.getByRole('region', { name: 'Bridges' });
   await supports.getByRole('button', { name: 'Raised', exact: true }).click();
-  const two = page.getByText('2 raised connectors', { exact: true });
+  const two = page.getByText('2 raised bridges', { exact: true });
   await expect(two).toBeVisible();
-  const first = supports.getByRole('button', { name: /^1 · Connector/ });
+  const first = supports.getByRole('button', { name: /^1 · Raised bridge/ });
   await first.click();
   await moveSelectedBridge(page);
   await expectView(page, 'Top');
   const endX = bench(page).getByLabel('End 1 X (mm)');
   const moved = String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000);
   await endX.fill('-1');
-  const apply = bench(page).getByRole('button', { name: 'Apply support' });
+  const apply = bench(page).getByRole('button', { name: 'Apply', exact: true });
   await apply.click();
   await expect(bench(page).getByRole('alert')).toHaveText(
     'Each end needs room for its full landing on solid material.'
@@ -763,9 +764,9 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await page.keyboard.press('Escape');
   await expect(apply).toHaveCount(0);
   await first.click();
-  await bridgeDialog(page).getByRole('button', { name: 'Remove support' }).click();
-  await expect(page.getByText('1 raised connector', { exact: true })).toBeVisible();
-  await expect(page.getByText('1 island with one connector towards the rim')).toBeVisible();
+  await bridgeDialog(page).getByRole('button', { name: 'Remove bridge' }).click();
+  await expect(page.getByText('1 raised bridge', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 island with one bridge towards the rim')).toBeVisible();
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
   await expect(two).toBeVisible();
   await supports.getByRole('button', { name: 'Restore suggestions' }).click();
@@ -773,8 +774,8 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
   await expect(two).toBeVisible();
 
   await first.click();
-  await bridgeDialog(page).getByRole('button', { name: 'Remove support' }).click();
-  await expect(page.getByText('1 raised connector', { exact: true })).toBeVisible();
+  await bridgeDialog(page).getByRole('button', { name: 'Remove bridge' }).click();
+  await expect(page.getByText('1 raised bridge', { exact: true })).toBeVisible();
   await settings(page).getByText('Plate & registration', { exact: true }).click();
   await page.getByLabel('Margin (mm)', { exact: true }).fill('9');
   await expect(page.getByText('1 saved removal no longer matches the suggestions')).toBeVisible();
@@ -786,7 +787,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 });
 
 const bridgeDialog = (page: Page) =>
-  page.getByRole('dialog', { name: /^\d+ · (Connector|Flat bridge)$/ });
+  page.getByRole('dialog', { name: /^\d+ · (Raised bridge|Flat bridge)$/ });
 
 async function moveSelectedBridge(page: Page): Promise<void> {
   await bridgeDialog(page).getByRole('button', { name: 'Move ends', exact: true }).click();
@@ -800,12 +801,12 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.goto('/');
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
-  await openSection(settings(page), 'Island supports');
+  await openSection(settings(page), 'Bridges');
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
   await showView(page, 'Plate');
 
-  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
-  const second = bench(page).getByRole('button', { name: '2 · Connector', exact: true });
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
+  const second = bench(page).getByRole('button', { name: '2 · Raised bridge', exact: true });
   const feet = first.locator('path.feet');
   await expect(feet).toHaveAttribute('d', /M.*M/);
   const before = await feet.getAttribute('d');
@@ -860,7 +861,7 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
 async function showRaisedPlate(page: Page): Promise<void> {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
-  await openSection(settings(page), 'Island supports');
+  await openSection(settings(page), 'Bridges');
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
   await showView(page, 'Plate');
 }
@@ -869,7 +870,7 @@ test('placing a bridge hands focus back when it ends', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
   await showRaisedPlate(page);
-  const add = bench(page).getByRole('button', { name: 'Add support', exact: true });
+  const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
   const cancel = bench(page).getByRole('button', { name: 'Cancel', exact: true });
   await expect(add).toBeEnabled();
   await add.press('Enter');
@@ -881,14 +882,14 @@ test('placing a bridge hands focus back when it ends', async ({ page }) => {
   await expect(add).toBeFocused();
 
   // A control that stays in view gets focus back itself.
-  const supports = page.getByRole('region', { name: 'Island supports' });
-  const listed = supports.getByRole('button', { name: 'Add support', exact: true });
+  const supports = page.getByRole('region', { name: 'Bridges' });
+  const listed = supports.getByRole('button', { name: 'Add bridge', exact: true });
   await listed.press('Enter');
   await cancel.press('Enter');
   await expect(listed).toBeFocused();
 
   // Moving the ends closes the bridge editor, so focus goes to the plate's Add support.
-  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
   await expect(first).toBeEnabled();
   await first.press('Enter');
   await bridgeDialog(page).getByRole('button', { name: 'Move ends', exact: true }).press('Enter');
@@ -902,7 +903,7 @@ test('placing a bridge hands focus back when it ends', async ({ page }) => {
   await moveSelectedBridge(page);
   const endX = bench(page).getByLabel('End 1 X (mm)');
   await endX.fill(String(Math.round(Number(await endX.inputValue()) * 1000 + 20) / 1000));
-  await bench(page).getByRole('button', { name: 'Apply support', exact: true }).press('Enter');
+  await bench(page).getByRole('button', { name: 'Apply', exact: true }).press('Enter');
   await expect(cancel).toHaveCount(0);
   await expect(add).toBeFocused();
   expect(problems).toEqual([]);
@@ -914,7 +915,7 @@ test('a resize that fails after its editor is closed is reported on the plate', 
   const check = await controlWorkerRequest(page, 'supportIssue');
   await page.goto('/');
   await showRaisedPlate(page);
-  const first = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
   const popover = bridgeDialog(page);
   const alert = bench(page).getByRole('alert');
   await first.click();
@@ -927,7 +928,7 @@ test('a resize that fails after its editor is closed is reported on the plate', 
   await expect(bench(page).getByRole('status')).toHaveText('Checking landings…');
   await check.release();
   await expect(alert).toHaveText(
-    'Connector 1 was not changed. The support must cross one opening between two separate pieces of the plate.'
+    'Raised bridge 1 was not changed. The bridge must cross one opening between two separate pieces of the plate.'
   );
   // The bridge kept its dimensions, and opening it again starts afresh.
   await first.click();
@@ -935,16 +936,16 @@ test('a resize that fails after its editor is closed is reported on the plate', 
   await expect(alert).toHaveCount(0);
 });
 
-/** Starts a text project and moves one raised support's end, ready for Apply support. */
+/** Starts a text project and moves one raised support's end, ready for Apply. */
 async function moveRaisedSupport(page: Page) {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
-  await openSection(settings(page), 'Island supports');
+  await openSection(settings(page), 'Bridges');
   await artworkPaints(page);
-  const supports = page.getByRole('region', { name: 'Island supports' });
+  const supports = page.getByRole('region', { name: 'Bridges' });
   await supports.getByRole('button', { name: 'Raised', exact: true }).click();
-  await expect(page.getByText('2 raised connectors', { exact: true })).toBeVisible();
-  const first = supports.getByRole('button', { name: /^1 · Connector/ });
+  await expect(page.getByText('2 raised bridges', { exact: true })).toBeVisible();
+  const first = supports.getByRole('button', { name: /^1 · Raised bridge/ });
   await first.click();
   await moveSelectedBridge(page);
   const endX = bench(page).getByLabel('End 1 X (mm)');
@@ -952,10 +953,10 @@ async function moveRaisedSupport(page: Page) {
   await endX.fill(moved);
   await saved(page);
   return {
-    apply: () => bench(page).getByRole('button', { name: 'Apply support' }).click(),
+    apply: () => bench(page).getByRole('button', { name: 'Apply', exact: true }).click(),
     /** Checks that the open project has the moved support. */
     expectMoved: async () => {
-      await openSection(settings(page), 'Island supports');
+      await openSection(settings(page), 'Bridges');
       await expect(page.getByText('Restore suggestions', { exact: true })).toBeVisible();
       await first.click();
       await moveSelectedBridge(page);
@@ -1014,6 +1015,316 @@ test('opening another project waits for a running support check and saves it', a
   await support.expectMoved();
 });
 
+test('dragging an end of the selected bridge on the plate moves it at once and can be undone', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await artworkPaints(page);
+  const two = page.getByText('2 raised bridges', { exact: true });
+  await expect(two).toBeVisible();
+  const restore = settings(page).getByRole('button', { name: 'Restore suggestions' });
+  await expect(restore).toHaveCount(0);
+
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
+  await expect(first).toBeEnabled();
+  await first.click();
+  const popover = bridgeDialog(page);
+  await expect(popover).toBeVisible();
+  const handles = bench(page).locator('g.handle');
+  await expect(handles).toHaveCount(2);
+  const [start, other] = await Promise.all([
+    handles.first().boundingBox(),
+    handles.last().boundingBox()
+  ]);
+  if (!start || !other) throw new Error('The bridge handles have no box.');
+  const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 };
+  const along = {
+    x: from.x - (other.x + other.width / 2),
+    y: from.y - (other.y + other.height / 2)
+  };
+  const length = Math.hypot(along.x, along.y);
+  // A few pixels further out along the bridge, so the foot stays on solid material.
+  const to = { x: from.x + (along.x / length) * 5, y: from.y + (along.y / length) * 5 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let step = 1; step <= 5; step++) {
+    await page.mouse.move(
+      from.x + ((to.x - from.x) * step) / 5,
+      from.y + ((to.y - from.y) * step) / 5
+    );
+  }
+  await page.mouse.up();
+
+  // There is no Apply step: the move is checked and kept, and the same bridge stays selected.
+  await expect(restore).toBeVisible();
+  await expect(bench(page).getByRole('alert')).toHaveCount(0);
+  await expect(bench(page).getByRole('button', { name: 'Apply', exact: true })).toHaveCount(0);
+  await expect(popover).toBeVisible();
+  await expect(popover.getByRole('heading', { name: '1 · Raised bridge' })).toBeVisible();
+  await expect(handles).toHaveCount(2);
+  await expect(two).toBeVisible();
+
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(restore).toHaveCount(0);
+  await expect(two).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('a bridge is chosen and removed with the Delete key in the 3D view', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await artworkPaints(page);
+  await showView(page, '3D');
+  await expectView(page, '3D');
+  const model = bench(page).getByRole('application', {
+    name: '3D preview of the print geometry'
+  });
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+
+  const two = page.getByText('2 raised bridges', { exact: true });
+  await expect(two).toBeVisible();
+  await settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ })
+    .click();
+  const popover = bridgeDialog(page);
+  await expect(popover).toBeVisible();
+  await expectView(page, '3D');
+
+  await page.keyboard.press('Delete');
+  await expect(popover).toHaveCount(0);
+  await expect(page.getByText('1 raised bridge', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 island with one bridge towards the rim')).toBeVisible();
+  await expectView(page, '3D');
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(two).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('Escape during a drag puts the end back, then closes the editor and returns focus', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const restore = settings(page).getByRole('button', { name: 'Restore suggestions' });
+  const first = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
+  await expect(first).toBeEnabled();
+  await first.click();
+  const popover = bridgeDialog(page);
+  await expect(popover).toBeVisible();
+
+  const handle = bench(page).locator('g.handle').first();
+  const knob = handle.locator('.knob');
+  const cx = (await knob.getAttribute('cx')) ?? '';
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('The bridge handle has no box.');
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 12, from.y + 4, { steps: 3 });
+  await expect(knob).not.toHaveAttribute('cx', cx);
+  await page.keyboard.press('Escape');
+  await expect(knob).toHaveAttribute('cx', cx);
+  await page.mouse.up();
+  // The editor stays open, and nothing was moved.
+  await expect(popover).toBeVisible();
+  await expect(restore).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(first).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test('a bridge end that misses the plate can still be dragged', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const add = bench(page).getByRole('button', { name: 'Add bridge', exact: true });
+  await expect(add).toBeEnabled();
+  await add.click();
+  await bench(page).getByText('Enter end coordinates', { exact: true }).click();
+  // A point in an opening, found from the drawn material, in millimetres with y up.
+  const open = await bench(page)
+    .locator('svg.plate')
+    .evaluate((svg: SVGSVGElement) => {
+      const material = new Path2D(svg.querySelector('path.material')?.getAttribute('d') ?? '');
+      const context = document.createElement('canvas').getContext('2d');
+      const { width, height } = svg.viewBox.baseVal;
+      for (let y = height * 0.3; y < height * 0.7; y += 0.25)
+        for (let x = width * 0.3; x < width * 0.7; x += 0.25)
+          if (context && !context.isPointInPath(material, x, y, 'evenodd'))
+            return { x, y: height - y };
+      return undefined;
+    });
+  if (!open) throw new Error('The plate has no opening to test with.');
+  await bench(page).getByLabel('End 1 X (mm)').fill('1');
+  await bench(page).getByLabel('End 1 Y (mm)').fill('1');
+  await bench(page).getByLabel('End 2 X (mm)').fill(open.x.toFixed(2));
+  await bench(page).getByLabel('End 2 Y (mm)').fill(open.y.toFixed(2));
+
+  const missed = bench(page).locator('g.handle').nth(1);
+  await expect(missed).toHaveClass(/invalid/);
+  const knob = missed.locator('.knob');
+  const cx = (await knob.getAttribute('cx')) ?? '';
+  const box = await missed.boundingBox();
+  if (!box) throw new Error('The handle has no box.');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 10, box.y + box.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(knob).not.toHaveAttribute('cx', cx);
+  expect(problems).toEqual([]);
+});
+
+test('turning the 3D view keeps the bridge editor open, and a click away closes it', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await showView(page, '3D');
+  const model = bench(page).getByRole('application', {
+    name: '3D preview of the print geometry'
+  });
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  const listed = settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ });
+  await listed.click();
+  const popover = bridgeDialog(page);
+  await expect(popover).toBeVisible();
+
+  // Turn the view from an empty corner of the canvas.
+  const box = await model.boundingBox();
+  if (!box) throw new Error('The 3D view has no box.');
+  await page.mouse.move(box.x + 12, box.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(popover).toBeVisible();
+  // A turn that ends where it began is still a turn, not a click away.
+  await page.mouse.down();
+  await page.mouse.move(box.x + 20, box.y + 90, { steps: 4 });
+  await page.mouse.move(box.x + 81, box.y + 40, { steps: 4 });
+  await page.mouse.up();
+  await expect(popover).toBeVisible();
+
+  await page.mouse.click(box.x + 12, box.y + 12);
+  await expect(popover).toHaveCount(0);
+  await expect(model).toBeFocused();
+
+  // Escape closes it too, and gives focus back to what opened it.
+  await listed.click();
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(listed).toBeFocused();
+  expect(problems).toEqual([]);
+});
+
+test('a click away closes the 3D bridge editor while a change is checked', async ({ page }) => {
+  const check = await controlWorkerRequest(page, 'supportIssue');
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await showView(page, '3D');
+  const model = bench(page).getByRole('application', {
+    name: '3D preview of the print geometry'
+  });
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  await settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ })
+    .click();
+  const popover = bridgeDialog(page);
+  await popover.getByLabel('Width (mm)').fill('1.4');
+  await check.hold();
+  await popover.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
+  await check.held();
+  const box = await model.boundingBox();
+  if (!box) throw new Error('The 3D view has no box.');
+  await page.mouse.click(box.x + 12, box.y + 12);
+  await expect(popover).toHaveCount(0);
+  await check.release();
+});
+
+test('the colour controls sit in the artwork panel and change the number of paints', async ({
+  page
+}) => {
+  await page.goto('/');
+  const photo = fileURLToPath(
+    new URL('../../fixtures/reference/plates-photo.png', import.meta.url)
+  );
+  await workspaceReady(page);
+  await page.getByLabel('Picture file', { exact: true }).setInputFiles(photo);
+  await expect(page.getByRole('img', { name: 'The chart, 34 by 23 tiles' })).toBeVisible();
+
+  await openSection(artwork(page), 'Colours');
+  const colours = artwork(page).getByRole('region', { name: 'Colours' });
+  const modes = colours.getByRole('group', { name: 'Colour mode' });
+  await expect(modes.getByRole('button', { name: 'Colour', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(modes.getByRole('button', { name: 'Grey', exact: true })).toBeVisible();
+  await expect(modes.getByRole('button', { name: 'B & W', exact: true })).toBeVisible();
+  await expect(colours.getByLabel('Canvas colour')).toBeVisible();
+  // They no longer belong to the settings.
+  await openSection(settings(page), 'Tile sizing');
+  await expect(settings(page).getByLabel('Most paints')).toHaveCount(0);
+  await expect(settings(page).getByRole('group', { name: 'Colour mode' })).toHaveCount(0);
+
+  const most = colours.getByLabel('Most paints', { exact: true });
+  const many = await page.getByText(/ tiles · \d+ in all · \d+ paints ·/).textContent();
+  await most.fill('3');
+  const fewer = page.getByText(/ tiles · \d+ in all · 3 paints ·/);
+  await expect(fewer).toBeVisible();
+  expect(many).toContain(' · 16 paints ·');
+  await modes.getByRole('button', { name: 'B & W', exact: true }).click();
+  await expect(page.getByText(/ tiles · \d+ in all · 2 paints ·/)).toBeVisible();
+  await expect(most).toBeDisabled();
+});
+
+test('the highlights stay chosen across views, and the canvas controls explain the view', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await showView(page, 'Plate');
+  const islands = bench(page).getByRole('checkbox', { name: /^Islands\b/ });
+  await islands.uncheck();
+  await showView(page, 'Painted result');
+  await showView(page, 'Plate');
+  await expect(islands).not.toBeChecked();
+  await showView(page, '3D');
+  await expect(bench(page).getByRole('checkbox', { name: /^Islands\b/ })).toHaveCount(0);
+  await showView(page, 'Top');
+  await expect(islands).not.toBeChecked();
+
+  const controls = bench(page).getByRole('group', { name: 'View controls' });
+  const help = controls.getByRole('button', { name: 'How to move around this view' });
+  const canvas = page.getByRole('application', { name: 'Canvas view' });
+  const description = canvas.locator(':scope').evaluate((element) => {
+    const id = element.getAttribute('aria-describedby') ?? '';
+    return document.getElementById(id)?.textContent.trim();
+  });
+  expect(await description).toMatch(/^Drag to pan, scroll or pinch to zoom/);
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+  await help.click();
+  await expect(help).toHaveAttribute('aria-expanded', 'true');
+  await expect(controls.getByText(/^Drag to pan, scroll or pinch to zoom/)).toBeVisible();
+  await help.press('Escape');
+  await expect(help).toHaveAttribute('aria-expanded', 'false');
+  for (const name of ['Zoom out', 'Zoom in', 'Reset view']) {
+    await expect(controls.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+});
+
 test('the keyed 3D preview and print files follow the chosen paint order', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
@@ -1053,9 +1364,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   await expect(coats.first()).not.toHaveAttribute('fill', '#c6532d');
 
   await showView(page, 'Plate');
-  await viewTrigger(page).click();
-  await page.getByRole('checkbox', { name: 'Show painted result alongside' }).check();
-  await page.keyboard.press('Escape');
+  await bench(page).getByRole('checkbox', { name: 'Show painted result alongside' }).check();
   await showView(page, '3D');
   const exploded = page.getByRole('button', { name: 'Exploded', exact: true });
   await expect(exploded).toBeEnabled();
@@ -2806,7 +3115,6 @@ test('compact header follows the visual order with keyboard Tab', async ({ page 
   const first = page.getByRole('button', { name: 'chart-0', exact: true });
   const controls = [
     first,
-    viewTrigger(page),
     page.getByRole('button', { name: 'Files', exact: true }),
     page.getByRole('button', { name: 'Theme', exact: true })
   ];
@@ -3649,13 +3957,15 @@ test.describe('narrow workspace', () => {
     await openSection(artwork(page), 'Artwork');
     await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
     await panels.getByRole('button', { name: 'Settings' }).tap();
-    await settings(page).getByLabel('About island supports').tap();
+    await settings(page).getByLabel('About bridges').tap();
     await expect(settings(page).getByText(/Loose pieces, like the centre of an O/)).toBeVisible();
-    await openSection(settings(page), 'Island supports');
-    const supports = settings(page).getByRole('region', { name: 'Island supports' });
+    await openSection(settings(page), 'Bridges');
+    const supports = settings(page).getByRole('region', { name: 'Bridges' });
     await supports.getByRole('button', { name: 'Raised', exact: true }).tap();
+    // The views live in the canvas panel, which a narrow screen shows on its own.
+    await panels.getByRole('button', { name: 'Canvas' }).tap();
     await showView(page, 'Plate');
-    const bridge = bench(page).getByRole('button', { name: '1 · Connector', exact: true });
+    const bridge = bench(page).getByRole('button', { name: '1 · Raised bridge', exact: true });
     await bridge.tap();
     const popover = bridgeDialog(page);
     await expect(popover).toBeVisible();
@@ -3667,7 +3977,7 @@ test.describe('narrow workspace', () => {
         popoverBox.y + popoverBox.height <= bridgeBox.y
     ).toBe(true);
     await popover.getByRole('button', { name: 'Close', exact: true }).tap();
-    await bench(page).getByRole('button', { name: 'Add support', exact: true }).tap();
+    await bench(page).getByRole('button', { name: 'Add bridge', exact: true }).tap();
     await expect(bench(page)).toBeVisible();
     const canvas = page.getByRole('application', { name: 'Canvas view' });
     const placement = canvas.locator('svg rect.target');
@@ -3705,20 +4015,19 @@ test.describe('narrow workspace', () => {
       tap.mm,
       0
     );
-    await page.touchscreen.tap(tap.x, tap.y);
-    await expect(bench(page).getByRole('status')).toContainText('Apply support');
-    await bench(page).getByRole('button', { name: 'Apply support' }).tap();
+    // A placed end carries a handle, so the second end goes a little to one side.
+    await page.touchscreen.tap(tap.x + 40, tap.y);
+    await expect(bench(page).getByRole('status')).toContainText('choose Apply to check');
+    await bench(page).getByRole('button', { name: 'Apply', exact: true }).tap();
     await expect(bench(page).getByRole('alert')).toBeVisible();
     await bench(page).getByRole('button', { name: 'Cancel', exact: true }).tap();
 
     await panels.getByRole('button', { name: 'Settings' }).tap();
-    await supports.getByRole('button', { name: 'Add support', exact: true }).press('Enter');
+    await supports.getByRole('button', { name: 'Add bridge', exact: true }).press('Enter');
     await bench(page).getByText('Enter end coordinates', { exact: true }).press('Enter');
     await expect(bench(page).getByLabel('End 1 X (mm)')).toBeVisible();
     await bench(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await viewTrigger(page).tap();
-    await expect(viewOption(page, 'Painted result')).toBeInViewport();
-    await page.keyboard.press('Escape');
+    await expect(viewButton(page, 'Painted result')).toBeInViewport();
     await page.getByRole('button', { name: 'Files', exact: true }).tap();
     await expect(page.getByRole('button', { name: 'Save 3MF' })).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 768 });

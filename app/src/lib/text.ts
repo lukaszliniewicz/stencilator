@@ -110,10 +110,13 @@ export const text = {
       `Rounded to whole pixels at ${num(dpi)} DPI: ${num(tileMm, 3)} mm tiles, ${num(lineMm, 3)} mm lines.`,
     noLines: 'Without grid lines there are no stencils: their holes would run together.',
     thinLines: (minMm: number) => `Lines under ${num(minMm, 2)} mm make fragile stencils.`,
-    paints: 'Paints',
+    colourHeading: 'Colours',
+    colourSummary: (mode: 'colour' | 'greyscale' | 'black-white', most: number) =>
+      mode === 'black-white'
+        ? 'Black and white'
+        : `${mode === 'colour' ? 'Colour' : 'Greyscale'}, up to ${num(most)}`,
     mode: 'Colour mode',
     modes: { colour: 'Colour', greyscale: 'Grey', 'black-white': 'B & W' },
-    modeNames: { colour: 'Colour', greyscale: 'Greyscale', 'black-white': 'Black and white' },
     colours: 'Most paints',
     twoPaints: 'Black and white always uses two paints.',
     background: 'Canvas colour',
@@ -415,7 +418,13 @@ export const text = {
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     reset: 'Reset view',
+    controls: 'View controls',
+    helpLabel: 'How to move around this view',
     help: 'Drag to pan, scroll or pinch to zoom. When focused, use the arrow keys, plus, minus or 0 to reset.'
+  },
+
+  canvas: {
+    stencils: 'Stencils'
   },
 
   help: {
@@ -531,7 +540,7 @@ export const text = {
     forPrinting: 'For the slicer',
     inspect: 'Check each plate at actual size in your slicer. Each plate goes on the bed flat.',
     supportIslands:
-      'Loose islands fall out after printing. Add supports, change the artwork or use a stencil font.',
+      'Loose islands fall out after printing. Add bridges, change the artwork or use a stencil font.',
     inspectThinWebs:
       'Check that thin webs are filled in the slice. They can break when you lift the plate.',
     inspectNarrowOpenings:
@@ -539,9 +548,9 @@ export const text = {
   },
 
   supports: {
-    heading: 'Island supports',
+    heading: 'Bridges',
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
-    note: 'Flat bridges leave unpainted lines. Raised connectors leave the work-face openings clear.',
+    note: 'Flat bridges leave unpainted lines. Raised bridges stand clear of the work, so the openings paint fully.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
     width: 'Width (mm)',
     clearance: 'Above work (mm)',
@@ -553,7 +562,10 @@ export const text = {
     roofNote:
       'Triangular and teardrop roofs slope up from both feet so there is no horizontal span over the opening. They make the bridge taller.',
     footprint: 'Solid feet · dashed beam above',
-    clickBridge: 'Select a bridge to edit it.',
+    clickBridge:
+      'Select a bridge to edit it. Drag either end to move it, or press Delete to remove it.',
+    dragHint: 'drag an end to move it',
+    removeKey: 'Shortcut: Delete',
     dimensions: 'Bridge dimensions',
     applyThis: 'Apply to this bridge',
     applyAll: 'Apply to all raised bridges',
@@ -563,45 +575,46 @@ export const text = {
     dimensionRange:
       'Use a width of 0.6–5 mm and a thickness of 0.4–5 mm. Clearance must be 0.4–30 mm and at least 0.2 mm above the top of the plate.',
     coordinates: 'Enter end coordinates',
-    onPlate: (paint: number) => `Supports on plate ${num(paint + 1)}`,
-    item: (i: number, raised: boolean) => `${num(i + 1)} · ${raised ? 'Connector' : 'Flat bridge'}`,
+    onPlate: (paint: number) => `Bridges on plate ${num(paint + 1)}`,
+    item: (i: number, raised: boolean) =>
+      `${num(i + 1)} · ${raised ? 'Raised bridge' : 'Flat bridge'}`,
     span: (value: number) => `${num(value, 2)} mm span`,
-    none: 'No supports placed.',
-    add: 'Add support',
+    none: 'No bridges placed.',
+    add: 'Add bridge',
     move: 'Move ends',
-    remove: 'Remove support',
+    remove: 'Remove bridge',
     oldRemoval: 'Old removal',
     discardRemoval: 'Discard old removal',
     restore: 'Restore suggestions',
     placement:
-      'Place both ends on the plate. Each outlined foot must fit entirely on solid material.',
+      'Click the plate to place each end, then drag an end to adjust it. Each foot must rest entirely on solid material.',
     placing: (end: number) => `Place end ${num(end + 1)} on solid material`,
-    placed: 'Adjust the ends or choose Apply support to check their positions.',
+    placed: 'Adjust the ends, or choose Apply to check their positions.',
     coordinate: (end: number, axis: 'X' | 'Y') => `End ${num(end + 1)} ${axis} (mm)`,
-    apply: 'Apply support',
+    apply: 'Apply',
     cancel: 'Cancel',
     checking: 'Checking landings…',
     unchanged: (i: number, raised: boolean, problem: string) =>
-      `${raised ? 'Connector' : 'Flat bridge'} ${num(i + 1)} was not changed. ${problem}`,
+      `${raised ? 'Raised bridge' : 'Flat bridge'} ${num(i + 1)} was not changed. ${problem}`,
     bothEnds: 'Enter both ends within the plate.',
     tooMany:
-      'This project already has 512 support edits. Remove a manual addition or restore suggestions.',
+      'This project already has 512 bridge edits. Remove a manual addition or restore suggestions.',
     issues: {
       landings: 'Each end needs room for its full landing on solid material.',
-      span: 'The support must cross one opening between two separate pieces of the plate.',
-      conflict: 'This support would touch another manual support.',
+      span: 'The bridge must cross one opening between two separate pieces of the plate.',
+      conflict: 'This bridge would touch another bridge you placed.',
       clearance: 'Leave at least 0.2 mm between the bridge clearance and the top of the plate.',
       suggestion:
-        'This saved removal no longer matches a suggested support. Review the new suggestions.'
+        'This saved removal no longer matches a suggested bridge. Review the new suggestions.'
     },
-    count: (n: number) => plural(n, 'raised connector', 'raised connectors'),
-    single: (n: number) => `${plural(n, 'island', 'islands')} with one connector towards the rim`,
+    count: (n: number) => plural(n, 'raised bridge', 'raised bridges'),
+    single: (n: number) => `${plural(n, 'island', 'islands')} with one bridge towards the rim`,
     long: (n: number) => plural(n, 'long free span', 'long free spans'),
-    unplaced: (n: number) => plural(n, 'unplaced support edit', 'unplaced support edits'),
+    unplaced: (n: number) => plural(n, 'unplaced bridge edit', 'unplaced bridge edits'),
     unmatched: (n: number) =>
       `${plural(n, 'saved removal no longer matches', 'saved removals no longer match')} the suggestions`,
     missingPaints: (n: number) =>
-      `${plural(n, 'saved support edit', 'saved support edits')} for unticked or missing paints.`
+      `${plural(n, 'saved bridge edit', 'saved bridge edits')} for unticked or missing paints.`
   },
 
   finishing: {
