@@ -265,7 +265,7 @@ fn settings_are_discovered_as_a_sparse_patch_and_preserve_saved_edits() {
     session.save(&revised, "with-smaller-bed.stencilator");
     let bytes = fs::read(temp.path().join("with-smaller-bed.stencilator")).unwrap();
     let project: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(project["stencilator"], 4);
+    assert_eq!(project["stencilator"], 6);
     assert_eq!(project["freeform"]["size"], json!({"width_mm": 50.0}));
     assert_eq!(project["freeform"]["support_edits"], edits);
     assert_eq!(project["freeform"]["paint_order"], order);
@@ -292,7 +292,7 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
         "settings": {"freeform": {
             "size": {"width_mm": 20},
             "registration_clearance_mm": 0.3,
-            "raised_connectors": {"width_mm": 1.4, "clearance_mm": 4.2},
+            "raised_connectors": {"width_mm": 1.4, "clearance_mm": 4.2, "roof": "teardrop"},
             "finish": {"mark": "number"}
         }}
     });
@@ -312,6 +312,8 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
             "--raised-connectors=1.4",
             "--connector-clearance",
             "4.2",
+            "--connector-roof",
+            "teardrop",
             "--mark",
             "number",
             "--save",
@@ -345,7 +347,7 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
     session.save(&adjusted, "adjusted.stencilator");
     let project = fs::read(dir.join("adjusted.stencilator")).unwrap();
     let project = stencilator_core::project::read_project(&project).unwrap();
-    assert_eq!(project.stencilator, 4);
+    assert_eq!(project.stencilator, 6);
     assert!(project.freeform.registration_clearance_mm.is_none());
     assert_eq!(project.freeform.size, stencilator_core::project::ArtworkSize::HeightMm(18.0));
     assert_eq!(project.freeform.finish.mark, stencilator_core::plate::Mark::Number);
@@ -355,9 +357,37 @@ fn checks_text_and_exports_the_same_project_and_print_set_as_the_cli() {
             width_mm: 1.4,
             clearance_mm: 4.2,
             beam_mm: 1.2,
+            roof: stencilator_core::plate::RoofProfile::Teardrop,
             ..stencilator_core::plate::RaisedSettings::default()
         }
     );
+}
+
+#[test]
+fn patching_an_old_raised_roof_keeps_its_geometry_options() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let legacy = json!({
+        "stencilator": 5,
+        "source": {"kind": "text", "text": "O", "font_mm": 30, "colour": "#000000"},
+        "freeform": {"raised_connectors": {"roof": "teardrop"}}
+    });
+    fs::write(dir.join("old.stencilator"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut session = Session::start(dir);
+    session.save(
+        &json!({
+            "source": {"kind": "project", "path": "old.stencilator"},
+            "settings": {"freeform": {"raised_connectors": {"warn_mm": 25.0}}}
+        }),
+        "updated.stencilator",
+    );
+    let project = fs::read(dir.join("updated.stencilator")).unwrap();
+    let project = stencilator_core::project::read_project(&project).unwrap();
+    assert_eq!(project.stencilator, 5);
+    let raised = project.freeform.raised_connectors.unwrap();
+    assert_eq!(raised.roof, stencilator_core::plate::RoofProfile::Teardrop);
+    assert!((raised.warn_mm - 25.0).abs() < f64::EPSILON);
+    assert!(!raised.chamfer_feet && !raised.normal_roof);
 }
 
 #[test]

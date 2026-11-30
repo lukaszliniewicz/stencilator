@@ -28,6 +28,9 @@ pub(crate) struct TilesArgs {
     /// from --tile and --line. Art scaled up by a whole factor counts at its drawn size.
     #[arg(long, conflicts_with = "canvas", help_heading = "Grid")]
     pixels: bool,
+    /// Keep one tile per artwork pixel and calculate the tile side from the printer bed.
+    #[arg(long, conflicts_with_all = ["canvas", "pixels", "tile"], help_heading = "Grid")]
+    fit_to_bed: bool,
     /// Side of a tile in millimetres [default: 5]
     #[arg(long, value_name = "MM", help_heading = "Grid")]
     tile: Option<f64>,
@@ -74,6 +77,9 @@ impl TilesArgs {
         }
         if self.pixels {
             tiles.sizing = Sizing::Pixels.into();
+        }
+        if self.fit_to_bed {
+            tiles.sizing = Sizing::Bed.into();
         }
         if let Some(tile) = self.tile {
             tiles.tile_mm = tile;

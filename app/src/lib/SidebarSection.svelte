@@ -5,7 +5,6 @@
   let {
     title,
     help,
-    compact = false,
     open = $bindable(false),
     heading = $bindable<HTMLButtonElement>(),
     summary,
@@ -13,7 +12,6 @@
   }: {
     title: string;
     help?: string | undefined;
-    compact?: boolean;
     open?: boolean;
     heading?: HTMLButtonElement | undefined;
     summary?: Snippet;
@@ -24,9 +22,9 @@
   let explaining = $state(false);
 </script>
 
-<section aria-labelledby={id} class:compact>
+<section aria-labelledby={id}>
   <div class="heading">
-    <h2 class:label={compact} class:group={!compact}>
+    <h3 class="label">
       <button
         type="button"
         {id}
@@ -42,7 +40,7 @@
         </svg>
         {title}
       </button>
-    </h2>
+    </h3>
     {#if help}
       <button
         type="button"
@@ -80,16 +78,16 @@
     min-width: 0;
   }
 
-  h2 {
+  h3 {
     min-width: 0;
   }
 
-  h2 button {
+  h3 button {
     display: flex;
     gap: 8px;
     align-items: center;
     padding: 5px 0;
-    min-height: 40px;
+    min-height: 34px;
     border: 0;
     background: none;
     font: inherit;
@@ -99,22 +97,18 @@
     letter-spacing: inherit;
   }
 
-  .compact h2 button {
-    min-height: 34px;
-  }
-
-  h2 button:hover,
+  h3 button:hover,
   .help:hover,
   .help[aria-expanded='true'] {
     color: var(--tint-text);
   }
 
-  h2 svg {
+  h3 svg {
     flex: none;
     color: var(--text-3);
   }
 
-  h2 button[aria-expanded='true'] svg {
+  h3 button[aria-expanded='true'] svg {
     transform: rotate(90deg);
   }
 
@@ -154,8 +148,7 @@
   }
 
   @media (pointer: coarse) {
-    h2 button,
-    .compact h2 button {
+    h3 button {
       min-height: 44px;
     }
 

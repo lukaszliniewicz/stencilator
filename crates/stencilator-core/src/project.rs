@@ -9,7 +9,8 @@
 //! Flat bridges need format 2 and a registration frame needs format 3. Raised
 //! connectors, support edits, custom dimensions for disabled supports, paint order
 //! and finishing need format 4. Shaped roofs and per-connector dimensions need
-//! format 5. Projects save in the earliest format that describes their settings.
+//! format 5. Bed sizing, chamfered feet and normal roof thickness need format 6.
+//! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
 //! {
@@ -27,12 +28,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::artwork::{ArtworkSettings, Size};
 use crate::chart::{ChartSettings, Sizing};
 use crate::colour::Rgb;
-use crate::plate::{FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
+use crate::geometry::{UM_PER_MM, um};
+use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = CONNECTOR_FORMAT;
+pub const FORMAT: u32 = BED_SIZING_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -40,6 +42,7 @@ const BRIDGES_FORMAT: u32 = 2;
 const REGISTRATION_FORMAT: u32 = 3;
 const SHAPING_FORMAT: u32 = 4;
 const CONNECTOR_FORMAT: u32 = 5;
+const BED_SIZING_FORMAT: u32 = 6;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -286,6 +289,8 @@ pub enum TileSizing {
     Canvas,
     /// One tile per pixel.
     Pixels,
+    /// One tile per artwork pixel, sized to fit the project's bed.
+    Bed,
 }
 
 impl From<Sizing> for TileSizing {
@@ -293,6 +298,7 @@ impl From<Sizing> for TileSizing {
         match sizing {
             Sizing::Canvas => TileSizing::Canvas,
             Sizing::Pixels => TileSizing::Pixels,
+            Sizing::Bed => TileSizing::Bed,
         }
     }
 }
@@ -302,6 +308,7 @@ impl From<TileSizing> for Sizing {
         match sizing {
             TileSizing::Canvas => Sizing::Canvas,
             TileSizing::Pixels => Sizing::Pixels,
+            TileSizing::Bed => Sizing::Bed,
         }
     }
 }
@@ -372,7 +379,7 @@ impl Default for Freeform {
 }
 
 /// How large free-form artwork is made, as the file names it: `"natural"`,
-/// `{"width_mm": 200}`, `{"height_mm": 120}` or `{"within_mm": [200, 120]}`.
+/// `"bed"`, `{"width_mm": 200}`, `{"height_mm": 120}` or `{"within_mm": [200, 120]}`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -385,6 +392,8 @@ pub enum ArtworkSize {
     HeightMm(f64),
     /// As large as fits this box.
     WithinMm([f64; 2]),
+    /// As large as fits the bed, including the plate's margin and any keyed frame.
+    Bed,
 }
 
 impl From<Size> for ArtworkSize {
@@ -394,17 +403,6 @@ impl From<Size> for ArtworkSize {
             Size::Width(w) => ArtworkSize::WidthMm(w),
             Size::Height(h) => ArtworkSize::HeightMm(h),
             Size::Within(w, h) => ArtworkSize::WithinMm([w, h]),
-        }
-    }
-}
-
-impl From<ArtworkSize> for Size {
-    fn from(size: ArtworkSize) -> Self {
-        match size {
-            ArtworkSize::Natural => Size::Natural,
-            ArtworkSize::WidthMm(w) => Size::Width(w),
-            ArtworkSize::HeightMm(h) => Size::Height(h),
-            ArtworkSize::WithinMm([w, h]) => Size::Within(w, h),
         }
     }
 }
@@ -440,7 +438,8 @@ impl Default for Stencils {
 }
 
 /// Everything in a project but the artwork and its fonts: what a shell's controls change.
-/// As in a project file, fields left out take the engine's defaults.
+/// As in a project file, fields left out take their JSON defaults.
+/// Raised connector options omitted from JSON retain legacy geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
 pub struct Settings {
@@ -492,7 +491,10 @@ impl Project {
         let t = &self.tiles;
         ChartSettings {
             sizing: t.sizing.into(),
-            canvas_mm: (t.canvas_mm[0], t.canvas_mm[1]),
+            canvas_mm: match t.sizing {
+                TileSizing::Bed => self.stencils.bed_mm.into(),
+                _ => t.canvas_mm.into(),
+            },
             tile_mm: t.tile_mm,
             line_mm: t.line_mm,
             dpi: t.dpi,
@@ -518,7 +520,13 @@ impl Project {
     pub fn artwork_settings(&self) -> ArtworkSettings {
         let f = &self.freeform;
         ArtworkSettings {
-            size: f.size.into(),
+            size: match f.size {
+                ArtworkSize::Natural => Size::Natural,
+                ArtworkSize::WidthMm(w) => Size::Width(w),
+                ArtworkSize::HeightMm(h) => Size::Height(h),
+                ArtworkSize::WithinMm([w, h]) => Size::Within(w, h),
+                ArtworkSize::Bed => self.artwork_bed_size(),
+            },
             cell_mm: f.cell_mm,
             mode: self.colours.mode.into(),
             n_colours: self.colours.count,
@@ -526,6 +534,27 @@ impl Project {
             min_patch_mm2: f.min_patch_mm2,
             seed: self.colours.seed,
         }
+    }
+
+    fn artwork_bed_size(&self) -> Size {
+        let f = &self.freeform;
+        // This accessor can be called before validation. Only convert a usable gap;
+        // the plate settings still report any invalid value.
+        let (x, y) = f
+            .registration_clearance_mm
+            .filter(|gap| FRAME_CLEARANCE_MM.contains(gap))
+            .map_or((0, 0), |gap| crate::registration::frame_allowance_um(um(gap)));
+        // Snap the available artwork area down to complete cells before grid() rounds
+        // its result. This also keeps an exact bed fit after exporting in micrometres.
+        let cell = f64::from(um(f.cell_mm).max(1));
+        let margins = 2.0 * f64::from(um(f.margin_mm));
+        let extent = |bed: f64, allowance| {
+            // Keep exact micrometre values even if multiplying by 1000 introduces a rounding error.
+            let nearest = (bed * UM_PER_MM).round_ties_even();
+            let bed_um = if nearest / UM_PER_MM > bed { nearest - 1.0 } else { nearest };
+            ((bed_um - margins - f64::from(allowance)) / cell).floor() * cell / UM_PER_MM
+        };
+        Size::Within(extent(self.stencils.bed_mm[0], x), extent(self.stencils.bed_mm[1], y))
     }
 
     /// Takes free-form mode's artwork settings, and the colour settings both modes share.
@@ -656,8 +685,22 @@ impl Project {
     /// The first settings error.
     pub fn check(&self) -> Result<(), Error> {
         self.chart_settings().check()?;
-        self.artwork_settings().check()?;
-        if self.mode == Mode::Freeform { self.plate_settings().check() } else { self.plate_settings().check_values() }
+        let plates = self.plate_settings();
+        if self.mode == Mode::Freeform {
+            plates.check()?;
+        } else {
+            plates.check_values()?;
+        }
+        let artwork = self.artwork_settings();
+        if self.freeform.size == ArtworkSize::Bed {
+            let Size::Within(w, h) = artwork.size else { unreachable!() };
+            if w < 1.0 || h < 1.0 {
+                return Err(Error::Settings(
+                    "There is no room for artwork inside the margins and frame. Reduce the margin, remove the frame or use a larger bed.".to_owned(),
+                ));
+            }
+        }
+        artwork.check()
     }
 
     /// The font files the artwork is set in, in order: each font the project names, from
@@ -706,10 +749,13 @@ impl Project {
 
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
-        if [freeform.raised_connectors, freeform.inactive_raised_connectors]
-            .into_iter()
-            .flatten()
-            .any(|raised| !raised.roof.is_flat())
+        let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
+        if self.tiles.sizing == TileSizing::Bed
+            || freeform.size == ArtworkSize::Bed
+            || raised.into_iter().flatten().any(|r| r.chamfer_feet || r.normal_roof)
+        {
+            (BED_SIZING_FORMAT, "bed sizing, chamfered connector feet or normal roof thickness")
+        } else if raised.into_iter().flatten().any(|raised| !raised.roof.is_flat())
             || freeform.support_edits.iter().any(|edit| edit.raised.is_some())
         {
             (CONNECTOR_FORMAT, "shaped connector roofs or per-connector dimensions")
@@ -965,8 +1011,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 6}"#),
-            "This project was saved by a newer version of Stencilator (format 6); this one opens up to format 5. \
+            message(r#"{"stencilator": 7}"#),
+            "This project was saved by a newer version of Stencilator (format 7); this one opens up to format 6. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1005,7 +1051,12 @@ mod tests {
         assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 3);
 
         settings.bridge_width_mm = None;
-        settings.raised_connectors = Some(RaisedSettings { width_mm: 1.61, ..RaisedSettings::default() });
+        settings.raised_connectors = Some(RaisedSettings {
+            width_mm: 1.61,
+            chamfer_feet: false,
+            normal_roof: false,
+            ..RaisedSettings::default()
+        });
         settings.support_edits = vec![
             SupportEdit {
                 paint: Colour([0; 3]),
@@ -1066,6 +1117,74 @@ mod tests {
         assert!(project.check().unwrap_err().to_string().contains("work face"));
         project.mode = Mode::Tiles;
         assert!(read_project(&project.to_json()).is_ok());
+    }
+
+    #[test]
+    fn new_roof_and_feet_flags_round_trip_without_upgrading_old_roofs() {
+        let old = br##"{
+            "stencilator": 5,
+            "source": {"kind": "text", "text": "O", "font_mm": 30, "colour": "#000000"},
+            "freeform": {"raised_connectors": {"roof": "teardrop", "beam_mm": 1.0}}
+        }"##;
+        let mut project = read_project(old).unwrap();
+        let raised = project.freeform.raised_connectors.as_mut().unwrap();
+        assert_eq!(raised.roof, crate::plate::RoofProfile::Teardrop);
+        assert!(!raised.normal_roof && !raised.chamfer_feet);
+        assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 5);
+
+        let raised = project.freeform.raised_connectors.as_mut().unwrap();
+        raised.normal_roof = true;
+        raised.chamfer_feet = true;
+        let bytes = project.to_json();
+        let reopened = read_project(&bytes).unwrap();
+        assert_eq!(reopened.stencilator, 6);
+        assert_eq!(reopened.plate_settings(), project.plate_settings());
+        assert_eq!(reopened.to_json(), bytes);
+    }
+
+    #[test]
+    fn bed_sizing_leaves_room_for_margins_and_the_entire_keyed_frame() {
+        use crate::artwork::label_drawing;
+        use crate::geometry::{BedFit, bed_fit, mm};
+        use crate::plate::{build_plates, registration_frame};
+
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+            <rect width="100" height="100" fill="#000"/></svg>"##;
+        let mut project = Project::new(Source::Svg { name: "square.svg".to_owned(), data: svg.to_vec() });
+        project.freeform.size = ArtworkSize::Bed;
+        project.freeform.cell_mm = 0.25;
+        project.freeform.margin_mm = 4.0;
+        project.freeform.registration_clearance_mm = Some(0.35);
+        project.stencils.bed_mm = [75.0, 55.25];
+        let opened = read_project(&project.to_json()).unwrap();
+        assert_eq!(opened.stencilator, 6);
+        let drawing = crate::drawing::parse_svg(svg, &[]).unwrap();
+        let artwork = label_drawing(&drawing, &opened.artwork_settings()).unwrap();
+        let plates = build_plates(&artwork, &opened.plate_settings(), &[]).unwrap();
+        let frame = registration_frame(&plates).unwrap();
+        let size = (mm(frame.size_um.0), mm(frame.size_um.1));
+        assert_eq!(bed_fit(size, opened.stencils.bed_mm.into()), BedFit::AsDrawn);
+        assert!(size.1 > 55.0 && size.1 <= 55.25, "{size:?}");
+
+        project.freeform.margin_mm = 30.0;
+        assert!(project.check().unwrap_err().to_string().contains("no room for artwork"));
+    }
+
+    #[test]
+    fn bed_sizing_keeps_complete_cells_at_decimal_limits_and_rejects_invalid_clearance() {
+        let mut project = Project::new(Source::Svg { name: "square.svg".to_owned(), data: Vec::new() });
+        project.freeform.size = ArtworkSize::Bed;
+        project.freeform.margin_mm = 2.0;
+        project.freeform.cell_mm = 0.1;
+        project.freeform.registration_clearance_mm = Some(0.1);
+        project.stencils.bed_mm = [50.0, 50.3];
+        assert_eq!(project.artwork_settings().size, Size::Within(35.8, 33.1));
+        project.stencils.bed_mm[1] = 50.2999;
+        assert_eq!(project.artwork_settings().size, Size::Within(35.8, 33.0));
+
+        project.freeform.registration_clearance_mm = Some(1e9);
+        assert!(project.check().unwrap_err().to_string().contains("registration clearance"));
+        assert_eq!(project.artwork_settings().size, Size::Within(46.0, 46.2));
     }
 
     #[test]

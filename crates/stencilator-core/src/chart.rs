@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use crate::Error;
 use crate::colour::Rgb;
-use crate::layout::{GridLayout, fit_layout, pixel_layout};
+use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
 use crate::quantise::{ColourMode, quantise};
 use crate::resample::{flatten, resize_box};
@@ -37,6 +37,8 @@ pub enum Sizing {
     /// One tile per pixel of the picture, for pixel art; the canvas follows. Pixel art
     /// scaled up by a whole factor counts at the size it was drawn.
     Pixels,
+    /// One tile per artwork pixel, with tile side calculated to fit the bed.
+    Bed,
 }
 
 /// Everything that decides which tiles a chart has and what colour they are.
@@ -44,7 +46,7 @@ pub enum Sizing {
 pub struct ChartSettings {
     /// How the number of tiles is decided.
     pub sizing: Sizing,
-    /// Width and height of the canvas in millimetres, when the grid is fitted to it.
+    /// Width and height of the canvas (or the bed for [`Sizing::Bed`]) in millimetres.
     pub canvas_mm: (f64, f64),
     /// Side of a tile in millimetres.
     pub tile_mm: f64,
@@ -80,7 +82,12 @@ impl ChartSettings {
             mm("The canvas width", self.canvas_mm.0, &CANVAS_MM)?;
             mm("The canvas height", self.canvas_mm.1, &CANVAS_MM)?;
         }
-        mm("The tile size", self.tile_mm, &TILE_MM)?;
+        if self.sizing == Sizing::Bed {
+            mm("The bed width", self.canvas_mm.0, &crate::plate::BED_MM)?;
+            mm("The bed depth", self.canvas_mm.1, &crate::plate::BED_MM)?;
+        } else {
+            mm("The tile size", self.tile_mm, &TILE_MM)?;
+        }
         mm("The line width", self.line_mm, &LINE_MM)?;
         if !DPI.contains(&self.dpi) {
             return Err(Error::Settings(format!(
@@ -163,6 +170,7 @@ pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart,
             settings.dpi,
         )?,
         Sizing::Pixels => pixel_layout(pixel_grid(image), settings.tile_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Bed => bed_layout(pixel_grid(image), settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
     let rgb = sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background);
     let palette = quantise(&rgb, settings.mode, settings.n_colours, settings.seed)?;

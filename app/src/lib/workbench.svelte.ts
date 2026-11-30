@@ -190,7 +190,7 @@ export class Workbench {
   progress = $state<FreeformStage>();
   saving = $state('');
   view: View = $state('chart');
-  plateView = $state<'top' | '3d'>('top');
+  plateView = $state<'top' | '3d'>('3d');
   comparePaint = $state(false);
   /** Which printability issues the Top view marks on the plate. */
   highlights = $state({ islands: true, webs: true, openings: true });
@@ -353,7 +353,7 @@ export class Workbench {
       if (
         !plate ||
         this.drawing ||
-        (this.supportKind === 'none' && (this.view !== 'stencil' || this.plateView !== 'top')) ||
+        (this.supportKind === 'none' && this.view !== 'stencil') ||
         this.screen !== 'bench' ||
         this.opening ||
         !this.current ||
@@ -414,6 +414,7 @@ export class Workbench {
     if (Object.is(this.settings[key], value)) return;
     this.#changing();
     this.settings[key] = value;
+    if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
   };
 
   chooseMode = (mode: ProjectMode): void => {
@@ -433,6 +434,13 @@ export class Workbench {
     this.settings.bedWidthMm = width;
     this.settings.bedDepthMm = depth;
     this.profileId = profileId;
+  };
+
+  toggleFrame = (): void => {
+    this.change(
+      'registrationClearanceMm',
+      this.settings.registrationClearanceMm === null ? 0.3 : null
+    );
   };
 
   setSupportKind = (kind: 'none' | SupportKind): void => {
@@ -516,6 +524,7 @@ export class Workbench {
     if (!this.ready || this.supportDraft || this.checkingSupport) return;
     this.screen = 'bench';
     this.view = 'stencil';
+    this.bedPart = null;
     this.supportProblem = '';
     this.#chosen = true;
     this.#support = support;
@@ -543,6 +552,7 @@ export class Workbench {
     if (!this.ready || !plate || this.supportKind === 'none' || this.checkingSupport) return;
     this.screen = 'bench';
     this.view = 'stencil';
+    this.bedPart = null;
     this.supportProblem = '';
     this.closeSupport();
     this.supportDraft = {
@@ -951,10 +961,10 @@ export class Workbench {
       this.#follow = undefined;
       this.#buildProblem = '';
       this.screen = 'bench';
-      this.plateView = view?.plateView ?? 'top';
+      this.plateView = view?.plateView ?? '3d';
       this.comparePaint = view?.comparePaint ?? false;
       this.bedPart = view?.bedPart ?? null;
-      this.view = view?.view ?? 'chart';
+      this.view = view?.view === 'bed' ? 'stencil' : (view?.view ?? 'chart');
 
       if (kind === 'project') this.settings = fromProjectSettings(project.settings);
       else {
@@ -969,14 +979,16 @@ export class Workbench {
           if (!replace) {
             this.settings.sizing =
               preset === 'pixel'
-                ? 'pixels'
+                ? this.settings.sizing === 'pixels'
+                  ? 'pixels'
+                  : 'bed'
                 : preset === 'tile'
                   ? 'canvas'
                   : guessSizing(source.info);
             if (preset) this.settings.projectMode = preset === 'freeform' ? 'freeform' : 'tiles';
           }
         } else {
-          this.settings.sizeMode = 'natural';
+          if (this.settings.sizeMode !== 'bed') this.settings.sizeMode = 'natural';
           this.settings.projectMode = 'freeform';
         }
         if (source.kind === 'text') {
@@ -992,6 +1004,7 @@ export class Workbench {
       this.artworkVersion++;
       this.editVersion++;
       if (cached) this.settings = { ...cached.edit.settings };
+      if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (source.kind === 'picture' && this.settings.sizeMode === 'natural')
         this.settings.sizeMode = 'width';
       this.typed = cached ? cached.edit.typed : source.kind === 'text' ? source.style : undefined;
@@ -1035,6 +1048,7 @@ export class Workbench {
     if (edit) {
       this.#changing();
       this.settings = { ...edit.settings };
+      if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (this.settings.projectMode === 'tiles' && this.view === 'result') this.view = 'chart';
       this.typed = edit.typed;
       this.fonts = edit.fonts;
@@ -1116,7 +1130,7 @@ export class Workbench {
       this.#engine.plateFile(index),
       build.frame ? this.#engine.frameFile() : undefined
     ]);
-    if (serial !== this.#buildSerial || this.opening || this.selectedPlate !== plate) return;
+    if (serial !== this.#buildSerial || this.opening) return;
     return {
       plate: mesh,
       frame,
@@ -1125,8 +1139,10 @@ export class Workbench {
   }
 
   showBedPart = (part: 'frame' | number): void => {
-    if (part === 'frame') this.bedPart = 'frame';
-    else this.select(part);
+    if (part === 'frame') {
+      this.cancelSupport();
+      this.bedPart = 'frame';
+    } else this.select(part);
   };
 
   async bedMesh(part: 'frame' | number): Promise<Uint8Array | undefined> {

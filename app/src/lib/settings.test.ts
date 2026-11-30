@@ -15,10 +15,10 @@ import {
 describe('settings', () => {
   const defaults = sanitise(undefined);
 
-  it('start from the engine defaults', () => {
+  it('starts from the app defaults for a new project', () => {
     expect(defaults).toEqual({
       projectMode: 'tiles',
-      sizing: 'canvas',
+      sizing: 'bed',
       canvasWidthMm: 200,
       canvasHeightMm: 200,
       tileMm: 5,
@@ -41,6 +41,8 @@ describe('settings', () => {
       connectorWidthMm: 1.2,
       connectorClearanceMm: 4,
       connectorRoof: 'flat',
+      normalRoof: true,
+      chamferFeet: true,
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
@@ -57,6 +59,27 @@ describe('settings', () => {
       skipped: [],
       stencilCanvasColour: false
     });
+  });
+
+  it('preserves old roof thickness and plain feet when a project omits both flags', () => {
+    const project = toProjectSettings({
+      ...defaults,
+      supportKind: 'raised',
+      connectorRoof: 'teardrop'
+    });
+    expect(project.freeform.raised_connectors).toMatchObject({
+      normal_roof: true,
+      chamfer_feet: true
+    });
+    delete project.freeform.raised_connectors?.normal_roof;
+    delete project.freeform.raised_connectors?.chamfer_feet;
+    const restored = fromProjectSettings(project);
+    expect(restored).toMatchObject({
+      connectorRoof: 'teardrop',
+      normalRoof: false,
+      chamferFeet: false
+    });
+    expect(toProjectSettings(restored)).toEqual(project);
   });
 
   it('keep what was stored and replace what is broken', () => {
@@ -93,7 +116,7 @@ describe('settings', () => {
     expect(read.merges).toEqual([['#9c3d17', '#e8772e']]);
     expect(read.skipped).toEqual(['#ffffff']);
     expect(read.stencilCanvasColour).toBe(false);
-    expect(sanitise({ sizing: 'stretch', merges: {} }).sizing).toBe('canvas');
+    expect(sanitise({ sizing: 'stretch', merges: {} }).sizing).toBe('bed');
   });
 
   it('leave out-of-range values for the engine to explain', () => {
@@ -174,6 +197,7 @@ describe('settings', () => {
 
   it('allows a valid large tile even if the default canvas would still be too small', () => {
     const repaired = normaliseDefaults({
+      sizing: 'canvas',
       dpi: 254,
       tileMm: 1_000,
       lineMm: 20,
@@ -271,8 +295,8 @@ describe('settings', () => {
       pixelsX,
       pixelsY
     });
-    expect(guessSizing(picture(22, 22))).toBe('pixels');
-    expect(guessSizing(picture(128, 64))).toBe('pixels');
+    expect(guessSizing(picture(22, 22))).toBe('bed');
+    expect(guessSizing(picture(128, 64))).toBe('bed');
     expect(guessSizing(picture(129, 64))).toBe('canvas');
   });
 

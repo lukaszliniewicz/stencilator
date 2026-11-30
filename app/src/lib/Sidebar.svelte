@@ -58,11 +58,11 @@
 
 <div class="sidebar">
   {#if bench.isFreeform}
-    <SidebarSection title={text.freeform.artwork} compact bind:open={artworkOpen}>
+    <SidebarSection title={text.freeform.artwork} bind:open={artworkOpen}>
       <ArtworkControls {bench} {choose} {typeText} />
     </SidebarSection>
   {:else}
-    <SidebarSection title={text.picture.heading} compact bind:open={artworkOpen}>
+    <SidebarSection title={text.picture.heading} bind:open={artworkOpen}>
       {#if bench.source}
         <img class="thumbnail" src={bench.pictureUrl} alt={text.picture.alt} />
         <p class="file">
@@ -76,7 +76,7 @@
     </SidebarSection>
   {/if}
 
-  <SidebarSection title={text.settings.colourHeading} compact bind:open={coloursOpen}>
+  <SidebarSection title={text.settings.colourHeading} bind:open={coloursOpen}>
     {#snippet summary()}
       {reducing ? text.settings.colourSummary(s.mode, s.colours) : ''}
     {/snippet}
@@ -106,7 +106,7 @@
   </SidebarSection>
 
   {#if paints}
-    <SidebarSection title={text.paints.heading} compact bind:open={paintsOpen}>
+    <SidebarSection title={text.paints.heading} bind:open={paintsOpen}>
       {#snippet summary()}
         {freeform ? text.coating.heading : text.paints.order(paints.counts.length)}
       {/snippet}
@@ -315,10 +315,6 @@
       {/if}
     </SidebarSection>
   {/if}
-
-  <footer class="note">
-    {#if bench.version}<p class="version">{text.engine(bench.version)}</p>{/if}
-  </footer>
 </div>
 
 <style>
@@ -521,17 +517,5 @@
     gap: 6px;
     padding-top: 10px;
     border-top: 1px solid var(--line);
-  }
-
-  footer {
-    margin-top: auto;
-    padding: 10px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .version {
-    color: var(--text-3);
   }
 </style>

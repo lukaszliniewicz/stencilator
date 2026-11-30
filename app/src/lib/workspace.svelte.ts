@@ -206,7 +206,7 @@ export class Workspace {
   readonly suggestedPreset: Preset = $derived(
     this.snapshot?.preferences.defaults.projectMode === 'freeform'
       ? 'freeform'
-      : this.snapshot?.preferences.defaults.sizing === 'pixels'
+      : (this.snapshot?.preferences.defaults.sizing ?? 'bed') !== 'canvas'
         ? 'pixel'
         : 'tile'
   );

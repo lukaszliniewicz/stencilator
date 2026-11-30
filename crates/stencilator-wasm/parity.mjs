@@ -30,6 +30,14 @@ const cases = [
     skip: [[255, 255, 255]],
   },
   {
+    name: "fox fitted to a narrow bed",
+    image: join(root, "fixtures/pixel-art/fox.png"),
+    settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
+    bed: [73.12, 116.34],
+    merges: [],
+    skip: [[255, 255, 255]],
+  },
+  {
     name: "photo with a 64-bit seed",
     image: join(root, "fixtures/reference/plates-photo.png"),
     settings: { ...reference[0].settings, n_colours: 7 },
@@ -47,6 +55,7 @@ for (const [n, fixture] of cases.entries()) {
   const s = fixture.settings;
   const image = fixture.image;
   const pixels = s.sizing === "pixels";
+  const bed = s.sizing === "bed";
   const bytes = readFileSync(image);
   let project = engine.Project.picture(basename(image), bytes);
   if (fixture.seed) {
@@ -64,6 +73,7 @@ for (const [n, fixture] of cases.entries()) {
     stencils: {
       merges: fixture.merges.map((pair) => pair.map(colour)), skipped: fixture.skip.map(colour),
       stencil_canvas_colour: true,
+      bed_mm: fixture.bed,
     },
   }), true);
   const source = new engine.Source(bytes);
@@ -90,8 +100,8 @@ for (const [n, fixture] of cases.entries()) {
   // the canvas colour to it.
   const common = [
     "tiles", image, "--stencil-canvas-colour",
-    ...(pixels ? ["--pixels"] : ["--canvas", `${s.canvas_mm[0]}x${s.canvas_mm[1]}`]),
-    "--tile", String(s.tile_mm), "--line", String(s.line_mm), "--dpi", String(s.dpi),
+    ...(bed ? ["--fit-to-bed", "--bed", fixture.bed.join("x")] : pixels ? ["--pixels"] : ["--canvas", s.canvas_mm.join("x")]),
+    ...(bed ? [] : ["--tile", String(s.tile_mm)]), "--line", String(s.line_mm), "--dpi", String(s.dpi),
     "--mode", s.mode, "--colours", String(s.n_colours),
     "--background", hex(s.background), "--grid-colour", hex(GRID),
     ...(fixture.seed ? ["--seed", fixture.seed] : []),
@@ -148,7 +158,7 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2 },
+        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true },
         registration_clearance_mm: 0.3,
         finish: { chamfer_mm: 0.4, mark: "ral", match_ral: true },
       },
@@ -183,7 +193,7 @@ const freeform = [
   {
     name: "raised O with triangular roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "triangular" } } },
+    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true } } },
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
   },
   {
@@ -201,6 +211,21 @@ const freeform = [
       },
     },
     fromProject: true,
+  },
+  {
+    name: "raised O with normal-thickness teardrop roofs",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop"],
+  },
+  {
+    name: "bed-fitted keyed badge",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: {
+      freeform: { size: "bed", registration_clearance_mm: 0.35, margin_mm: 4 },
+      stencils: { bed_mm: [81.33, 70.49] },
+    },
+    args: [badge, "--fit-to-bed", "--bed", "81.33x70.49", "--registration=0.35", "--margin", "4"],
   },
   {
     name: "badge in reverse coat order",

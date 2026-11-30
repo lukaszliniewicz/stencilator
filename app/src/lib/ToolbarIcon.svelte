@@ -1,5 +1,19 @@
 <script lang="ts">
-  let { name }: { name: 'undo' | 'redo' | 'light' | 'dark' | 'auto' } = $props();
+  let {
+    name
+  }: {
+    name:
+      | 'undo'
+      | 'redo'
+      | 'light'
+      | 'dark'
+      | 'auto'
+      | 'projects'
+      | 'export'
+      | 'printer'
+      | 'back'
+      | 'left-panel';
+  } = $props();
 </script>
 
 <svg
@@ -24,8 +38,19 @@
     />
   {:else if name === 'dark'}
     <path d="M16.9 12.3A7.1 7.1 0 0 1 7.7 3.1a7.1 7.1 0 1 0 9.2 9.2Z" />
-  {:else}
+  {:else if name === 'auto'}
     <rect x="2.5" y="3.5" width="15" height="10.5" rx="1" />
     <path d="M10 14v3m-3 0h6" />
+  {:else if name === 'projects'}
+    <path d="M2.5 15.5V5h5l2 2h8v8.5z" />
+  {:else if name === 'export'}
+    <path d="M10 2.5v10m-3.5-3.5 3.5 3.5L13.5 9M4 12v4.5h12V12" />
+  {:else if name === 'printer'}
+    <path d="M6 7V3h8v4M6 13H3V7h14v6h-3M6 10.5h8V17H6z" />
+  {:else if name === 'back'}
+    <path d="m8 4-6 6 6 6m-5-6h15" />
+  {:else}
+    <rect x="2.5" y="4" width="15" height="12" rx="1" />
+    <path d="M7 4v12" />
   {/if}
 </svg>

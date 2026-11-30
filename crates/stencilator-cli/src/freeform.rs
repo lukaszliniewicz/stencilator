@@ -69,6 +69,9 @@ pub(crate) struct FreeformArgs {
     /// default for both.
     #[arg(long, help_heading = "Size")]
     natural: bool,
+    /// Fit the artwork, margins and optional frame on the printer bed as drawn.
+    #[arg(long, conflicts_with_all = ["width", "height", "within", "natural"], help_heading = "Size")]
+    fit_to_bed: bool,
     /// Side of a cell in millimetres, the finest detail the plates follow [default: 0.1]
     #[arg(long, value_name = "MM", help_heading = "Size")]
     cell: Option<f64>,
@@ -228,6 +231,7 @@ impl FreeformArgs {
             (_, Some(h), _) => Some(ArtworkSize::HeightMm(h)),
             (_, _, Some((w, h))) => Some(ArtworkSize::WithinMm([w, h])),
             _ if self.natural => Some(ArtworkSize::Natural),
+            _ if self.fit_to_bed => Some(ArtworkSize::Bed),
             _ => None,
         } {
             f.size = size;
@@ -306,10 +310,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     let mut project = input.project()?;
     args.apply(&mut project)?;
     // Settings first, so that a typing mistake is reported before a large file is read.
-    let artwork_settings = project.artwork_settings();
     let plate_settings = project.plate_settings();
-    artwork_settings.check().map_err(|e| e.to_string())?;
     plate_settings.check().map_err(|e| e.to_string())?;
+    project.artwork_settings().check().map_err(|e| e.to_string())?;
     if args.frame.is_some() && plate_settings.registration_clearance_mm.is_none() {
         return Err("Add --registration to make a registration frame.".to_owned());
     }

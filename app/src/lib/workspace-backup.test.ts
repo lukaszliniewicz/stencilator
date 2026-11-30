@@ -1115,22 +1115,33 @@ describe('workspace backups', () => {
   });
 
   it('reserves enough room for a restored record when its revision gains a digit', () => {
-    // With the current default preferences, this ASCII name fits the 160 MiB
-    // budget only if the one-digit revision has no room to grow.
-    const name = 'p'.repeat(55_923_663);
     const snapshot: WorkspaceSnapshot = {
       revision: 9,
       projects: [],
       profiles: [],
       preferences: preferences()
     };
-    const limit = profile('p', name, 200, 200, { revision: 9 });
+    // Allow for a fresh UUID and a copy suffix (64 bytes) in each restored name.
+    // Work from the current wire envelope so changing preferences doesn't shift the test.
+    const suffix = ' '.repeat(64);
+    const reserved = backupFile({
+      profiles: [
+        profile('x'.repeat(36), suffix, 200, 200, {
+          revision: Number.MAX_SAFE_INTEGER,
+          origin: { id: 'p', sourceId: 'p', name: '', importedAs: suffix, sourceRenamedFrom: null }
+        })
+      ],
+      exportedIds: { projects: [], profiles: ['p'] }
+    }).size;
+    // The planner also reserves a separator. One extra ASCII character costs three bytes
+    // across the three name fields: it fits with a one-digit revision, but not a full one.
+    const longest = Math.floor((160 * 1024 * 1024 - reserved - 1) / 3);
+    const fits = profile('p', 'p'.repeat(longest), 200, 200, { revision: 9 });
+    const limit = { ...fits, name: `${fits.name}p` };
     expect(planBackups({ ...snapshot, profiles: [limit] }).excluded.map(({ id }) => id)).toEqual([
       'p'
     ]);
 
-    // Five fewer characters leave 15 bytes for revision growth across the reserved name fields.
-    const fits = { ...limit, name: name.slice(0, -5) };
     const planned = planBackups({ ...snapshot, profiles: [fits] });
     expect(planned.excluded).toHaveLength(0);
     const [part] = planned.parts;

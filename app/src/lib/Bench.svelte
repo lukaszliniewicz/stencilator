@@ -9,10 +9,9 @@
 
   interface Props {
     bench: Workbench;
-    dark: boolean;
   }
 
-  let { bench, dark }: Props = $props();
+  let { bench }: Props = $props();
 
   const SIDE_BY_SIDE_GAP = 32;
 
@@ -37,7 +36,7 @@
   const s = $derived(bench.settings);
   const chart = $derived(bench.chart);
   const faded = $derived(!bench.current || !bench.valid);
-  const view = $derived(bench.view === 'stencil' && !bench.stencilsPossible ? 'chart' : bench.view);
+  const view = $derived(bench.view);
   const pictureAspect = $derived(bench.source ? bench.source.width / bench.source.height : 1);
 </script>
 
@@ -81,36 +80,13 @@
           />
         </figure>
       </div>
-    {:else if view === 'stencil'}
-      {@const index = bench.selected}
-      <Sheet
-        widthMm={chart.widthMm}
-        heightMm={chart.heightMm}
-        width={sheetWidth(chart.widthMm, chart.heightMm)}
-        start={text.bench.stencilCaption(index, bench.colours[index] ?? '')}
-        end={bench.unstencilled.includes(bench.colours[index] ?? '')
-          ? text.stencil.none
-          : text.stencil.holes(chart.counts[index] ?? 0)}
-        {faded}
-      >
-        {#snippet children({ width }: { width: number })}
-          <TileCanvas
-            {chart}
-            colours={bench.colours}
-            {width}
-            stencil={index}
-            {dark}
-            label={text.stencil.label(index, bench.colours[index] ?? '', chart.counts[index] ?? 0)}
-          />
-        {/snippet}
-      </Sheet>
     {:else}
       <Sheet
         widthMm={chart.widthMm}
         heightMm={chart.heightMm}
         width={sheetWidth(chart.widthMm, chart.heightMm)}
         start={text.bench.chart(chart.widthMm, chart.heightMm)}
-        end={s.sizing === 'pixels'
+        end={s.sizing !== 'canvas'
           ? text.bench.fromPixels(chart.tilesX, chart.tilesY)
           : text.bench.onCanvas(s.canvasWidthMm, s.canvasHeightMm)}
         {faded}

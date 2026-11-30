@@ -8,9 +8,11 @@
   let {
     children,
     overlay,
+    dockOverlay = false,
     enabled = true,
     controls,
     room = $bindable(),
+    scale = $bindable(1),
     frameKey,
     label = text.viewport.label,
     help: helpText = text.viewport.help,
@@ -21,11 +23,14 @@
     children: Snippet;
     /** Shown over the canvas without moving with it, such as a placement bar. */
     overlay?: Snippet;
+    /** Keep larger overlays outside the usable drawing area on narrow screens. */
+    dockOverlay?: boolean;
     /** Pan and zoom here, or leave them to the content. */
     enabled?: boolean;
     /** Used for the floating buttons when the content moves itself. */
     controls?: CanvasActions | undefined;
     room?: DOMRectReadOnly | undefined;
+    scale?: number;
     frameKey: string;
     label?: string;
     help?: string;
@@ -39,7 +44,6 @@
   const ZOOM = 1.22;
   const START_DISTANCE = 5;
   let viewport: HTMLDivElement | undefined = $state();
-  let scale = $state(1);
   let x = $state(0);
   let y = $state(0);
   let moving = $state(false);
@@ -213,7 +217,7 @@
   }
 </script>
 
-<div class="viewport-stage">
+<div class="viewport-stage" class:docked={dockOverlay}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The focused canvas supports pan and zoom.) -->
   <div
     class="viewport"
@@ -335,6 +339,23 @@
   @media (pointer: coarse) {
     .interactive {
       padding-bottom: 64px;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .viewport-stage.docked {
+      flex: none;
+    }
+    .docked .viewport {
+      min-height: 280px;
+    }
+    .docked .interactive {
+      padding-bottom: clamp(8px, 2vw, 22px);
+    }
+    .docked .floating {
+      position: static;
+      display: grid;
+      padding: 0 10px 10px;
     }
   }
 </style>

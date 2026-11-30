@@ -71,8 +71,8 @@ export const text = {
     redo: 'Redo (Ctrl+Shift+Z)',
     view: 'View',
     views: { picture: 'Picture', chart: 'Chart', both: 'Side by side', stencil: 'Stencil' },
-    files: 'Files',
-    back: 'Back to the chart'
+    files: 'Export',
+    back: 'Back to the workbench'
   },
 
   bench: {
@@ -97,7 +97,8 @@ export const text = {
   settings: {
     label: 'Settings',
     sizing: 'Tiles',
-    sizings: { pixels: 'Per pixel', canvas: 'Fit to canvas' },
+    sizings: { pixels: 'Per pixel', bed: 'Fit to bed', canvas: 'Resample' },
+    fittedTile: (mm: number) => `Calculated tile side: ${num(mm, 3)} mm`,
     width: 'Width (mm)',
     height: 'Height (mm)',
     pixelNote: (x: number, y: number) =>
@@ -126,7 +127,7 @@ export const text = {
   },
 
   files: {
-    heading: 'Files',
+    heading: 'Export',
     summary: (name: string, x: number, y: number, paints: number) =>
       `${name} · ${num(x)} × ${num(y)} tiles · ${plural(paints, 'paint', 'paints')}`,
     chart: 'The chart to paint from',
@@ -180,8 +181,11 @@ export const text = {
 
   workspace: {
     newProject: 'New project',
-    recent: 'Recent projects',
-    projects: 'Projects in this browser',
+    projects: 'Projects',
+    openSaved: 'Open a saved project',
+    sidebar: 'Workspace sidebar',
+    collapseSidebar: 'Collapse sidebar',
+    expandSidebar: 'Expand sidebar',
     current: 'Current project',
     search: 'Find a project by name',
     noProjects: 'No saved projects here yet.',
@@ -194,7 +198,7 @@ export const text = {
     presets: {
       pixel: {
         title: 'Pixel art',
-        body: 'One tile per artwork pixel. Bigger tiles make a bigger stencil.'
+        body: 'One tile per artwork pixel, sized to fit your print bed.'
       },
       tile: {
         title: 'Tile grid',
@@ -383,7 +387,8 @@ export const text = {
     fitNote:
       'Fit is checked one part at a time, laid flat as drawn or turned 90°. Check height and room for a brim in your slicer.',
     rotated: 'The preview turns the part 90°. The export keeps its original orientation.',
-    overhang: 'Amber marks the part outside the bed.',
+    overhang: 'The part overhangs the bed.',
+    assemblyFit: 'Fit shown for the outside of the frame.',
     clearance: (x: number, y: number) => `Room left: ${delta(x)} mm across, ${delta(y)} mm deep.`,
     overflow: (x: number, y: number) =>
       list.format(
@@ -399,10 +404,10 @@ export const text = {
     invalidThickness: (min: number, max: number) =>
       `Set Thickness between ${num(min, 1)} and ${num(max, 1)} mm to see the footprint.`,
     unavailable:
-      'A print-bed preview needs a finished part. Dimensions and downloads are in Files.',
+      'A print-bed preview needs a finished part. Dimensions and downloads are in Export.',
     footprint: 'Footprint only · 10 mm grid',
+    grid: '10 mm grid',
     orientation: 'View angle',
-    angles: { angled: 'Angled', top: 'Top' },
     frame: 'Zoom to',
     fitBed: 'Fit bed',
     fitPart: 'Fit part',
@@ -435,6 +440,9 @@ export const text = {
       'One tile per artwork pixel. Tile side and line width set the physical size without changing the grid.',
     canvas:
       'The tile side and line width determine how many tiles fit. The grid may combine several pixels into one tile and lose detail.',
+    bed: 'Keeps one tile per artwork pixel and calculates the largest tile side that fits your printer bed, including the outer lines.',
+    freeformBed:
+      'Sizes the artwork to fit the bed as drawn, allowing for the plate margin and, when enabled, the entire registration frame.',
     supports:
       'Loose pieces, like the centre of an O, need something to hold them. Flat bridges touch the work; raised beams leave room for spray.',
     frame:
@@ -501,7 +509,13 @@ export const text = {
     nothingSelected: 'This paint is unticked, so it has no plate.',
     noneTicked: 'Tick at least one paint to make a plate.',
     size: 'Artwork size',
-    sizes: { natural: 'Own size', width: 'Width', height: 'Height', within: 'Fit in' },
+    sizes: {
+      natural: 'Own size',
+      width: 'Width',
+      height: 'Height',
+      within: 'Fit in',
+      bed: 'Fit to bed'
+    },
     naturalSize: 'Use the SVG’s dimensions or the size of the letters you set.',
     detail: 'Detail',
     cell: 'Cell size (mm)',
@@ -552,6 +566,9 @@ export const text = {
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
     note: 'Flat bridges leave unpainted lines. Raised bridges stand clear of the work, so the openings paint fully.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
+    chamferFeet: 'Chamfer feet where they fit',
+    chamferFeetNote:
+      'Widens each foot at the plate surface. A foot stays plain if there isn’t room.',
     width: 'Width (mm)',
     clearance: 'Above work (mm)',
     beamSettings: 'Raised bridge defaults',
@@ -561,6 +578,9 @@ export const text = {
     roofs: { flat: 'Flat beam', triangular: 'Triangular', teardrop: 'Teardrop' },
     roofNote:
       'Triangular and teardrop roofs slope up from both feet so there is no horizontal span over the opening. They make the bridge taller.',
+    normalRoof: 'Measure thickness across the slope',
+    legacyRoofNote:
+      'Older projects measure the thickness vertically. Turn this on to thicken sloped roofs.',
     footprint: 'Solid feet · dashed beam above',
     clickBridge:
       'Select a bridge to edit it. Drag either end to move it, or press Delete to remove it.',
@@ -661,15 +681,11 @@ export const text = {
   },
 
   printPreview: {
-    view: 'Plate view',
     views: { top: 'Top', '3d': '3D' },
-    label: '3D preview of the print geometry',
     loading: 'Loading print geometry…',
-    unavailable:
-      'The 3D preview could not be drawn. You can still use the Top view and save print files.',
+    unavailable: '3D is unavailable. The top-down preview and exports still work.',
     interaction:
-      'Drag to turn, right-drag to pan, or scroll to zoom. On touch, use two fingers to pan or zoom. When focused, use arrows to turn, Shift and arrows to pan, plus or minus to zoom, and 0 to reset.',
-    reset: 'Reset view'
+      'Drag to turn. Right-drag or Shift-drag to pan, and scroll to zoom towards the cursor. On touch, use two fingers to pan or zoom. Use the arrow keys to turn, Shift and arrows to pan, plus or minus to zoom, and 0 to reset.'
   },
 
   errors: {

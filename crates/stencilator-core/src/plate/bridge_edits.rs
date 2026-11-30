@@ -25,7 +25,7 @@ pub struct RaisedDimensions {
     pub width_mm: f64,
     /// Clearance below the beam from the work face.
     pub clearance_mm: f64,
-    /// Vertical thickness of the beam or roof.
+    /// Beam thickness, measured as in the project's raised connector settings.
     pub beam_mm: f64,
     /// Shape of the ceiling across the opening.
     pub roof: RoofProfile,
@@ -306,6 +306,7 @@ mod tests {
 
     fn drawing(ends: Ends, edit: Option<usize>) -> SupportDrawing {
         SupportDrawing {
+            foot_flares_mm: None,
             ends,
             path: String::new(),
             feet_path: String::new(),

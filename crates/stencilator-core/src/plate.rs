@@ -1005,6 +1005,7 @@ mod tests {
         // Move one suggestion to a diagonal, remove the other, and leave the new
         // support as the only one on the island.
         let drawn = plate_drawing(raised, &problems);
+        assert!(drawn.supports.iter().all(|support| support.foot_flares_mm.is_some()));
         let ends = [[12_000, 16_000], [20_000, 17_200]];
         assert_eq!(raised.support_issue(ends, None), None);
         assert_eq!(raised.support_issue([[500, 4000], [5000, 4000]], None), Some(SupportIssue::Span));

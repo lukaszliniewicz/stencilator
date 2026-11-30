@@ -182,6 +182,44 @@ pub fn pixel_layout(grid: (u32, u32), tile_mm: f64, line_mm: f64, dpi: u32) -> R
     Ok(GridLayout { tiles_x, tiles_y, tile_px: px(tile_px)?, line_px: px(line_px)?, dpi })
 }
 
+/// Fits the existing pixel grid on a bed by changing the tile side, never the grid.
+/// The outer lines count, and a quarter-turn is used when it allows larger tiles.
+///
+/// # Errors
+///
+/// [`Error::Layout`] if the grid is too large or its lines leave no room for tiles.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the bed and DPI are range checked by the chart"
+)]
+pub(crate) fn bed_layout(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Result<GridLayout, Error> {
+    // Reuse the pixel grid's bounds check and the exact rounding of grid lines.
+    let mut layout = pixel_layout(grid, 1.0, line_mm, dpi)?;
+    let line = i64::from(layout.line_px);
+    let available = |side: f64| {
+        let estimate = (side / MM_PER_INCH * f64::from(dpi)).floor() as u32;
+        // At a pixel boundary use the same conversion as the exported footprint.
+        let whole = if layout.px_to_mm(u64::from(estimate + 1)) <= side {
+            estimate + 1
+        } else {
+            estimate - u32::from(layout.px_to_mm(u64::from(estimate)) > side)
+        };
+        i64::from(whole) - line
+    };
+    let (w, h) = (available(bed_mm.0), available(bed_mm.1));
+    let pitch = |w: i64, h: i64| w.div_euclid(i64::from(grid.0)).min(h.div_euclid(i64::from(grid.1)));
+    let tile = pitch(w, h).max(pitch(h, w)) - line;
+    if tile < 1 {
+        return Err(Error::Layout(
+            "The lines leave no room for tiles on this bed. Use narrower lines, fewer artwork pixels or a larger bed."
+                .to_owned(),
+        ));
+    }
+    layout.tile_px = px(tile)?;
+    Ok(layout)
+}
+
 /// The tile and line widths in whole device pixels. A non-zero line is at least one pixel.
 fn tile_and_line_px(tile_mm: f64, line_mm: f64, dpi: u32) -> Result<(i64, i64), Error> {
     let tile_px = mm_to_px(tile_mm, dpi);
@@ -226,6 +264,25 @@ mod tests {
         assert_eq!((g.tiles_x, g.tiles_y, g.tile_px, g.line_px), (22, 22, 118, 9));
         assert!((g.width_mm() - 237.32).abs() < 0.01, "{}", g.width_mm());
         assert_eq!(pixel_layout((3, 2), 5.0, 0.0, 300).unwrap().line_px, 0);
+    }
+
+    #[test]
+    fn bed_fit_sizes_the_original_grid_including_its_outer_lines() {
+        let grid = bed_layout((20, 10), (55.04, 100.04), 0.8, 254).unwrap();
+        assert_eq!((grid.tiles_x, grid.tiles_y, grid.tile_px, grid.line_px), (20, 10, 41, 8));
+        assert!(grid.width_mm() <= 100.04 && grid.height_mm() <= 55.04);
+        assert!(GridLayout { tile_px: grid.tile_px + 1, ..grid }.width_mm() > 100.04);
+        assert!(bed_layout((100, 100), (50.0, 50.0), 0.8, 254).is_err());
+    }
+
+    #[test]
+    fn bed_fit_uses_the_exported_dimensions_at_pixel_boundaries() {
+        for (side, dpi, expected) in [(51.562, 300, 609), (56.388, 150, 332)] {
+            let grid = bed_layout((1, 1), (side, side), 0.0, dpi).unwrap();
+            assert_eq!(grid.tile_px, expected);
+            assert!(grid.width_mm() <= side);
+            assert!(GridLayout { tile_px: grid.tile_px + 1, ..grid }.width_mm() > side);
+        }
     }
 
     #[test]

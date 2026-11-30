@@ -2,9 +2,10 @@
   import {
     Box3,
     BoxGeometry,
-    CylinderGeometry,
+    BufferGeometry,
+    DoubleSide,
     DirectionalLight,
-    EdgesGeometry,
+    Float32BufferAttribute,
     Group,
     HemisphereLight,
     LineBasicMaterial,
@@ -17,23 +18,19 @@
     Plane,
     Raycaster,
     Scene,
+    ShapeGeometry,
     Vector2,
     Vector3,
     WebGLRenderer
   } from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-  import type {
-    Ends,
-    PlateDrawing,
-    PlateReport,
-    Point,
-    RoofProfile,
-    SupportDrawing
-  } from '../engine/client';
+  import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+  import type { Ends, PlateDrawing, Point, RoofProfile, SupportDrawing } from '../engine/client';
   import BridgePopover from './BridgePopover.svelte';
   import type { CanvasActions } from './bench-space';
   import { feet, type Foot, landingDepth, Material, toMm, toUm } from './landing';
+  import type { PrintPart } from './print-parts';
   import { raisedDimensions } from './settings';
   import { text } from './text';
 
@@ -41,7 +38,12 @@
 
   interface Props {
     bench: Workbench;
-    plate: PlateReport;
+    active: boolean;
+    part: PrintPart;
+    turned: boolean;
+    over: boolean;
+    fit: 'bed' | 'part';
+    resetCount: number;
     width: number;
     height: number;
     dark: boolean;
@@ -49,6 +51,9 @@
     actions?: CanvasActions | undefined;
     /** The id of the text that explains how to use this view. */
     describedby?: string | undefined;
+    failed?: boolean;
+    onmanual: () => void;
+    onreset: () => void;
   }
 
   /** A bridge as this view outlines it, in millimetres from the plate's bottom-left. */
@@ -69,8 +74,7 @@
     /** Where a bridge would go while an end is dragged or a new one is placed. */
     ghost: { shape: Shape; feet: Foot[]; holds: boolean[] } | undefined;
     /** The ends that can be dragged: the selected bridge's, or those placed so far. */
-    handles: { end: 0 | 1; point: Point; holds: boolean | undefined }[];
-    handleMm: number;
+    handles: { end: 0 | 1; point: Point; foot?: Foot; holds: boolean | undefined }[];
     thicknessMm: number;
     sizeMm: Point;
   }
@@ -80,13 +84,29 @@
     | { kind: 'bridge'; support: SupportDrawing }
     | { kind: 'plate'; point: Point };
 
-  let { bench, plate, width, height, dark, actions = $bindable(), describedby }: Props = $props();
+  let {
+    bench,
+    active,
+    part,
+    turned,
+    over,
+    fit,
+    resetCount,
+    width,
+    height,
+    dark,
+    actions = $bindable(),
+    failed = $bindable(false),
+    describedby,
+    onmanual,
+    onreset
+  }: Props = $props();
   const CLICK_DISTANCE = 5;
   let canvas = $state<HTMLCanvasElement>();
   let space = $state<HTMLDivElement>();
-  let parts = $state.raw<{ plate: PlateReport; meshes: PrintMeshes }>();
+  let parts = $state.raw<{ part: PrintPart; meshes: PrintMeshes }>();
   let rig = $state.raw<ReturnType<typeof viewer>>();
-  let failed = $state(false);
+  let meshFailed = $state(false);
   let hovered = $state.raw<SupportDrawing>();
   let cursor = $state('');
   /** An end being dragged: of the selected bridge, or of the draft if `support` is unset. */
@@ -95,6 +115,7 @@
     start: Ends;
     ends: Ends;
     pointer: number;
+    offset: Point;
     moved: boolean;
     support: SupportDrawing | undefined;
   }>();
@@ -109,18 +130,19 @@
   let placeEditor: (() => void) | undefined;
   let hoverFrame = 0;
   const geometryCurrent = $derived(
-    bench.current && bench.valid && !bench.opening && parts?.plate === plate
+    bench.current && bench.valid && !bench.opening && parts?.part === part
   );
-  const loading = $derived(!geometryCurrent && (!bench.current || bench.opening || bench.valid));
-  const showFrame = $derived(geometryCurrent && !!parts?.meshes.frame);
-  const drawing = $derived(bench.drawing);
+  const loading = $derived(
+    !meshFailed && !geometryCurrent && (!bench.current || bench.opening || bench.valid)
+  );
+  const drawing = $derived(part.plate === bench.selectedPlate ? bench.drawing : undefined);
   const supports = $derived(bench.supportKind === 'none' ? [] : (drawing?.supports ?? []));
   const selected = $derived(bench.selectedSupport);
   const index = $derived(selected ? supports.indexOf(selected) : -1);
   const draft = $derived(bench.supportDraft);
   const raised = $derived(bench.supportKind === 'raised');
   const thicknessMm = $derived(bench.freeform?.thicknessMm ?? bench.settings.thicknessMm);
-  const editable = $derived(geometryCurrent && bench.ready && !bench.checkingSupport);
+  const editable = $derived(!!drawing && geometryCurrent && bench.ready && !bench.checkingSupport);
   const material = $derived(
     drawing ? new Material(drawing.landing ?? drawing.plate, drawing.height_mm) : undefined
   );
@@ -151,8 +173,12 @@
     const widthMm = own?.width_mm ?? defaults.width_mm;
     const clearance = own?.clearance_mm ?? defaults.clearance_mm;
     const roof = own ? (own.roof ?? 'flat') : defaults.roof;
+    const normal = own ? own.normal_roof : bench.settings.normalRoof;
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const top = clearance + rise(length, widthMm, roof) + (own?.beam_mm ?? defaults.beam_mm);
+    const top =
+      clearance +
+      rise(length, widthMm, roof) +
+      (own?.beam_mm ?? defaults.beam_mm) * (normal && roof !== 'flat' ? Math.SQRT2 : 1);
     return { a, b, widthMm, beam: [clearance, top] };
   }
 
@@ -188,7 +214,16 @@
         : undefined;
     const sizeMm: Point = drawing
       ? [drawing.width_mm, drawing.height_mm]
-      : [plate.width_mm, plate.height_mm];
+      : [part.width, part.depth];
+    const widthMm = bridgeWidth(selected);
+    const landings =
+      ends &&
+      feet(
+        ends,
+        widthMm,
+        landingDepth(widthMm, raised),
+        !dragging && !draft ? selected?.foot_flares_mm : undefined
+      );
     return {
       bridges: draft
         ? []
@@ -201,15 +236,27 @@
       handles: ends
         ? ([0, 1] as const).flatMap((end) =>
             ends[end].every(Number.isFinite)
-              ? [{ end, point: toMm(ends[end]), holds: ghost?.holds[end] }]
+              ? [
+                  {
+                    end,
+                    point: toMm(ends[end]),
+                    ...(landings?.[end] ? { foot: landings[end] } : {}),
+                    holds: ghost?.holds[end]
+                  }
+                ]
               : []
           )
         : [],
-      handleMm: Math.min(4, Math.max(0.8, Math.hypot(...sizeMm) * 0.012)),
       thicknessMm,
       sizeMm
     };
   });
+
+  function bridgeWidth(support: SupportDrawing | undefined): number {
+    return raised
+      ? (support?.raised?.width_mm ?? bench.settings.connectorWidthMm)
+      : bench.settings.bridgeWidthMm;
+  }
 
   $effect(() => {
     if (!canvas) return;
@@ -217,7 +264,13 @@
       const view = viewer(
         canvas,
         () => (failed = true),
-        () => placeEditor?.()
+        () => placeEditor?.(),
+        () => {
+          onmanual();
+        },
+        () => {
+          onreset();
+        }
       );
       rig = view;
       return () => {
@@ -231,14 +284,21 @@
 
   $effect(() => {
     if (!bench.ready || geometryCurrent || failed) return;
-    const requested = plate;
+    const requested = part;
     let waiting = true;
-    void bench.printMeshes(requested).then(
+    meshFailed = false;
+    const request = requested.plate
+      ? bench.printMeshes(requested.plate)
+      : bench
+          .bedMesh(requested.id)
+          .then((plate) => plate && { plate, frame: undefined, insetMm: 0 });
+    void request.then(
       (next) => {
-        if (waiting && next) parts = { plate: requested, meshes: next };
+        if (waiting && next) parts = { part: requested, meshes: next };
+        else if (waiting) meshFailed = true;
       },
       () => {
-        if (waiting) failed = true;
+        if (waiting) meshFailed = true;
       }
     );
     return () => {
@@ -257,11 +317,31 @@
   });
 
   $effect(() => {
-    if (parts) rig?.show(bench.assembly === 'exploded', dark);
+    rig?.place(
+      bench.settings.bedWidthMm,
+      bench.settings.bedDepthMm,
+      turned,
+      over,
+      part.id === 'frame',
+      !!part.plate && bench.assembly === 'exploded',
+      dark
+    );
+  });
+
+  $effect(() => {
+    rig?.fit(fit, resetCount);
   });
 
   $effect(() => {
     if (parts && rig) rig.bridges(scene, dark);
+  });
+
+  $effect(() => {
+    if (parts && rig) rig.details(drawing, bench.highlights, dark);
+  });
+
+  $effect(() => {
+    rig?.showCurrent(geometryCurrent);
   });
 
   // A drag whose bridge has been closed, or replaced by an undo, ends there.
@@ -298,64 +378,82 @@
   });
 
   /** `moved` is called after the scene has moved on the screen. */
-  function viewer(canvas: HTMLCanvasElement, lost: () => void, moved: () => void) {
+  function viewer(
+    canvas: HTMLCanvasElement,
+    lost: () => void,
+    moved: () => void,
+    manual: () => void,
+    refit: () => void
+  ) {
     const scene = new Scene();
-    const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+    const context = canvas.getContext('webgl2', { antialias: true, alpha: true });
+    if (!context) throw new Error();
+    const renderer = new WebGLRenderer({ canvas, context, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const camera = new PerspectiveCamera(36, 1, 0.1, 10000);
     camera.up.set(0, 0, 1);
     camera.position.set(200, -260, 200);
     const orbit = new OrbitControls(camera, canvas);
+    orbit.zoomToCursor = true;
     const light = new DirectionalLight(0xffffff, 2);
     light.position.set(-4, -5, 9);
     scene.add(light, new HemisphereLight(0xf4f7ff, 0x535964, 2));
 
     const group = new Group();
+    const bed = new Group();
+    scene.add(bed);
     scene.add(group);
     const loader = new STLLoader();
     const plateMaterial = new MeshLambertMaterial();
     const frameMaterial = new MeshLambertMaterial();
+    const bedMaterial = new MeshLambertMaterial();
+    const gridMaterial = new LineBasicMaterial();
+    const bedBlock = new Mesh(new BoxGeometry(1, 1, 2), bedMaterial);
+    const grid = new LineSegments(new BufferGeometry(), gridMaterial);
+    bed.add(bedBlock, grid);
+    let bedWidth = 0;
+    let bedDepth = 0;
     let top: Mesh | undefined;
     let frame: Mesh | undefined;
-    let extent = 0;
-    let lift = 0;
+    let frameTo: 'bed' | 'part' = 'bed';
+    let expiry = -1;
+    let partBounds = new Box3();
+    let turn = false;
+    let exploded = false;
+    let inset = 0;
     /** Whether the person has turned, moved or zoomed the view since it was fitted. */
     let steered = false;
-    const centre = new Vector3();
 
     // Bridges, handles and the outline of a bridge being placed, in the plate's own space.
     const layer = new Group();
     const cube = new BoxGeometry(1, 1, 1);
-    const edges = new EdgesGeometry(cube);
-    const cylinder = new CylinderGeometry(1, 1, 1, 32).rotateX(Math.PI / 2);
+    const detailLayer = new Group();
+    const svgLoader = new SVGLoader();
     const tint = (opacity: number): MeshBasicMaterial =>
       new MeshBasicMaterial({ transparent: true, opacity, depthWrite: false });
     // Handles stay in front of the bridges and the plate, so they can always be seen.
     const front = (): MeshBasicMaterial =>
       new MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false });
     const picker = new MeshBasicMaterial({ visible: false });
-    const hoverLook = tint(0.22);
-    const selectedLook = tint(0.26);
-    // The plate is blue-grey, so a tint alone hardly shows: the selection is outlined too.
-    const outlineLook = new LineBasicMaterial();
     const ghostLook = tint(0.3);
-    const goodFoot = tint(0.62);
-    const badFoot = tint(0.7);
-    const ringLook = front();
+    const hoverLook = front();
     const handleLook = front();
     const badHandle = front();
-    const looks: Look[] = [
-      picker,
-      hoverLook,
-      selectedLook,
-      outlineLook,
-      ghostLook,
-      goodFoot,
-      badFoot,
-      ringLook,
-      handleLook,
-      badHandle
-    ];
+    hoverLook.opacity = 0.32;
+    handleLook.opacity = 0.72;
+    badHandle.opacity = 0.75;
+    const looks: Look[] = [picker, hoverLook, ghostLook, handleLook, badHandle];
+    const detailLooks = Array.from(
+      { length: 3 },
+      () =>
+        new MeshBasicMaterial({
+          side: DoubleSide,
+          transparent: true,
+          opacity: 0.6,
+          depthTest: false,
+          depthWrite: false
+        })
+    );
     let pickable: { mesh: Mesh; support: SupportDrawing }[] = [];
     let handles: { mesh: Mesh; end: 0 | 1 }[] = [];
     let limits = { thicknessMm: 0, sizeMm: [0, 0] as Point };
@@ -369,21 +467,38 @@
       movedFrame = requestAnimationFrame(moved);
     };
     const reset = (): void => {
-      if (!extent) return;
-      const fit = Math.min(1, camera.aspect);
-      // Leave room above the frame for the plate to lift.
-      const distance = (extent / 2 + lift) / (Math.sin((camera.fov * Math.PI) / 360) * fit);
+      if (!bedWidth) return;
+      const box = partBounds.clone();
+      if (frameTo === 'bed' || box.isEmpty()) box.union(new Box3().setFromObject(bed));
+      const centre = box.getCenter(new Vector3());
+      const direction = new Vector3(0.84, -1.45, 1.7).normalize();
+      const right = new Vector3().crossVectors(camera.up, direction).normalize();
+      const up = new Vector3().crossVectors(direction, right);
+      const halfFov = Math.tan((camera.fov * Math.PI) / 360) * 0.84;
+      let distance = 0;
+      for (const x of [box.min.x, box.max.x])
+        for (const y of [box.min.y, box.max.y])
+          for (const z of [box.min.z, box.max.z]) {
+            const corner = new Vector3(x, y, z).sub(centre);
+            distance = Math.max(
+              distance,
+              corner.dot(direction) +
+                Math.max(
+                  Math.abs(corner.dot(up)) / halfFov,
+                  Math.abs(corner.dot(right)) / (halfFov * camera.aspect)
+                )
+            );
+          }
       orbit.target.copy(centre);
-      camera.position
-        .copy(orbit.target)
-        .addScaledVector(new Vector3(0.9, -1.5, 1.2).normalize(), distance);
+      camera.position.copy(centre).addScaledVector(direction, distance);
       camera.near = distance / 400;
-      camera.far = distance * 20;
+      camera.far = Math.max(distance * 24, Math.hypot(bedWidth, bedDepth) * 10);
       camera.updateProjectionMatrix();
-      orbit.minDistance = extent / 4;
-      orbit.maxDistance = distance * 3;
+      orbit.minDistance = Math.min(2, distance / 20);
+      orbit.maxDistance = Math.max(distance * 4, Math.hypot(bedWidth, bedDepth) * 4);
       orbit.update();
       steered = false;
+      refit();
       render();
     };
     const size = (): void => {
@@ -395,14 +510,26 @@
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       // Fit the plate to the new shape, unless the person has chosen their own view.
-      if (previous !== camera.aspect && extent && !steered) reset();
+      if (previous !== camera.aspect && !steered) reset();
       else render();
     };
     const resize = new ResizeObserver(size);
     resize.observe(canvas);
     orbit.addEventListener('change', render);
-    orbit.addEventListener('start', () => {
+    const steering = (): void => {
       steered = true;
+      manual();
+    };
+    // Pointerdown alone can be a bridge pick. Only a changed camera counts as steering.
+    let interacting = false;
+    orbit.addEventListener('start', () => {
+      interacting = true;
+    });
+    orbit.addEventListener('end', () => {
+      interacting = false;
+    });
+    orbit.addEventListener('change', () => {
+      if (interacting) steering();
     });
 
     const arrows = new Map([
@@ -413,18 +540,18 @@
     ]);
     const zoomStep = 1 / 1.2;
     const zoomIn = (): void => {
-      steered = true;
+      steering();
       orbit.dollyIn(zoomStep);
     };
     const zoomOut = (): void => {
-      steered = true;
+      steering();
       orbit.dollyOut(zoomStep);
     };
     const key = (event: KeyboardEvent): void => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const arrow = arrows.get(event.key);
       if (arrow) {
-        steered = true;
+        steering();
         const [x = 0, y = 0] = arrow;
         if (event.shiftKey) orbit.pan(x * 20, y * 20);
         else if (x) orbit.rotateLeft(-x * 0.13);
@@ -448,6 +575,10 @@
       event.preventDefault();
     };
     canvas.addEventListener('webglcontextlost', lost);
+    const horizontalWheel = (event: WheelEvent): void => {
+      if (!event.deltaY) event.stopImmediatePropagation();
+    };
+    canvas.addEventListener('wheel', horizontalWheel, { capture: true, passive: true });
 
     function clearLayer(): void {
       layer.clear();
@@ -457,12 +588,72 @@
 
     function clear(): void {
       clearLayer();
+      clearDetails();
       top?.remove(layer);
+      top?.remove(detailLayer);
       top?.geometry.dispose();
       frame?.geometry.dispose();
       group.clear();
       top = undefined;
       frame = undefined;
+    }
+
+    function clearDetails(): void {
+      for (const item of detailLayer.children) {
+        if (item instanceof Mesh && item.geometry instanceof BufferGeometry)
+          item.geometry.dispose();
+      }
+      detailLayer.clear();
+    }
+
+    function positionParts(): void {
+      // Centre the actual exported footprint on the bed, then rotate the whole
+      // assembly together. Bridge picks are transformed back into plate space.
+      group.position.set(0, 0, 0);
+      group.rotation.z = 0;
+      if (top) top.position.set(inset, inset, exploded && frame ? 10 : 0);
+      const box = new Box3();
+      for (const mesh of [top, frame]) {
+        if (mesh) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          if (mesh.geometry.boundingBox)
+            box.union(mesh.geometry.boundingBox.clone().translate(mesh.position));
+        }
+      }
+      if (!box.isEmpty()) {
+        const centre = box.getCenter(new Vector3());
+        group.rotation.z = turn ? Math.PI / 2 : 0;
+        centre.applyAxisAngle(new Vector3(0, 0, 1), group.rotation.z);
+        group.position.set(-centre.x, -centre.y, 0);
+      }
+      const before = partBounds;
+      group.updateMatrix();
+      partBounds = box.applyMatrix4(group.matrix);
+      if (!steered && !partBounds.equals(before)) reset();
+      else render();
+    }
+
+    function setBed(width: number, depth: number): boolean {
+      if (width === bedWidth && depth === bedDepth) return false;
+      bedWidth = width;
+      bedDepth = depth;
+      bedBlock.scale.set(width, depth, 1);
+      bedBlock.position.z = -1.02;
+      const w = width / 2;
+      const d = depth / 2;
+      const points: number[] = [];
+      const line = (ax: number, ay: number, bx: number, by: number): number =>
+        points.push(ax, ay, -0.01, bx, by, -0.01);
+      for (let x = 0; x < width; x += 10) line(x - w, -d, x - w, d);
+      for (let y = 0; y < depth; y += 10) line(-w, y - d, w, y - d);
+      line(w, -d, w, d);
+      line(-w, d, w, d);
+      grid.geometry.dispose();
+      grid.geometry = new BufferGeometry().setAttribute(
+        'position',
+        new Float32BufferAttribute(points, 3)
+      );
+      return true;
     }
 
     /** Stretches a unit box from `a` to `b`, `widthMm` across, between two heights. */
@@ -488,18 +679,9 @@
     const middle = (p: Point, q: Point): Point => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
 
     /** A foot, from its outer edge inwards, between two heights. */
-    function pad([p0, p1, p2, p3]: Foot, z0: number, z1: number, look: Look): void {
+    function pad([p0, p1, p2, p3]: Foot, z0: number, z1: number, look: Look): Mesh {
       const across = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-      bar(middle(p0, p1), middle(p2, p3), across, z0, z1, look);
-    }
-
-    function disc(point: Point, radius: number, z: number, look: Look, order = 0): Mesh {
-      const mesh = new Mesh(cylinder, look);
-      mesh.scale.set(radius, radius, 0.2);
-      mesh.position.set(point[0], point[1], z + 0.15);
-      mesh.renderOrder = order;
-      layer.add(mesh);
-      return mesh;
+      return bar(middle(p0, p1), middle(p2, p3), across, z0, z1, look);
     }
 
     function aim(clientX: number, clientY: number): void {
@@ -515,9 +697,12 @@
     function surface(clientX: number, clientY: number): Point | undefined {
       if (!top) return;
       aim(clientX, clientY);
-      const plane = new Plane(new Vector3(0, 0, 1), -(top.position.z + limits.thicknessMm));
+      const origin = top.getWorldPosition(new Vector3());
+      const plane = new Plane(new Vector3(0, 0, 1), -(origin.z + limits.thicknessMm));
       const hit = raycaster.ray.intersectPlane(plane, new Vector3());
-      return hit ? [hit.x - top.position.x, hit.y - top.position.y] : undefined;
+      if (!hit) return;
+      const local = top.worldToLocal(hit);
+      return [local.x, local.y];
     }
 
     /** What is under the pointer: a handle first, then a bridge, then the plate's top. */
@@ -546,71 +731,124 @@
     return {
       mount(parts: PrintMeshes): () => void {
         try {
+          inset = parts.insetMm;
           top = new Mesh(loader.parse(parts.plate.slice().buffer), plateMaterial);
-          top.position.set(parts.insetMm, parts.insetMm, 0);
-          top.add(layer);
+          top.add(layer, detailLayer);
           group.add(top);
           if (parts.frame) {
             frame = new Mesh(loader.parse(parts.frame.slice().buffer), frameMaterial);
             group.add(frame);
           }
-          const box = new Box3().setFromObject(group);
-          const before = extent;
-          extent = box.getSize(new Vector3()).length();
-          lift = parts.frame ? Math.max(8, extent * 0.12) : 0;
-          box.getCenter(centre);
-          centre.z += lift * 0.25;
-          // A plate rebuilt after an edit keeps the view the person chose, if its size held.
-          if (steered && Math.abs(extent - before) <= before * 0.01) render();
-          else reset();
+          positionParts();
           return clear;
         } catch (error) {
           clear();
           throw error;
         }
       },
-      show(exploded: boolean, dark: boolean): void {
-        plateMaterial.color.set(dark ? 0x8ba6c1 : 0x90a6c0);
-        frameMaterial.color.set(dark ? 0x555b68 : 0x555962);
-        if (top) top.position.z = exploded ? lift : 0;
+      place(
+        width: number,
+        depth: number,
+        turned: boolean,
+        over: boolean,
+        onlyFrame: boolean,
+        lifted: boolean,
+        dark: boolean
+      ): void {
+        const newBed = setBed(width, depth);
+        turn = turned;
+        exploded = lifted;
+        bedMaterial.color.set(dark ? 0x354452 : 0xc6d0d8);
+        gridMaterial.color.set(dark ? 0x607080 : 0xa6b5c1);
+        plateMaterial.color.set(
+          over ? 0xda8b56 : onlyFrame ? 0x6e7786 : dark ? 0x8ba6c1 : 0x7895b4
+        );
+        frameMaterial.color.set(over ? 0xa76843 : dark ? 0x737d8f : 0x586473);
+        positionParts();
+        if (newBed && !steered) reset();
+      },
+      fit(next: 'bed' | 'part', count: number): void {
+        if (count === expiry && frameTo === next) return;
+        expiry = count;
+        frameTo = next;
+        reset();
+      },
+      showCurrent(current: boolean): void {
+        for (const material of [plateMaterial, frameMaterial]) {
+          material.opacity = current ? 1 : 0.4;
+          material.transparent = !current;
+          material.depthWrite = current;
+          material.needsUpdate = true;
+        }
         render();
       },
       bridges(state: BridgeScene, dark: boolean): void {
         clearLayer();
         limits = { thicknessMm: state.thicknessMm, sizeMm: state.sizeMm };
         const accent = dark ? 0x60a5fa : 0x2563eb;
-        for (const look of [hoverLook, selectedLook, outlineLook, ghostLook, goodFoot, handleLook])
-          look.color.set(accent);
-        for (const look of [badFoot, badHandle]) look.color.set(dark ? 0xff6b6b : 0xdc2626);
-        ringLook.color.set(dark ? 0x15171c : 0xffffff);
+        for (const look of [hoverLook, ghostLook, handleLook]) look.color.set(accent);
+        badHandle.color.set(dark ? 0xff6b6b : 0xdc2626);
         const t = state.thicknessMm;
         for (const { support, shape } of state.bridges) {
-          const look =
-            support === state.selected
-              ? selectedLook
-              : support === state.hovered
-                ? hoverLook
-                : picker;
-          // A little wider and taller than the bridge, so that it is easy to pick.
+          // The larger hit volume is invisible. Mark only the actual landings.
           const height = (shape.beam?.[1] ?? t) + 0.3;
-          const across = Math.max(shape.widthMm, 1.2) + 0.6;
-          pickable.push({ mesh: bar(shape.a, shape.b, across, 0, height, look), support });
-          if (support === state.selected)
-            span(new LineSegments(edges, outlineLook), [shape.a, shape.b], across, 0, height);
+          pickable.push({
+            mesh: bar(shape.a, shape.b, shape.widthMm + 0.4, t, height, picker),
+            support
+          });
+          if (support === state.hovered && support !== state.selected) {
+            const landings = feet(
+              support.ends,
+              shape.widthMm,
+              landingDepth(shape.widthMm, !!shape.beam),
+              support.foot_flares_mm
+            );
+            for (const foot of landings ?? []) pad(foot, t, t + 0.04, hoverLook).renderOrder = 3;
+          }
         }
         if (state.ghost) {
-          const { shape, feet, holds } = state.ghost;
-          const [under, over] = shape.beam ?? [0, t + 0.08];
-          bar(shape.a, shape.b, shape.widthMm, under, over, ghostLook);
-          feet.forEach((foot, i) => {
-            pad(foot, t, shape.beam ? under : t + 0.3, holds[i] === false ? badFoot : goodFoot);
-          });
+          const { shape } = state.ghost;
+          bar(shape.a, shape.b, shape.widthMm, t, t + 0.05, ghostLook);
         }
-        const r = state.handleMm;
-        for (const { end, point, holds } of state.handles) {
-          disc(point, r * 1.45, t, ringLook, 10);
-          disc(point, r, t, holds === false ? badHandle : handleLook, 11);
-          handles.push({ mesh: disc(point, r * 2.4, t, picker), end });
+        for (const {
+          end,
+          point: [x, y],
+          foot,
+          holds
+        } of state.handles) {
+          const look = holds === false ? badHandle : handleLook;
+          const mesh = foot
+            ? pad(foot, t + 0.03, t + 0.07, look)
+            : bar([x - 0.4, y], [x + 0.4, y], 0.8, t + 0.03, t + 0.07, look);
+          mesh.renderOrder = 4;
+          handles.push({ mesh, end });
+        }
+        render();
+      },
+      details(
+        drawing: PlateDrawing | undefined,
+        toggles: Workbench['highlights'],
+        dark: boolean
+      ): void {
+        clearDetails();
+        if (!drawing) return;
+        const details = [
+          [toggles.islands && drawing.islands, dark ? 0xf4aa44 : 0xd97706],
+          [toggles.webs && drawing.thin_webs, dark ? 0xff6262 : 0xdc2626],
+          [toggles.openings && drawing.narrow_openings, dark ? 0x60a5fa : 0x2563eb]
+        ] as const;
+        for (const [i, [path, color]] of details.entries()) {
+          const look = detailLooks[i];
+          if (!path || !look) continue;
+          look.color.setHex(color);
+          const { paths } = svgLoader.parse(
+            `<svg xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="${path}" /></svg>`
+          );
+          const geometry = new ShapeGeometry(paths.flatMap((shape) => shape.toShapes()));
+          geometry.rotateX(Math.PI).translate(0, drawing.height_mm, limits.thicknessMm + 0.02);
+          const mesh = new Mesh(geometry, look);
+          mesh.renderOrder = 2;
+          detailLayer.add(mesh);
         }
         render();
       },
@@ -651,13 +889,17 @@
         cancelAnimationFrame(movedFrame);
         resize.disconnect();
         canvas.removeEventListener('webglcontextlost', lost);
+        canvas.removeEventListener('wheel', horizontalWheel, true);
         orbit.dispose();
         plateMaterial.dispose();
         frameMaterial.dispose();
+        bedMaterial.dispose();
+        bedBlock.geometry.dispose();
+        grid.geometry.dispose();
+        gridMaterial.dispose();
         cube.dispose();
-        edges.dispose();
-        cylinder.dispose();
         for (const look of looks) look.dispose();
+        for (const look of detailLooks) look.dispose();
         renderer.dispose();
         renderer.forceContextLoss();
       }
@@ -676,18 +918,30 @@
       press = undefined;
       return;
     }
-    if (event.button !== 0 || !rig) return;
+    if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || !rig) return;
     press = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
     if (!editable) return;
     const hit = rig.pick(event.clientX, event.clientY);
     const support = draft ? undefined : selected;
     const ends = draft ? draft.ends : selected?.ends;
     if (hit?.kind !== 'handle' || !ends) return;
+    const grab = rig.surface(event.clientX, event.clientY);
+    if (!grab) return;
+    const at = toUm(grab);
+    const point = ends[hit.end];
     // Keep the press from the orbit controls, and from the bridge editor's outside close.
     event.stopPropagation();
     event.preventDefault();
     space?.setPointerCapture(event.pointerId);
-    drag = { end: hit.end, start: ends, ends, pointer: event.pointerId, moved: false, support };
+    drag = {
+      end: hit.end,
+      start: ends,
+      ends,
+      pointer: event.pointerId,
+      offset: [point[0] - at[0], point[1] - at[1]],
+      moved: false,
+      support
+    };
     cursor = 'grabbing';
     press = undefined;
   }
@@ -701,6 +955,8 @@
       const point = rig.surface(event.clientX, event.clientY);
       if (!point) return;
       const at = toUm(point);
+      at[0] += current.offset[0];
+      at[1] += current.offset[1];
       const ends: Ends = [...current.ends];
       ends[current.end] = at;
       drag = { ...current, ends, moved: true };
@@ -795,24 +1051,18 @@
   }
 </script>
 
-<figure style:width="{width}px">
-  <figcaption class="label">
-    {text.freeform.plateFor(plate.paint, plate.colour)}
-    {#if bench.freeform?.frame}
-      · {text.registration.heading}{/if}
-  </figcaption>
-  {#if failed}
-    <p class="notice">{text.printPreview.unavailable}</p>
-  {:else}
+<div class="preview" class:inactive={!active} style:width="{width}px">
+  {#if !failed}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The 3D view is an application: arrow keys turn it and Delete removes the selected bridge.) -->
     <div
       class="space"
       bind:this={space}
       aria-busy={loading}
+      data-stale={!geometryCurrent}
       style:height="{height}px"
       role="application"
       tabindex="0"
-      aria-label={text.printPreview.label}
+      aria-label={text.bed.title}
       aria-describedby={describedby}
       onkeydown={(event) => {
         if (
@@ -841,19 +1091,19 @@
         if (!dragging) cursor = '';
       }}
     >
-      <canvas class:faded={!geometryCurrent} style:cursor={cursor || undefined} bind:this={canvas}
-      ></canvas>
+      <canvas style:cursor={cursor || undefined} bind:this={canvas}></canvas>
       {#if loading}<p class="loading note" role="status">
           {text.printPreview.loading}
         </p>{/if}
-      {#if showFrame && bench.assembly === 'exploded'}
+      {#if meshFailed}<p class="loading note" role="status">{text.bed.unavailable}</p>{/if}
+      {#if parts?.meshes.frame && bench.assembly === 'exploded'}
         <p class="lift note">{text.registration.lift}</p>
       {/if}
     </div>
   {/if}
-</figure>
+</div>
 
-{#if selected && index >= 0 && !draft}
+{#if active && selected && index >= 0 && !draft}
   {#key selected}
     <BridgePopover
       {bench}
@@ -876,22 +1126,21 @@
 {/if}
 
 <style>
-  figure {
+  .preview {
     display: grid;
     gap: 8px;
     margin: 0;
     max-width: 100%;
     min-width: 0;
   }
+  .preview.inactive {
+    display: none;
+  }
 
   .space {
     position: relative;
     border: 1px solid var(--line);
-    background: var(--surface);
-  }
-
-  .faded {
-    opacity: 0.4;
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
   }
 
   .loading {

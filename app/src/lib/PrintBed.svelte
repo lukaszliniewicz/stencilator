@@ -1,35 +1,82 @@
 <script lang="ts">
+  import type { CanvasActions } from './bench-space';
+  import PaintedResult from './PaintedResult.svelte';
   import PlateIssues from './PlateIssues.svelte';
+  import PlateTop from './PlateTop.svelte';
   import { footprint, printParts } from './print-parts';
   import Segmented from './Segmented.svelte';
   import { THICKNESS_MM } from './settings';
+  import SupportPlacement from './SupportPlacement.svelte';
   import { text } from './text';
   import Viewport from './Viewport.svelte';
   import type { Workbench } from './workbench.svelte';
 
   let {
     bench,
+    dark,
+    download,
     changeBed,
     changeSize
   }: {
     bench: Workbench;
+    dark: boolean;
+    download: () => Promise<void>;
     changeBed: () => void;
     changeSize: () => void;
   } = $props();
   const words = text.bed;
   const id = $props.id();
-  const angles = (['angled', 'top'] as const).map((value) => ({
+  const angles = (['3d', 'top'] as const).map((value) => ({
     value,
-    label: words.angles[value]
+    label: text.printPreview.views[value]
   }));
-  let angle = $state<'angled' | 'top'>('angled');
+  const poses = (['seated', 'exploded'] as const).map((value) => ({
+    value,
+    label: text.registration.poses[value]
+  }));
   let frame = $state<'bed' | 'part'>('bed');
-  let fitted = $state(true);
+  let topFitted = $state(true);
+  let perspectiveFitted = $state(true);
+  let scale = $state(1);
   let resetCount = $state(0);
   let room: DOMRectReadOnly | undefined = $state();
-  const parts = $derived(printParts(bench));
+  let actions = $state<CanvasActions>();
+  let fallback = $state(false);
+  let oldChunk = $state(false);
+  let Preview = $state<typeof import('./PrintPreview.svelte').default>();
+  let focusBack = $state<{ opener: Element | null }>();
+  const fromAbove = $derived(fallback || bench.plateView === 'top');
+  const fitted = $derived(fromAbove ? topFitted : perspectiveFitted);
+  const parts = $derived(printParts(bench, true));
   const part = $derived(
-    parts?.find(({ id }) => id === (bench.bedPart ?? bench.selected)) ?? parts?.[0]
+    parts?.find(({ id }) => id === bench.bedPart) ??
+      parts?.find(({ id }) => id === bench.selected) ??
+      parts?.[0]
+  );
+  const registration = $derived(parts?.find(({ id }) => id === 'frame'));
+  const assembled = $derived(!!registration && !!part?.plate);
+  const footprintPart = $derived(assembled ? registration : part);
+  const drawing = $derived(part?.plate === bench.selectedPlate ? bench.drawing : undefined);
+  const hasBridges = $derived(bench.supportKind !== 'none' && !!drawing?.supports?.length);
+  const tray = $derived(bench.comparePaint && !!part?.plate ? bench.freeform : undefined);
+  const previewWidth = $derived(Math.max(0, (room?.width ?? 0) * (tray ? 0.64 : 1)));
+  const previewHeight = $derived(Math.max(165, Math.floor(room?.height ?? 0)));
+  const highlights = $derived(
+    part?.plate
+      ? ([
+          ['islands', text.freeform.islandLayer, part.plate.islands.length],
+          ['webs', text.freeform.webLayer, part.plate.thin_webs.length],
+          ['openings', text.freeform.openingLayer, part.plate.narrow_openings.length]
+        ] as const)
+      : []
+  );
+  const help = $derived(
+    [
+      fromAbove ? text.viewport.help : text.printPreview.interaction,
+      hasBridges ? text.supports.clickBridge : ''
+    ]
+      .filter(Boolean)
+      .join('\n')
   );
   const [minThickness, maxThickness] = THICKNESS_MM;
   const invalidThickness = $derived(
@@ -39,23 +86,19 @@
   );
   const bedW = $derived(bench.settings.bedWidthMm);
   const bedD = $derived(bench.settings.bedDepthMm);
-  const turned = $derived(part?.fit === 'quarter-turn');
-  const over = $derived(part?.fit === 'too-large');
-  const width = $derived((turned ? part?.depth : part?.width) ?? 0);
-  const depth = $derived((turned ? part?.width : part?.depth) ?? 0);
+  const turned = $derived(footprintPart?.fit === 'quarter-turn');
+  const over = $derived(footprintPart?.fit === 'too-large');
+  const width = $derived((turned ? footprintPart?.depth : footprintPart?.width) ?? 0);
+  const depth = $derived((turned ? footprintPart?.width : footprintPart?.depth) ?? 0);
   const offsetX = $derived((bedW - width) / 2);
   const offsetY = $derived((bedD - depth) / 2);
   const space = $derived({ x: bedW - width, y: bedD - depth });
-  let shape = $state.raw<{ part: NonNullable<typeof part>; path: ReturnType<typeof footprint> }>();
+  let shape = $state.raw<{
+    part: NonNullable<typeof footprintPart>;
+    path: ReturnType<typeof footprint>;
+  }>();
   let failed = $state(false);
-  const visible = $derived(shape?.part === part ? shape?.path : undefined);
-  const across = 0.866;
-  const down = 0.44;
-  const projection = `matrix(${[across, down, -across, down, 0, 0].join(' ')})`;
-
-  function project(x: number, y: number): [number, number] {
-    return angle === 'angled' ? [across * (x - y), down * (x + y)] : [x, y];
-  }
+  const visible = $derived(shape?.part === footprintPart ? shape?.path : undefined);
 
   const world = $derived.by(() => {
     const placed: [number, number, number, number] = [offsetX, offsetY, width, depth];
@@ -67,35 +110,57 @@
         : over
           ? [[0, 0, bedW, bedD], placed]
           : [[0, 0, bedW, bedD]];
-    const corners = boxes.flatMap(([x, y, w, d]) => [
-      project(x, y),
-      project(x + w, y),
-      project(x, y + d),
-      project(x + w, y + d)
-    ]);
-    const xs = corners.map(([value]) => value);
-    const ys = corners.map(([, value]) => value);
-    const left = Math.min(...xs);
-    const top = Math.min(...ys);
-    const wProjected = Math.max(...xs) - left;
-    const hProjected = Math.max(...ys) - top;
+    const left = Math.min(...boxes.map(([x]) => x));
+    const top = Math.min(...boxes.map(([, y]) => y));
+    const wProjected = Math.max(...boxes.map(([x, , w]) => x + w)) - left;
+    const hProjected = Math.max(...boxes.map(([, y, , d]) => y + d)) - top;
     const margin = frame === 'bed' ? 0.14 : 0.07;
     const padX = wProjected * margin;
     const padY = hProjected * margin;
     return [left - padX, top - padY, wProjected + 2 * padX, hProjected + 2 * padY].join(' ');
   });
-  const side = $derived.by(() => {
-    const top = [project(bedW, 0), project(bedW, bedD), project(0, bedD)];
-    const bottom = [...top].reverse().map(([x, y]) => [x, y + 3]);
-    return [...top, ...bottom].map((point) => point.join(',')).join(' ');
+  const mmPerScreenPixel = $derived.by(() => {
+    const [, , w, h] = world.split(' ').map(Number);
+    if (!w || !h || !previewWidth || !room?.height) return 1;
+    return Math.max(w / previewWidth, h / room.height) / scale;
   });
   const placement = $derived(
     `translate(${[turned ? offsetX + width : offsetX, offsetY].join(' ')})${turned ? ' rotate(90)' : ''}`
   );
+  const inset = $derived(
+    assembled && part && registration ? (registration.width - part.width) / 2 : 0
+  );
 
   $effect(() => {
-    const selected = part;
-    if (!selected || invalidThickness || !bench.ready || shape?.part === selected) return;
+    if (!part || fromAbove || invalidThickness || Preview) return;
+    let active = true;
+    void import('./PrintPreview.svelte').then(
+      ({ default: component }) => {
+        if (active) Preview = component;
+      },
+      () => {
+        if (active) {
+          oldChunk = true;
+          fallback = true;
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  });
+
+  $effect(() => {
+    const selected = footprintPart;
+    if (
+      !fromAbove ||
+      (drawing && !assembled) ||
+      !selected ||
+      invalidThickness ||
+      !bench.ready ||
+      shape?.part === selected
+    )
+      return;
     let active = true;
     failed = false;
     void bench
@@ -113,6 +178,20 @@
     };
   });
 
+  $effect(() => {
+    if (!focusBack || !bench.ready || bench.checkingSupport) return;
+    const back = [focusBack.opener, document.querySelector('[data-add-bridge]')].find(
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement &&
+        node.isConnected &&
+        node.getClientRects().length > 0 &&
+        !node.matches(':disabled')
+    );
+    if (!back) return;
+    focusBack = undefined;
+    if (document.activeElement === document.body) back.focus();
+  });
+
   function fit(to: 'bed' | 'part'): void {
     frame = to;
     resetCount++;
@@ -120,7 +199,7 @@
 </script>
 
 <div class="bed quiet-scroll">
-  {#if part && parts}
+  {#if part && parts && footprintPart}
     <div class="print-head">
       <label class="dialog-field">
         <span class="label">{words.partSelect}</span>
@@ -137,28 +216,57 @@
           {/each}
         </select>
       </label>
-      <Segmented
-        label={words.orientation}
-        options={angles}
-        value={angle}
-        onpick={(value: 'angled' | 'top') => {
-          angle = value;
-        }}
-      />
+      {#if !fallback && !invalidThickness}
+        <Segmented
+          label={words.orientation}
+          options={angles}
+          value={bench.plateView}
+          onpick={bench.showPlate}
+        />
+      {/if}
+      {#if bench.isFreeform}
+        <label class="frame-toggle">
+          <input
+            type="checkbox"
+            checked={bench.settings.registrationClearanceMm !== null}
+            onchange={bench.toggleFrame}
+          />
+          {text.registration.enable}
+        </label>
+      {/if}
+      {#if assembled && !fromAbove}
+        <Segmented
+          label={text.registration.assembly}
+          options={poses}
+          value={bench.assembly}
+          onpick={(value: 'seated' | 'exploded') => {
+            bench.assembly = value;
+          }}
+        />
+      {/if}
     </div>
 
     <section class="summary" aria-label={words.findings}>
       <div class="verdict" aria-live="polite">
-        <p class="result" class:over>{words.fit[part.fit]}</p>
-        {#if turned}<p class="note">{words.rotated}</p>{/if}
-        {#if over}
-          <p class="note">{words.overhang}</p>
-          <p class="note">
-            {words.asDrawnOver(words.overflow(-space.x, -space.y))}
-            {words.turnedOver(words.overflow(part.depth - bedW, part.width - bedD))}
-          </p>
-        {:else if turned || Math.min(space.x, space.y) < 0.1}
-          <p class="note">{words.clearance(space.x, space.y)}</p>
+        {#if !bench.current || bench.opening}
+          <p class="note">{words.checking}</p>
+        {:else if !bench.valid}
+          <p class="note">{words.unavailable}</p>
+        {:else}
+          <p class="result" class:over>{words.fit[footprintPart.fit]}</p>
+          {#if assembled}<p class="note">{words.assemblyFit}</p>{/if}
+          {#if turned}<p class="note">{words.rotated}</p>{/if}
+          {#if over}
+            <p class="note">{words.overhang}</p>
+            <p class="note">
+              {words.asDrawnOver(words.overflow(-space.x, -space.y))}
+              {words.turnedOver(
+                words.overflow(footprintPart.depth - bedW, footprintPart.width - bedD)
+              )}
+            </p>
+          {:else if turned || Math.min(space.x, space.y) < 0.1}
+            <p class="note">{words.clearance(space.x, space.y)}</p>
+          {/if}
         {/if}
       </div>
       <dl>
@@ -166,6 +274,12 @@
           <dt>{words.part}</dt>
           <dd>{words.size(part.width, part.depth)} · {words.height(part.height)}</dd>
         </div>
+        {#if assembled}
+          <div>
+            <dt>{text.registration.heading}</dt>
+            <dd>{words.size(footprintPart.width, footprintPart.depth)}</dd>
+          </div>
+        {/if}
         <div>
           <dt>{words.title}</dt>
           <dd>{words.size(bedW, bedD)}</dd>
@@ -181,58 +295,114 @@
 
     <Viewport
       bind:room
+      bind:scale
+      enabled={fromAbove}
+      dockOverlay={!!bench.supportDraft}
+      controls={actions}
       label={words.title}
+      {help}
+      helpId={`${id}-help`}
       frameKey={[part.id, world, resetCount].join('-')}
       onmanual={() => {
-        fitted = false;
+        topFitted = false;
       }}
       onreset={() => {
-        fitted = true;
+        topFitted = true;
       }}
     >
+      {#snippet overlay()}
+        {#if bench.supportDraft}
+          <SupportPlacement
+            {bench}
+            onclose={(opener: Element | null) => {
+              focusBack = { opener };
+            }}
+          />
+        {:else if bench.supportProblem && !bench.selectedSupport}
+          <p class="notice canvas-notice" role="alert">{bench.supportProblem}</p>
+        {:else if bench.checkingSupport && !bench.selectedSupport}
+          <p class="notice canvas-notice" role="status">{text.supports.checking}</p>
+        {/if}
+      {/snippet}
       {#if invalidThickness}
         <p class="note" role="status">{words.invalidThickness(minThickness, maxThickness)}</p>
-      {:else if visible}
-        <svg
-          viewBox={world}
-          role="img"
-          width={room?.width ?? 0}
-          height={room?.height ?? 0}
-          aria-label={words.drawing(part.name, bedW, bedD, words.fit[part.fit])}
-        >
-          <defs>
-            <pattern id={`${id}-grid`} width="10" height="10" patternUnits="userSpaceOnUse">
-              <path
-                class="grid-line"
-                d="M10 0H0V10"
-                fill="none"
-                stroke-width="0.6"
-                vector-effect="non-scaling-stroke"
-              />
-            </pattern>
-            <clipPath id={`${id}-clip`}><rect width={bedW} height={bedD} /></clipPath>
-            <path
-              id={`${id}-part`}
-              d={visible.path}
-              transform={`translate(${[visible.x, visible.y].join(' ')})`}
-            />
-          </defs>
-          {#if angle === 'angled'}
-            <polygon class="side" points={side} />
-          {/if}
-          <g transform={angle === 'angled' ? projection : undefined}>
-            <rect class="surface" width={bedW} height={bedD} />
-            <rect fill={`url(#${id}-grid)`} width={bedW} height={bedD} />
-            {#if over}
-              <use class="overhang" href={`#${id}-part`} transform={placement} />
-            {/if}
-            <g clip-path={over ? `url(#${id}-clip)` : undefined}>
-              <use class="on-bed" href={`#${id}-part`} transform={placement} />
-            </g>
-          </g>
-        </svg>
       {:else}
-        <p class="note" role="status">{failed ? words.unavailable : text.printPreview.loading}</p>
+        <div class="comparison">
+          {#if fromAbove && (visible ?? drawing)}
+            <svg
+              viewBox={world}
+              role={hasBridges || bench.supportDraft ? 'group' : 'img'}
+              width={previewWidth}
+              height={room?.height ?? 0}
+              aria-label={words.drawing(part.name, bedW, bedD, words.fit[footprintPart.fit])}
+            >
+              <defs>
+                <pattern id={`${id}-grid`} width="10" height="10" patternUnits="userSpaceOnUse">
+                  <path
+                    class="grid-line"
+                    d="M10 0H0V10"
+                    fill="none"
+                    stroke-width="0.6"
+                    vector-effect="non-scaling-stroke"
+                  />
+                </pattern>
+                <clipPath id={`${id}-clip`}><rect width={bedW} height={bedD} /></clipPath>
+                <path
+                  id={`${id}-part`}
+                  d={visible?.path}
+                  transform={visible ? `translate(${[visible.x, visible.y].join(' ')})` : undefined}
+                />
+              </defs>
+              <g>
+                <rect class="surface" width={bedW} height={bedD} />
+                <rect fill={`url(#${id}-grid)`} width={bedW} height={bedD} />
+                {#if visible && over}
+                  <use class="overhang" href={`#${id}-part`} transform={placement} />
+                {/if}
+                {#if visible}<g clip-path={over ? `url(#${id}-clip)` : undefined}>
+                    <use class="on-bed" href={`#${id}-part`} transform={placement} />
+                  </g>{/if}
+                {#if drawing && part.plate}
+                  <g transform={`${placement} translate(${[inset, inset].join(',')})`}>
+                    <svg width={drawing.width_mm} height={drawing.height_mm} overflow="visible">
+                      <PlateTop {bench} {drawing} plate={part.plate} {mmPerScreenPixel} />
+                    </svg>
+                  </g>
+                {/if}
+              </g>
+            </svg>
+          {:else if fromAbove}
+            <p class="note" role="status">
+              {failed ? words.unavailable : text.printPreview.loading}
+            </p>
+          {:else if !Preview}
+            <p class="note" role="status">{text.printPreview.loading}</p>
+          {/if}
+          {#if Preview && !fallback}
+            <Preview
+              {bench}
+              {part}
+              active={!fromAbove}
+              {turned}
+              {over}
+              fit={frame}
+              {resetCount}
+              width={previewWidth}
+              height={previewHeight}
+              {dark}
+              describedby={`${id}-help`}
+              bind:actions
+              bind:failed={fallback}
+              onmanual={() => {
+                perspectiveFitted = false;
+              }}
+              onreset={() => {
+                perspectiveFitted = true;
+              }}
+            />
+          {/if}
+          {@render painted()}
+        </div>
       {/if}
     </Viewport>
 
@@ -257,9 +427,44 @@
       >
         {words.fitPart}
       </button>
-      <p class="note">{words.footprint}</p>
+      <p class="note">{fromAbove ? words.footprint : words.grid}</p>
     </div>
+    {#if highlights.length}
+      <div class="marks" role="group" aria-label={text.freeform.highlights}>
+        {#each highlights as [key, label, count] (key)}
+          <label class={key}>
+            <input type="checkbox" bind:checked={bench.highlights[key]} aria-label={label} />
+            <span>{label}</span>
+            <strong class:warn={count > 0}>{count}</strong>
+          </label>
+        {/each}
+      </div>
+    {/if}
     <div class="notes">
+      {#if oldChunk}
+        <div class="notice">
+          <p>{text.workspace.oldViewHelp}</p>
+          <div class="button-row">
+            <button
+              type="button"
+              class="quiet"
+              disabled={!bench.canSaveProject}
+              onclick={() => void download()}
+            >
+              {text.project.save}
+            </button>
+            <button
+              type="button"
+              class="button"
+              onclick={() => {
+                window.location.reload();
+              }}
+            >
+              {text.workspace.reload}
+            </button>
+          </div>
+        </div>
+      {:else if fallback}<p class="note">{text.printPreview.unavailable}</p>{/if}
       <p class="note">{words.fitNote}</p>
       {#if part.plate}
         <PlateIssues plate={part.plate} includeFit={false} />
@@ -283,6 +488,23 @@
     </p>
   {/if}
 </div>
+
+{#snippet painted()}
+  {#if tray}
+    <PaintedResult
+      summary={tray}
+      coats={bench.coatPaths}
+      width={Math.max(
+        0,
+        Math.min(
+          (room?.width ?? 0) - previewWidth - 16,
+          ((previewHeight - 98) * tray.widthMm) / tray.heightMm
+        )
+      )}
+      faded={!bench.current || !bench.valid}
+    />
+  {/if}
+{/snippet}
 
 <style>
   .bed {
@@ -367,9 +589,6 @@
   svg {
     display: block;
   }
-  .side {
-    fill: light-dark(#798c99, #293641);
-  }
   .surface {
     fill: light-dark(#d7e0e5, #354452);
     stroke: light-dark(#536570, #8ca1b1);
@@ -383,5 +602,65 @@
   }
   .overhang {
     fill: light-dark(#bd6835, #f0ab75);
+  }
+  .comparison {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .frame-toggle {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    align-self: center;
+    font-size: 12px;
+  }
+  .marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .marks label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border: 1px solid var(--line);
+    color: var(--text-2);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .marks input,
+  .frame-toggle input {
+    margin: 0;
+    accent-color: var(--tint-text);
+  }
+  .islands input {
+    accent-color: light-dark(#d97706, #f4aa44);
+  }
+  .webs input {
+    accent-color: light-dark(#dc2626, #ff6262);
+  }
+  .marks strong {
+    padding-inline: 4px;
+    background: var(--surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .marks .warn {
+    background: var(--warn);
+    color: var(--warn-text);
+  }
+  .canvas-notice {
+    flex: 0 1 auto;
+    max-width: 60ch;
+  }
+
+  @media (max-width: 600px) {
+    .bed > :global(.viewport-stage) {
+      min-height: 280px;
+    }
   }
 </style>

@@ -11,6 +11,7 @@
     pickTheme,
     projectButton = $bindable<HTMLButtonElement | undefined>(),
     projects,
+    printer,
     files,
     back
   }: {
@@ -19,6 +20,7 @@
     pickTheme: (theme: ThemeChoice) => void;
     projectButton: HTMLButtonElement | undefined;
     projects: () => void;
+    printer: () => void;
     files: () => void;
     back: () => void;
   } = $props();
@@ -42,15 +44,17 @@
 
     <button
       type="button"
-      class="project"
+      class="icon-button"
       bind:this={projectButton}
       aria-haspopup="dialog"
+      aria-label={words.projects}
       title={words.projects}
       onclick={projects}
       disabled={workspace.initialising || workspace.busy}
     >
-      <span>{active ? workspace.title : words.recent}</span><span aria-hidden="true">⌄</span>
+      <ToolbarIcon name="projects" />
     </button>
+    {#if active}<p class="project" title={workspace.title}>{workspace.title}</p>{/if}
   </div>
 
   <div class="operations">
@@ -62,21 +66,30 @@
         {#if !inFiles}
           <Toolbar bench={workspace.bench} busy={workspace.busy} />
         {/if}
-        {#if inFiles}
-          <button type="button" class="button primary" onclick={back}>
-            <span aria-hidden="true">←</span>
-            {workspace.bench.isFreeform ? text.freeform.back : text.toolbar.back}
-          </button>
-        {:else}
-          <button
-            type="button"
-            class="button primary"
-            onclick={files}
-            disabled={!workspace.bench.canShowFiles || workspace.busy}
-          >
-            {text.toolbar.files} <span aria-hidden="true">→</span>
-          </button>
-        {/if}
+      {/if}
+      <button
+        type="button"
+        class="icon-button"
+        aria-haspopup="dialog"
+        aria-label={text.printer.title}
+        title={text.printer.title}
+        onclick={printer}
+        disabled={workspace.busy || workspace.initialising}
+      >
+        <ToolbarIcon name="printer" />
+      </button>
+      {#if active}
+        {@const label = inFiles ? text.toolbar.back : text.toolbar.files}
+        <button
+          type="button"
+          class="icon-button export"
+          aria-label={label}
+          title={label}
+          onclick={inFiles ? back : files}
+          disabled={!inFiles && (!workspace.bench.canShowFiles || workspace.busy)}
+        >
+          <ToolbarIcon name={inFiles ? 'back' : 'export'} />
+        </button>
       {/if}
       <button
         type="button"
@@ -162,21 +175,17 @@
   }
 
   .project {
-    display: flex;
-    gap: 8px;
-    align-items: center;
     min-width: 0;
-    min-height: 40px;
-    padding: 0 10px;
-    border: 1px solid var(--line-strong);
-    background: var(--panel);
     font-weight: 620;
-  }
-
-  .project span:first-child {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .actions .export:not(:disabled) {
+    color: var(--tint-text);
+    background: var(--tint);
+    border-color: var(--tint-line);
   }
 
   .state {
@@ -223,18 +232,6 @@
     }
     .state {
       font-size: 11px;
-    }
-    .actions .button {
-      padding-inline: 8px;
-      min-height: 36px;
-      font-size: 10px;
-    }
-  }
-
-  @media (pointer: coarse) {
-    .project,
-    .actions .button {
-      min-height: 44px;
     }
   }
 </style>

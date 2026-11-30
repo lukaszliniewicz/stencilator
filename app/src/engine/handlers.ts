@@ -95,7 +95,9 @@ function applyActiveSettings(
             thickness_mm:
               use === 'preview' ? previous.stencils.thickness_mm : settings.stencils.thickness_mm,
             bed_mm:
-              use === 'save' ? settings.stencils.bed_mm : (savedBed ?? previous.stencils.bed_mm)
+              use === 'save' || (use === 'preview' && settings.tiles.sizing === 'bed')
+                ? settings.stencils.bed_mm
+                : (savedBed ?? previous.stencils.bed_mm)
           }
         }
       : { ...settings, tiles: previous.tiles };
@@ -290,7 +292,14 @@ export function createHandlers(
     progress?.('paints');
     const artwork = await artworkOf(w);
     const { colours, freeform: f, stencils } = settings;
-    const key = JSON.stringify([colours, f.size, f.cell_mm, f.min_patch_mm2, stencils.merges]);
+    const key = JSON.stringify([
+      colours,
+      f.size,
+      f.cell_mm,
+      f.min_patch_mm2,
+      stencils.merges,
+      f.size === 'bed' ? [stencils.bed_mm, f.margin_mm, f.registration_clearance_mm] : null
+    ]);
     if (w.labelled?.key !== key) {
       const labels = artwork.labels(w.project);
       w.labelled?.labels.free();

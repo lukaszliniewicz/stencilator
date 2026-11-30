@@ -15,17 +15,24 @@ export const toMm = ([x, y]: Point): Point => [x / 1000, y / 1000];
 export const toUm = ([x, y]: Point): Point => [Math.round(x * 1000), Math.round(y * 1000)];
 
 /** The landing at each end, reaching inwards along the bridge. */
-export function feet(ends: Ends, widthMm: number, depthMm: number): [Foot, Foot] | undefined {
+export function feet(
+  ends: Ends,
+  widthMm: number,
+  depthMm: number,
+  flares?: readonly [number, number]
+): [Foot, Foot] | undefined {
   const [a, b] = [toMm(ends[0]), toMm(ends[1])];
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (!(widthMm > 0 && depthMm > 0 && length > 0)) return;
   const ux = (b[0] - a[0]) / length;
   const uy = (b[1] - a[1]) / length;
-  const nx = -uy * (widthMm / 2);
-  const ny = ux * (widthMm / 2);
-  const foot = ([px, py]: Point, inward: 1 | -1): Foot => {
-    const ax = ux * inward * depthMm;
-    const ay = uy * inward * depthMm;
+  const foot = ([px, py]: Point, inward: 1 | -1, flare = 0): Foot => {
+    const nx = -uy * (widthMm / 2 + flare);
+    const ny = ux * (widthMm / 2 + flare);
+    const ax = ux * inward * (depthMm + flare);
+    const ay = uy * inward * (depthMm + flare);
+    px -= ux * inward * flare;
+    py -= uy * inward * flare;
     return [
       [px + nx, py + ny],
       [px - nx, py - ny],
@@ -33,7 +40,7 @@ export function feet(ends: Ends, widthMm: number, depthMm: number): [Foot, Foot]
       [px + nx + ax, py + ny + ay]
     ];
   };
-  return [foot(a, 1), foot(b, -1)];
+  return [foot(a, 1, flares?.[0]), foot(b, -1, flares?.[1])];
 }
 
 /** Tests points against the material a bridge's feet can rest on, as the engine drew it. */

@@ -30,6 +30,9 @@
 {#if draft}
   <div class="placement" role="group" aria-label={draft.support ? words.move : words.add}>
     <p class="note" tabindex="-1" bind:this={instructions}>{words.placement}</p>
+    <p class="note" role="status">
+      {bench.supportEndsSet ? words.placed : words.placing(draft.next)}
+    </p>
     {#if bench.supportProblem}<p class="notice" role="alert">{bench.supportProblem}</p>{/if}
     <div class="controls">
       <button

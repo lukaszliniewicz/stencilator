@@ -82,7 +82,29 @@
         </label>
       </div>
       {#if bench.settings.connectorRoof !== 'flat'}<p class="note">{words.roofNote}</p>{/if}
+      <label class="connector-option">
+        <input
+          type="checkbox"
+          checked={bench.settings.normalRoof}
+          onchange={(event) => {
+            bench.change('normalRoof', event.currentTarget.checked);
+          }}
+        />
+        {words.normalRoof}
+      </label>
+      {#if !bench.settings.normalRoof}<p class="note">{words.legacyRoofNote}</p>{/if}
     </details>
+    <label class="connector-option">
+      <input
+        type="checkbox"
+        checked={bench.settings.chamferFeet}
+        onchange={(event) => {
+          bench.change('chamferFeet', event.currentTarget.checked);
+        }}
+      />
+      {words.chamferFeet}
+    </label>
+    <p class="note">{words.chamferFeetNote}</p>
     <p class="note">{words.trial}</p>
   {:else}
     <NumberField
@@ -157,6 +179,11 @@
 {/if}
 
 <style>
+  .connector-option {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
   .editor {
     border-top: 1px solid var(--line);
     padding-top: 12px;
@@ -183,6 +210,7 @@
   }
 
   details[open] .fields,
+  details[open] .connector-option,
   details[open] .note {
     margin-top: 8px;
   }
