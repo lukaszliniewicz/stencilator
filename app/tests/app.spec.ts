@@ -290,6 +290,7 @@ async function savedName(page: Page, click: () => Promise<void>): Promise<string
 /** Holds one engine request so the test can resume it or simulate a failure. */
 async function controlWorkerRequest(page: Page, kind: string) {
   await page.addInitScript((kind) => {
+    let count = 0;
     let release: (() => void) | undefined;
     let reject: (() => void) | undefined;
     document.addEventListener('release-worker-request', () => {
@@ -314,7 +315,9 @@ async function controlWorkerRequest(page: Page, kind: string) {
           else super.postMessage(message, options);
         };
         const root = document.documentElement;
-        if (message.request?.kind === kind && root.dataset.holdWorkerRequest === 'next') {
+        const matches = message.request?.kind === kind;
+        if (matches) root.dataset.workerRequestCount = String(++count);
+        if (matches && root.dataset.holdWorkerRequest === 'next') {
           release = forward;
           reject = () => {
             this.dispatchEvent(
@@ -334,6 +337,8 @@ async function controlWorkerRequest(page: Page, kind: string) {
         document.documentElement.dataset.holdWorkerRequest = 'next';
       }),
     held: () => expect(page.locator('html')).toHaveAttribute('data-hold-worker-request', 'held'),
+    expectCount: (count: number) =>
+      expect(page.locator('html')).toHaveAttribute('data-worker-request-count', String(count)),
     release: () => page.evaluate(() => document.dispatchEvent(new Event('release-worker-request'))),
     reject: () => page.evaluate(() => document.dispatchEvent(new Event('reject-worker-request')))
   };
@@ -1034,12 +1039,13 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
 });
 
 /** Starts a text project with raised supports and shows its plate. */
-async function showRaisedPlate(page: Page): Promise<void> {
+async function showRaisedPlate(page: Page, angle: 'Top' | '3D' = 'Top'): Promise<void> {
   await openText(page);
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
   await openSection(settings(page), 'Bridges');
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
-  await showBedTop(page);
+  await showView(page, 'Print bed');
+  await showView(page, angle);
 }
 
 test('placing a bridge hands focus back when it ends', async ({ page }) => {
@@ -1747,9 +1753,9 @@ test('returning to 3D retries a failed mesh but leaves an in-flight request alon
 }) => {
   const mesh = await controlWorkerRequest(page, 'plateFile');
   await page.goto('/');
-  await showRaisedPlate(page);
+  // The initial Print bed view can start the 3D request as soon as it opens.
   await mesh.hold();
-  await showView(page, '3D');
+  await showRaisedPlate(page, '3D');
   await mesh.held();
   const model = bench(page).getByRole('application', { name: 'Print bed' });
   const failed = bench(page).getByText('Could not load the 3D preview.', { exact: false });
@@ -1759,6 +1765,7 @@ test('returning to 3D retries a failed mesh but leaves an in-flight request alon
   await mesh.reject();
   await expect(failed).toBeVisible();
   await expect(model).toHaveAttribute('data-stale', 'true');
+  await mesh.expectCount(1);
 
   await showView(page, 'Top');
   await expect(bench(page).locator('svg.plate')).toBeVisible();
@@ -1769,6 +1776,7 @@ test('returning to 3D retries a failed mesh but leaves an in-flight request alon
   await expect(model).toHaveAttribute('aria-busy', 'true');
   await mesh.release();
   await expect(model).toHaveAttribute('data-stale', 'false');
+  await mesh.expectCount(2);
 });
 
 test('3D issue highlights wait for the matching plate mesh', async ({ page }) => {
@@ -4437,30 +4445,39 @@ test.describe('narrow workspace', () => {
       .toBe(true);
     await popover.getByRole('button', { name: 'Close', exact: true }).tap();
     await bench(page).getByRole('button', { name: 'Add bridge', exact: true }).tap();
-    await expect(bench(page)).toBeVisible();
     const canvas = page.getByRole('application', { name: 'Print bed' });
     const placement = canvas.locator('svg rect.target');
-    await expect(placement).toBeVisible();
-    const before = await placement.boundingBox();
-    if (!before) throw new Error('The plate placement target has no box.');
-    const x = before.x + before.width / 2;
-    const y = before.y + before.height / 2;
+    // Docking the placement controls resizes the drawing. Wait for it to be
+    // stable and able to receive a touch before sending raw screen coordinates.
+    await placement.tap({ trial: true });
+    const target = await placement.boundingBox();
+    if (!target) throw new Error('The plate placement target has no box.');
+    const x = target.x + target.width / 2;
+    const y = target.y + target.height / 2;
+    // Measure the pan independently of any change in the SVG's fitted size.
+    const expectPan = (dx: number, dy: number) =>
+      expect
+        .poll(() =>
+          canvas.locator('.scene').evaluate((node) => {
+            const matrix = new DOMMatrix(getComputedStyle(node).transform);
+            return [matrix.e, matrix.f];
+          })
+        )
+        .toEqual([expect.closeTo(dx, 0), expect.closeTo(dy, 0)]);
     const touch = await page.context().newCDPSession(page);
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
       touchPoints: [{ x: x + 12, y: y + 6 }]
     });
+    await expectPan(12, 6);
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
       touchPoints: [{ x: x + 24, y: y + 12 }]
     });
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await touch.detach();
-    const panned = await placement.boundingBox();
-    if (!panned) throw new Error('The plate placement target disappeared after panning.');
-    expect(panned.x - before.x).toBeCloseTo(24, 0);
-    expect(panned.y - before.y).toBeCloseTo(12, 0);
+    await expectPan(24, 12);
     await canvas.press('+');
     await expect(bench(page).getByRole('status')).toContainText('Place end 1');
     const tap = await placement.evaluate((rect: SVGRectElement) => {
