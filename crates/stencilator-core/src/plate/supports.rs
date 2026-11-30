@@ -880,11 +880,23 @@ fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
     let outer = if raised.normal_roof {
         outer_shoulder(depth, radius, clearance, thickness, raised.smooth_joins.then_some(midpoint))
     } else {
-        left.iter()
-            .enumerate()
-            .filter(|(i, _)| !raised.smooth_joins || *i != 1)
-            .map(|(_, &(x, z))| (x, z + thickness))
-            .collect()
+        let top = clearance + thickness;
+        let mut outer = vec![(0.0, top)];
+        if !raised.smooth_joins {
+            outer.push((depth, top));
+        } else if radius == 0.0 {
+            // The arc already has a station where the offset resumes. For a
+            // straight roof add one just inside the opening, keeping enough
+            // space before the peak for it to survive rounding.
+            let rise = (f64::from(thickness) / 2.0).min(half_gap / 2.0);
+            if rise >= f64::from(ALIGN_UM + 1) {
+                #[allow(clippy::cast_possible_truncation, reason = "the rise is bounded by half the beam thickness")]
+                let z = top + rise.round_ties_even() as i32;
+                outer.push((depth + rise, z));
+            }
+        }
+        outer.extend(left[2..].iter().map(|&(x, z)| (x, z + thickness)));
+        outer
     };
     let stations = |side: &[(f64, i32)], peak| {
         side.iter()
@@ -975,6 +987,42 @@ mod tests {
         // A caller meshing at another thickness cannot overrun the clearance.
         assert!(matches!(supports.extend_slabs(&mut Vec::new(), 3_800), Err(Error::Settings(_))));
         assert!(matches!(supports.extend_slabs(&mut Vec::new(), 3_600), Err(Error::Settings(_))));
+    }
+
+    #[test]
+    fn a_smooth_vertical_triangle_recovers_its_thickness_after_the_pillar() {
+        let raised = RaisedSettings {
+            width_mm: 1.2,
+            roof: RoofProfile::Triangular,
+            normal_roof: false,
+            smooth_joins: true,
+            ..RaisedSettings::default()
+        };
+        let width = um(raised.width_mm);
+        let beam = Beam::new([[0, 0], [12_400, 0]], width);
+        let roof = roof(beam, raised).unwrap();
+        // Intersect the meshed near side at x, including the edges shared by
+        // the top and underside. Sample between vertices as well as at the peak.
+        let range = |x: i32| {
+            roof.faces
+                .iter()
+                .flat_map(|f| [(f[0], f[1]), (f[1], f[2]), (f[2], f[0])])
+                .filter(|&([ax, ay, _], [bx, by, _])| {
+                    ay == -width / 2 && by == ay && ax != bx && (ax.min(bx)..=ax.max(bx)).contains(&x)
+                })
+                .map(|([ax, _, az], [bx, _, bz])| {
+                    f64::from(az) + f64::from(bz - az) * f64::from(x - ax) / f64::from(bx - ax)
+                })
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), z| (low.min(z), high.max(z)))
+        };
+        let (_, at_wall) = range(0);
+        let (_, over_pillar) = range(width / 2);
+        assert!(over_pillar > at_wall, "the outer roof must rise without a ledge");
+        for x in [2_000, 3_700, 6_200, 8_700, 10_400] {
+            let (low, high) = range(x);
+            let thickness = f64::from(um(raised.beam_mm));
+            assert!((high - low - thickness).abs() <= 1.0, "x={x}: roof thickness was {}", high - low);
+        }
     }
 
     #[test]

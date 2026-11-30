@@ -197,6 +197,12 @@ const freeform = [
     args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
   },
   {
+    name: "smooth vertical-thickness triangles",
+    project: () => engine.Project.text("O"),
+    settings: { freeform: { raised_connectors: { roof: "triangular", smooth_joins: true } } },
+    fromProject: true,
+  },
+  {
     name: "mixed roofs with a diagonal teardrop",
     project: () => engine.Project.text("O"),
     settings: {
