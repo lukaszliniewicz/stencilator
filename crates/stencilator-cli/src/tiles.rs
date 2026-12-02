@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use serde_json::json;
-use stencilator_core::chart::{Sizing, TileChart, build_chart, merge_paints};
+use stencilator_core::chart::{Sizing, TileChart, build_chart_on, merge_paints};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit, bed_fit};
@@ -19,7 +19,8 @@ use crate::{ColourArgs, StencilArgs, files, hex, is_zip, parse_colour, parse_siz
 #[derive(Args)]
 pub(crate) struct TilesArgs {
     /// A PNG, JPEG or WebP picture, an SVG drawn as pixel art (filled squares on one
-    /// grid, each square a tile), or a project saved with --save.
+    /// grid; with --pixels or --fit-to-bed each square is a tile), or a project saved
+    /// with --save.
     input: PathBuf,
 
     /// Canvas width and height in millimetres; the grid never exceeds it [default: 200x200]
@@ -181,11 +182,11 @@ pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
 pub(crate) fn build(project: &Project) -> Result<TileChart, String> {
     // Fonts matter only for finding text in a drawing.
     let fonts = if matches!(project.source, Source::Svg { .. }) { font_data(project)? } else { Vec::new() };
-    let image = project.tile_picture(&fonts).map_err(|e| match project.source {
+    let picture = project.tile_picture(&fonts).map_err(|e| match project.source {
         Source::Svg { .. } => format!("{e} Use stencilator freeform for this drawing."),
         _ => e.to_string(),
     })?;
-    let chart = build_chart(&image, &project.chart_settings()).map_err(|e| e.to_string())?;
+    let chart = build_chart_on(&picture.image, picture.grid, &project.chart_settings()).map_err(|e| e.to_string())?;
     Ok(merge_paints(&chart, &project.merges()))
 }
 

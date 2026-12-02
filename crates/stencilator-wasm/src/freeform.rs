@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use stencilator_core::artwork::{ArtworkSettings, LabelMap, label_drawing, label_picture};
-use stencilator_core::chart::{build_chart, merge_paints};
+use stencilator_core::chart::merge_paints;
 use stencilator_core::drawing::{Drawing, parse_svg, text_drawing};
 use stencilator_core::plate::{
     Plate, PlateProblems, PlateReport, PlateSettings, RaisedOverrides, SupportIssue, build_plates, inspect_plate,
@@ -226,7 +226,7 @@ impl Project {
         if matches!(self.project.source, Source::Text { .. }) {
             return Err(JsError::new("Tile mode takes pictures and pixel-art drawings, not typed text."));
         }
-        let chart = build_chart(&picture.image, &self.project.chart_settings()).map_err(|e| error(&e))?;
+        let chart = picture.build_chart(&self.project.chart_settings())?;
         Ok(Chart { chart: merge_paints(&chart, &self.project.merges()) })
     }
 
@@ -267,7 +267,7 @@ impl Fonts {
 }
 
 /// The picture tile mode works from for a project, as [`Picture::from_project`] gives it.
-pub(crate) fn tile_picture(project: &Project, fonts: &Fonts) -> Result<Image, JsError> {
+pub(crate) fn tile_picture(project: &Project, fonts: &Fonts) -> Result<project::TilePicture, JsError> {
     let project = &project.project;
     let built_in: Vec<(&str, &[u8])> =
         fonts.fonts.iter().map(|(name, data)| (name.as_str(), data.as_slice())).collect();

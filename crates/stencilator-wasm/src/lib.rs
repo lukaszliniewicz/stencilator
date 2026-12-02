@@ -10,7 +10,7 @@ pub mod freeform;
 
 use std::rc::Rc;
 
-use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, build_chart, merge_paints};
+use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, build_chart_on, merge_paints};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit as CoreBedFit, bed_fit as fit};
@@ -210,6 +210,11 @@ impl Source {
         let grid = pixel_grid(&image);
         Source { image: Rc::new(image), grid }
     }
+
+    /// The chart at `settings`, on this picture's own pixel grid.
+    pub(crate) fn build_chart(&self, settings: &ChartSettings) -> Result<TileChart, JsError> {
+        build_chart_on(&self.image, self.grid, settings).map_err(|e| error(&e))
+    }
 }
 
 #[wasm_bindgen]
@@ -234,7 +239,8 @@ impl Source {
     /// why), or the project is typed text.
     #[wasm_bindgen(js_name = fromProject)]
     pub fn from_project(project: &freeform::Project, fonts: &freeform::Fonts) -> Result<Source, JsError> {
-        freeform::tile_picture(project, fonts).map(Source::from_image)
+        freeform::tile_picture(project, fonts)
+            .map(|picture| Source { image: Rc::new(picture.image), grid: picture.grid })
     }
 
     /// Width in pixels.
@@ -279,7 +285,7 @@ impl Source {
             return Err(JsError::new("Merges come in pairs of colours."));
         }
         let pairs: Vec<(Rgb, Rgb)> = pairs.iter().map(|&[from, to]| (rgb(from), rgb(to))).collect();
-        let chart = build_chart(&self.image, &settings.try_into()?).map_err(|e| error(&e))?;
+        let chart = self.build_chart(&settings.try_into()?)?;
         Ok(Chart { chart: merge_paints(&chart, &pairs) })
     }
 }

@@ -159,8 +159,10 @@ starts in tile mode and a drawing or text in free-form mode. To make free-form
 plates from a picture set `"settings": {"mode": "freeform"}`. To make tiles
 follow pixel art use `"settings": {"tiles": {"sizing": "pixels"}}`. An SVG
 drawn as pixel art, with filled squares on one grid and no curves, outlines or
-text, can use tile mode too: set `"settings": {"mode": "tiles"}` and each square
-becomes a tile.
+text, can use tile mode too: set
+`"settings": {"mode": "tiles", "tiles": {"sizing": "pixels"}}` and each square
+becomes a tile, or use `"sizing": "bed"` to fit those squares to the bed. The
+default `"canvas"` sizing resamples the drawing to a grid instead.
 
 For SVG supplied directly, use `kind: "svg"` and put the complete drawing in
 `svg`. Use [solid paint colours](svg-paints.md) to keep the intended palette.

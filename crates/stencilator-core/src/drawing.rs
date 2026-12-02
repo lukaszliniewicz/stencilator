@@ -7,7 +7,7 @@
 //! A drawing made only of filled squares on one grid is pixel art, and
 //! [`Drawing::pixel_art`] gives it to tile mode as a picture with one pixel per square.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -41,6 +41,10 @@ const GRID_NOISE: f64 = 1e-3;
 
 /// Most divisions of the distance between two edges tried as the grid's square.
 const MAX_DIVISIONS: u32 = 64;
+
+/// Each square of pixel art is drawn this many cells a side and takes its middle cell, so
+/// that anti-aliasing a drawing asks for, in a shape or a clip, cannot reach the centre.
+const SQUARE_SAMPLES: u32 = 3;
 
 /// A parsed drawing and the part of it that is the artwork, in user units.
 pub struct Drawing {
@@ -132,22 +136,30 @@ impl Drawing {
                 thousands(MAX_TILES)
             )));
         }
-        let size = ((cols * cell) as f32, (rows * cell) as f32);
-        let mut image = self.render_area((x0 as f32, y0 as f32), size, cols as u32, rows as u32)?;
-        // Anti-aliasing an SVG asks for itself, or an edge slightly off its line, can blend
-        // paints; each square takes the paint it is closest to, whole or not at all.
-        for pixel in image.rgba.as_chunks_mut::<4>().0 {
-            *pixel = if pixel[3] < 128 {
-                [0; 4]
-            } else {
-                let [r, g, b] = nearest(&paints, [pixel[0], pixel[1], pixel[2]]);
-                [r, g, b, 255]
-            };
+        let (cols, rows) = (cols as u32, rows as u32);
+        let size = ((f64::from(cols) * cell) as f32, (f64::from(rows) * cell) as f32);
+        let samples = SQUARE_SAMPLES;
+        let drawn = self.render_area((x0 as f32, y0 as f32), size, cols * samples, rows * samples)?;
+        // Each square is the middle cell of its samples. An edge slightly off its line can
+        // still blend paints there, so each square takes the paint it is closest to, whole
+        // or not at all; most squares are exactly a paint and skip the search.
+        let mut blends = BTreeMap::new();
+        let mut paint_of = |colour: Rgb| match paints.binary_search(&colour) {
+            Ok(_) => colour,
+            Err(_) => *blends.entry(colour).or_insert_with(|| nearest(&paints, colour)),
+        };
+        let mut rgba = Vec::with_capacity(cols as usize * rows as usize * 4);
+        for y in 0..rows {
+            for x in 0..cols {
+                let [r, g, b, a] = drawn.pixel(x * samples + samples / 2, y * samples + samples / 2);
+                let [r, g, b] = paint_of([r, g, b]);
+                rgba.extend_from_slice(&if a < 128 { [0; 4] } else { [r, g, b, 255] });
+            }
         }
-        if image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        if rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
             return Err(not("there is nothing drawn on its canvas"));
         }
-        Ok(image)
+        Ok(Image { width: cols, height: rows, rgba })
     }
 
     /// The part of the drawing at `origin` of `size`, in user units, rendered onto `width`
@@ -216,10 +228,16 @@ impl Edges {
             let (x, y) = (f64::from(p.x), f64::from(p.y));
             (sx * x + kx * y + tx, ky * x + sy * y + ty)
         };
+        let tolerance = self.tolerance;
+        let straight = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).abs() <= tolerance || (b.1 - a.1).abs() <= tolerance;
+        // A fill closes every outline, written or not, so the closing edge counts too.
         let (mut start, mut last) = ((0.0, 0.0), (0.0, 0.0));
         for segment in path.data().segments() {
             let next = match segment {
                 PathSegment::MoveTo(p) => {
+                    if !straight(last, start) {
+                        return Err(SLANTED);
+                    }
                     start = place(p);
                     last = start;
                     self.xs.push(start.0);
@@ -230,14 +248,14 @@ impl Edges {
                 PathSegment::Close => start,
                 PathSegment::QuadTo(..) | PathSegment::CubicTo(..) => return Err(SLANTED),
             };
-            if (next.0 - last.0).abs() > self.tolerance && (next.1 - last.1).abs() > self.tolerance {
+            if !straight(last, next) {
                 return Err(SLANTED);
             }
             self.xs.push(next.0);
             self.ys.push(next.1);
             last = next;
         }
-        Ok(())
+        if straight(last, start) { Ok(()) } else { Err(SLANTED) }
     }
 
     /// The side of the largest square, at least `finest`, that every edge lies a whole
@@ -535,6 +553,36 @@ mod tests {
         assert_eq!([image.pixel(2, 2), image.pixel(2, 3)], [[0xab, 0xcd, 0xef, 255]; 2]);
         let colours: BTreeSet<[u8; 4]> = image.rgba.as_chunks::<4>().0.iter().copied().collect();
         assert_eq!(colours.len(), 3, "{colours:?}");
+    }
+
+    #[test]
+    fn an_open_outline_is_closed_by_its_fill() {
+        let svg = |d: &str| {
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+                <rect width="4" height="4" fill="#0000ff"/><path d="{d}" fill="#ff0000"/></svg>"##
+            )
+        };
+        // Closing back to the start is a diagonal: the red is a triangle.
+        assert_eq!(
+            reason(&svg("M0 0H4V4")),
+            "This drawing is not pixel art: it has curves or slanted edges. Tiles need filled squares on one grid."
+        );
+        // Closing back to the start is upright: the red is a rectangle.
+        let image = pixel_art(&svg("M0 0H4V2H0")).unwrap();
+        assert_eq!([image.pixel(0, 0), image.pixel(0, 1)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+    }
+
+    #[test]
+    fn an_anti_aliased_clip_is_sampled_at_the_centre_of_each_square() {
+        // The clip's own edges are not on the grid of 4-unit squares, but the centre of
+        // the one square is inside it, so the square is red.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+            <clipPath id="c"><rect x="1" y="1" width="2" height="2" shape-rendering="geometricPrecision"/></clipPath>
+            <rect width="4" height="4" fill="#ff0000" clip-path="url(#c)"/></svg>"##;
+        let image = pixel_art(svg).unwrap();
+        assert_eq!((image.width, image.height), (1, 1));
+        assert_eq!(image.pixel(0, 0), [255, 0, 0, 255]);
     }
 
     #[test]

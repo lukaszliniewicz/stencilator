@@ -35,7 +35,7 @@ use crate::geometry::{UM_PER_MM, um};
 use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
 use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
-use crate::source::{Image, decode};
+use crate::source::{Image, decode, pixel_grid};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
@@ -101,6 +101,18 @@ pub struct Project {
 
 fn format() -> u32 {
     BASE_FORMAT
+}
+
+/// What tile mode lays its grid over, from [`Project::tile_picture`]. Build its chart with
+/// [`crate::chart::build_chart_on`] and `grid`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TilePicture {
+    /// The picture, or a drawing's pixel art at one pixel per square.
+    pub image: Image,
+    /// The columns and rows of one tile per pixel: a picture's own pixels, counting pixel
+    /// art scaled up by a whole factor at the size it was drawn (see [`pixel_grid`]), or a
+    /// drawing's squares exactly as drawn.
+    pub grid: (u32, u32),
 }
 
 /// Which kind of stencils a project makes.
@@ -510,10 +522,16 @@ impl Project {
     ///
     /// [`Error::Image`] when the picture cannot be read, the drawing is not pixel art, or
     /// the source is typed text.
-    pub fn tile_picture(&self, fonts: &[&[u8]]) -> Result<Image, Error> {
+    pub fn tile_picture(&self, fonts: &[&[u8]]) -> Result<TilePicture, Error> {
         match &self.source {
-            Source::Picture { data, .. } => decode(data),
-            Source::Svg { data, .. } => parse_svg(data, fonts)?.pixel_art(),
+            Source::Picture { data, .. } => {
+                let image = decode(data)?;
+                Ok(TilePicture { grid: pixel_grid(&image), image })
+            }
+            Source::Svg { data, .. } => {
+                let image = parse_svg(data, fonts)?.pixel_art()?;
+                Ok(TilePicture { grid: (image.width, image.height), image })
+            }
             Source::Text { .. } => {
                 Err(Error::Image("Tile mode takes pictures and pixel-art drawings, not typed text.".to_owned()))
             }
@@ -1220,13 +1238,16 @@ mod tests {
 
     #[test]
     fn a_pixel_art_drawing_makes_the_tiles_its_picture_makes() {
-        use crate::chart::build_chart;
+        use crate::chart::{build_chart, build_chart_on};
 
         let fonts = [include_bytes!("../../../fonts/NotoSans-Bold.ttf").as_slice()];
         let svg = include_bytes!("../../../fixtures/pixel-art/fox.svg").to_vec();
         let png = include_bytes!("../../../fixtures/pixel-art/fox.png").to_vec();
         let settings = ChartSettings { sizing: Sizing::Pixels, ..ChartSettings::default() };
-        let chart = |source| build_chart(&Project::new(source).tile_picture(&fonts).unwrap(), &settings).unwrap();
+        let chart = |source| {
+            let picture = Project::new(source).tile_picture(&fonts).unwrap();
+            build_chart_on(&picture.image, picture.grid, &settings).unwrap()
+        };
         let drawn = chart(Source::Svg { name: "fox.svg".to_owned(), data: svg });
         assert_eq!((drawn.layout.tiles_x, drawn.layout.tiles_y), (22, 22));
         assert_eq!(drawn, chart(Source::Picture { name: "fox.png".to_owned(), data: png }));
@@ -1234,6 +1255,18 @@ mod tests {
             Project::new(Source::text("Hi")).tile_picture(&fonts).unwrap_err().to_string(),
             "Tile mode takes pictures and pixel-art drawings, not typed text."
         );
+
+        // A drawing's squares are its tiles, even where neighbours share a colour; a
+        // picture of the same pixels reads as one pixel drawn twice as large.
+        let squares = br##"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">
+            <rect width="1" height="1" fill="#f00"/><rect x="1" width="1" height="1" fill="#f00"/>
+            <rect y="1" width="1" height="1" fill="#f00"/><rect x="1" y="1" width="1" height="1" fill="#f00"/></svg>"##;
+        let drawn = chart(Source::Svg { name: "squares.svg".to_owned(), data: squares.to_vec() });
+        assert_eq!((drawn.layout.tiles_x, drawn.layout.tiles_y), (2, 2));
+        let picture = Project::new(Source::Svg { name: "squares.svg".to_owned(), data: squares.to_vec() })
+            .tile_picture(&fonts)
+            .unwrap();
+        assert_eq!(build_chart(&picture.image, &settings).unwrap().layout.tiles_x, 1);
     }
 
     #[test]

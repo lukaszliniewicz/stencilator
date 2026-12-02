@@ -91,7 +91,8 @@ Make a chart with up to six paints and a ZIP of stencils from your own picture:
 All sizes are in millimetres. Use `--pixels` instead of `--canvas` for
 one tile per pixel, or `--fit-to-bed --bed 220x220` without `--tile` to
 fit the original grid to a bed. An SVG drawn as pixel art works too, with
-one tile per square; see [pixel art in SVG](docs/svg-paints.md#pixel-art).
+one tile per square under `--pixels` or `--fit-to-bed`; see
+[pixel art in SVG](docs/svg-paints.md#pixel-art).
 Use `--merge` to combine paints and `--skip` to leave one out. Give
 `--stencils` a folder name to get individual STL files.
 

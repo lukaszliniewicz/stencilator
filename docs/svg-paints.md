@@ -40,10 +40,13 @@ paint code still identifies the plate.
 
 ## Pixel art
 
-An SVG made only of filled squares on one grid can also use tile mode, with
-one tile per square. Choose **Pixel art** or **Tile grid** when you start the
-project, switch an open drawing to **Tiles**, or pass the SVG to
-`stencilator tiles`. A drawing qualifies when:
+An SVG made only of filled squares on one grid can also use tile mode. Choose
+**Pixel art** when you start the project or switch an open drawing to
+**Tiles**: **Fit to bed** and **Per pixel** give one tile per square, while
+**Resample** fits the drawing to a grid of your choosing, as it does a
+picture. On the command line, pass the SVG to `stencilator tiles` with
+`--pixels` or `--fit-to-bed` for one tile per square; `--canvas` resamples.
+A drawing qualifies when:
 
 - every shape is a `<rect>` or a path with only horizontal and vertical edges,
   filled with one solid, opaque colour;
@@ -52,7 +55,8 @@ project, switch an open drawing to **Tiles**, or pass the SVG to
 - it has no outlines (strokes), curves, slanted edges, text, gradients,
   transparency or embedded pictures. Clipping is allowed.
 
-The grid covers the SVG's canvas, so leave out empty squares you don't want
-as tiles. A square whose centre lies outside the canvas is left out.
-Transparent squares take the canvas colour. When a drawing doesn't qualify,
+The grid covers the whole of the SVG's canvas, so a square with no shape in it
+still becomes a tile, left transparent and given the canvas colour. To drop
+empty rows or columns at the edges, crop the canvas with `width`, `height` or
+`viewBox`. A square whose centre lies outside the canvas is left out. When a drawing doesn't qualify,
 Stencilator says why, and free-form mode still makes plates from it.

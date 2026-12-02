@@ -55,7 +55,7 @@
       value,
       label: free.sizes[value],
       description: `${free.sizes[value]}: ${free.sizeDescriptions[value]}`,
-      disabled: value === 'natural' && !!source
+      disabled: value === 'natural' && bench.artwork?.kind === 'picture'
     }))
   );
   const SIZINGS = (['bed', 'pixels', 'canvas'] as const).map((value) => ({
