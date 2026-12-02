@@ -12,8 +12,9 @@ There’s nothing to install to use the web app, and it never uploads your artwo
 
 1. **Start a project.** Pick **Pixel art** for one tile per pixel or
    **Tile grid** to fit a grid of squares within a canvas. Try the fox or
-   open a PNG, JPEG or WebP. Pick **Free-form** for openings that follow the
-   artwork, then try the badge, open an SVG or picture, or choose **Type text**.
+   open a PNG, JPEG, WebP or an SVG drawn as pixel art. Pick **Free-form** for
+   openings that follow the artwork, then try the badge, open an SVG or
+   picture, or choose **Type text**.
 2. **Set the size and pick your paints.** For pixel art, **Fit to bed** keeps
    the original grid and adjusts the tile size to fit it, grid lines included.
    Choose **Per pixel** to set the tile size yourself or **Resample** to fit a
@@ -89,9 +90,11 @@ Make a chart with up to six paints and a ZIP of stencils from your own picture:
 
 All sizes are in millimetres. Use `--pixels` instead of `--canvas` for
 one tile per pixel, or `--fit-to-bed --bed 220x220` without `--tile` to
-fit the original grid to a bed. Use `--merge` to combine paints and
-`--skip` to leave one out. Give `--stencils` a folder name to get individual
-STL files.
+fit the original grid to a bed. An SVG drawn as pixel art works too, with
+one tile per square under `--pixels` or `--fit-to-bed`; see
+[pixel art in SVG](docs/svg-paints.md#pixel-art).
+Use `--merge` to combine paints and `--skip` to leave one out. Give
+`--stencils` a folder name to get individual STL files.
 
 Make a set with a keyed frame from an SVG drawing:
 

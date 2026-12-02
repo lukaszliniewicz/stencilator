@@ -201,7 +201,8 @@ impl ServerHandler for Server {
                  reopen it before export. Plates are numbered from 1, \
                  as in the web app; bridge ends are mm from the plate's bottom-left corner, y up. All tool \
                  paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
-                 takes pictures; free-form also takes SVG and text. describe_settings lists every setting.",
+                 takes pictures and pixel-art SVGs (filled squares on one grid); free-form also takes any SVG \
+                 and text. describe_settings lists every setting.",
             )
     }
 }

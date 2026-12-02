@@ -10,7 +10,7 @@ pub mod freeform;
 
 use std::rc::Rc;
 
-use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, build_chart, merge_paints};
+use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, build_chart_on, merge_paints};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit as CoreBedFit, bed_fit as fit};
@@ -198,11 +198,23 @@ impl TryFrom<&Settings> for ChartSettings {
     }
 }
 
-/// A decoded image, upright, as straight RGBA.
+/// A decoded image, upright, as straight RGBA: a picture, or a drawing's pixel art.
 #[wasm_bindgen]
 pub struct Source {
     image: Rc<Image>,
     grid: (u32, u32),
+}
+
+impl Source {
+    pub(crate) fn from_image(image: Image) -> Source {
+        let grid = pixel_grid(&image);
+        Source { image: Rc::new(image), grid }
+    }
+
+    /// The chart at `settings`, on this picture's own pixel grid.
+    pub(crate) fn build_chart(&self, settings: &ChartSettings) -> Result<TileChart, JsError> {
+        build_chart_on(&self.image, self.grid, settings).map_err(|e| error(&e))
+    }
 }
 
 #[wasm_bindgen]
@@ -214,9 +226,21 @@ impl Source {
     /// When the bytes are not such an image, or it is too large.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<Source, JsError> {
-        let image = decode(bytes).map_err(|e| error(&e))?;
-        let grid = pixel_grid(&image);
-        Ok(Source { image: Rc::new(image), grid })
+        decode(bytes).map(Source::from_image).map_err(|e| error(&e))
+    }
+
+    /// The picture tile mode works from for a project: its picture decoded, or its drawing
+    /// as pixel art, one pixel per square. `fonts` are the built-in ones, as for
+    /// [`freeform::Artwork::new`], so that text in a drawing is found.
+    ///
+    /// # Errors
+    ///
+    /// When the picture cannot be read, the drawing is not pixel art (the message says
+    /// why), or the project is typed text.
+    #[wasm_bindgen(js_name = fromProject)]
+    pub fn from_project(project: &freeform::Project, fonts: &freeform::Fonts) -> Result<Source, JsError> {
+        freeform::tile_picture(project, fonts)
+            .map(|picture| Source { image: Rc::new(picture.image), grid: picture.grid })
     }
 
     /// Width in pixels.
@@ -261,7 +285,7 @@ impl Source {
             return Err(JsError::new("Merges come in pairs of colours."));
         }
         let pairs: Vec<(Rgb, Rgb)> = pairs.iter().map(|&[from, to]| (rgb(from), rgb(to))).collect();
-        let chart = build_chart(&self.image, &settings.try_into()?).map_err(|e| error(&e))?;
+        let chart = self.build_chart(&settings.try_into()?)?;
         Ok(Chart { chart: merge_paints(&chart, &pairs) })
     }
 }

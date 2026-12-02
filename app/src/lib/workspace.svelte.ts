@@ -569,14 +569,14 @@ export class Workspace {
     this.starting = false;
   }
 
-  startFile = (file: File, preset?: Preset): Promise<boolean> =>
+  startFile = (file: File, preset?: Preset, presetChosen = false): Promise<boolean> =>
     this.#transition(async () => {
       if (!(await this.#canLeave())) return false;
       const imported = file.name.toLowerCase().endsWith('.stencilator');
       if (
         !(await this.bench.open(file, {
           defaults: this.#defaults(),
-          ...(preset ? { preset } : {}),
+          ...(preset ? { preset, presetChosen } : {}),
           profileId: imported ? null : (this.defaultProfile?.id ?? null)
         }))
       )

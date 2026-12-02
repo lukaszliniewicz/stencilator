@@ -160,6 +160,21 @@ impl TileChart {
 /// [`Error::Settings`] when a setting is out of range (see [`ChartSettings::check`]),
 /// [`Error::Layout`] when the settings cannot produce a grid.
 pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart, Error> {
+    let grid = match settings.sizing {
+        Sizing::Canvas => (image.width, image.height),
+        Sizing::Pixels | Sizing::Bed => pixel_grid(image),
+    };
+    build_chart_on(image, grid, settings)
+}
+
+/// [`build_chart`] for a picture whose own pixel grid is already known, such as a
+/// drawing's pixel art, whose squares are its grid: `grid` is the columns and rows that
+/// one tile per pixel and fitting to the bed lay tiles on.
+///
+/// # Errors
+///
+/// As [`build_chart`].
+pub fn build_chart_on(image: &Image, grid: (u32, u32), settings: &ChartSettings) -> Result<TileChart, Error> {
     settings.check()?;
     let layout = match settings.sizing {
         Sizing::Canvas => fit_layout(
@@ -169,8 +184,8 @@ pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart,
             settings.line_mm,
             settings.dpi,
         )?,
-        Sizing::Pixels => pixel_layout(pixel_grid(image), settings.tile_mm, settings.line_mm, settings.dpi)?,
-        Sizing::Bed => bed_layout(pixel_grid(image), settings.canvas_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Pixels => pixel_layout(grid, settings.tile_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Bed => bed_layout(grid, settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
     let rgb = sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background);
     let palette = quantise(&rgb, settings.mode, settings.n_colours, settings.seed)?;

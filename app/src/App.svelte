@@ -152,12 +152,7 @@
       return;
     }
     pickUse = use;
-    picker.accept =
-      use === 'incoming'
-        ? `${artworkTypes},.stencilator`
-        : use === 'new' && preset !== 'freeform'
-          ? rasterTypes
-          : artworkTypes;
+    picker.accept = use === 'incoming' ? `${artworkTypes},.stencilator` : artworkTypes;
     picker.click();
   }
 
@@ -180,7 +175,12 @@
     } else if (use === 'incoming' && workspace.id && !workspace.starting) {
       incoming = file;
       show('incoming');
-    } else void workspace.startFile(file, workspace.starting ? preset : undefined);
+    } else {
+      // Choosing artwork under a preset, or after picking one, is a choice of that preset;
+      // a file dropped on the start screen only meets the suggested one.
+      const chosen = use === 'new' || chosenPreset !== undefined;
+      void workspace.startFile(file, workspace.starting ? preset : undefined, chosen);
+    }
   }
 
   async function chooseIncoming(target?: ReplacementTarget): Promise<void> {
