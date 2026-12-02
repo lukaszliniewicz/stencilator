@@ -8,7 +8,7 @@ use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
 use crate::quantise::{ColourMode, quantise};
 use crate::resample::{flatten, resize_box};
-use crate::source::{Image, pixel_grid};
+use crate::source::{INVISIBLE_ALPHA, Image, pixel_grid};
 
 /// Largest chart rendered as pixels: about 750 MB as RGB. The vector PDF has no such limit.
 pub const MAX_RASTER_PIXELS: u64 = 250_000_000;
@@ -186,9 +186,17 @@ pub fn merge_paints(chart: &TileChart, merges: &[(Rgb, Rgb)]) -> TileChart {
 }
 
 /// One colour per tile: the image shrunk with Pillow's box filter, then laid on the
-/// background colour. Rows from the top.
+/// background colour. A tile whose alpha comes to no more than [`INVISIBLE_ALPHA`], such
+/// as a soft eraser's dust, takes the background exactly rather than a paint of its own.
+/// Rows from the top.
 pub fn sample_tiles(image: &Image, tiles_x: u32, tiles_y: u32, background: Rgb) -> Vec<Rgb> {
-    flatten(&resize_box(image, tiles_x, tiles_y), background)
+    let mut tiles = resize_box(image, tiles_x, tiles_y);
+    for pixel in tiles.rgba.as_chunks_mut::<4>().0 {
+        if pixel[3] <= INVISIBLE_ALPHA {
+            pixel[3] = 0;
+        }
+    }
+    flatten(&tiles, background)
 }
 
 /// RGB pixels, rows from the top.
@@ -319,6 +327,30 @@ mod tests {
         assert_eq!((chart.layout.tiles_x, chart.layout.tiles_y), (3, 2));
         assert_eq!(chart.palette, [[20, 20, 20], [200, 40, 40], [250, 250, 250]]);
         assert_eq!(chart.labels, [1, 0, 1, 0, 2, 2]);
+    }
+
+    #[test]
+    fn faint_dust_makes_no_paints_and_keeps_the_grid() {
+        // Two cells drawn 3 times larger on a transparent row, with a soft eraser's dust.
+        let mut rgba = Vec::new();
+        for y in 0..3 {
+            for x in 0..9 {
+                let colour = match x / 3 {
+                    0 => [20, 20, 20, 255],
+                    1 => [200, 40, 40, 255],
+                    _ => [0, 0, 0, u8::from((x + y) % 4 == 0) * 2],
+                };
+                rgba.extend(colour);
+            }
+        }
+        let image = Image { width: 9, height: 3, rgba };
+        let settings = ChartSettings { sizing: Sizing::Pixels, ..ChartSettings::default() };
+        let chart = build_chart(&image, &settings).unwrap();
+        assert_eq!((chart.layout.tiles_x, chart.layout.tiles_y), (3, 1));
+        assert_eq!(chart.palette, [[20, 20, 20], [200, 40, 40], [255, 255, 255]]);
+        // Alpha 4 is still laid on the canvas as a faint colour.
+        let faint = Image { width: 2, height: 1, rgba: vec![0, 0, 0, 3, 0, 0, 0, 4] };
+        assert_eq!(sample_tiles(&faint, 2, 1, [255, 255, 255]), [[255, 255, 255], [251, 251, 251]]);
     }
 
     fn four_paints() -> TileChart {

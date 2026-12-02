@@ -14,6 +14,12 @@ use crate::Error;
 /// Largest image accepted, in pixels: Pillow's own limit against decompression bombs.
 pub const MAX_IMAGE_PIXELS: u64 = 178_956_970;
 
+/// Highest alpha that still counts as fully transparent. Alpha 3 of 255 is about 1 %
+/// coverage: on any canvas it moves a colour by at most 3 levels a channel, too little to
+/// see, and it is the dust that soft erasers and feathered selections leave behind, which
+/// would otherwise become paints of its own and hide a scaled-up picture's pixel grid.
+pub const INVISIBLE_ALPHA: u8 = 3;
+
 /// Largest values of 8-, 10-, 12-, 14- and 16-bit data, which often sits in 16-bit files.
 const INTEGER_CEILINGS: [u16; 5] = [255, 1023, 4095, 16383, 65535];
 
@@ -40,10 +46,10 @@ impl Image {
 /// which the image is made of `n` by `n` blocks of one colour each. 1 for most pictures.
 ///
 /// It is the greatest common divisor of the width, the height and every place where a row
-/// or a column changes colour. Fully transparent pixels count as one colour, whatever
-/// their RGB values, since editors store those differently.
+/// or a column changes colour. Transparent pixels, up to [`INVISIBLE_ALPHA`], count as one
+/// colour whatever their RGB values, since editors store those differently.
 pub fn pixel_scale(image: &Image) -> u32 {
-    let key = |p: &[u8]| if p[3] == 0 { 0 } else { u32::from_le_bytes([p[0], p[1], p[2], p[3]]) };
+    let key = |p: &[u8]| if p[3] <= INVISIBLE_ALPHA { 0 } else { u32::from_le_bytes([p[0], p[1], p[2], p[3]]) };
     let row_bytes = image.width as usize * 4;
     let row = |y: u32| &image.rgba[y as usize * row_bytes..(y as usize + 1) * row_bytes];
     let mut scale = gcd(image.width, image.height);
@@ -247,6 +253,18 @@ mod tests {
         let mut image = scaled(&[b".o", b"o."], 2);
         image.rgba[0..4].copy_from_slice(&[255, 0, 0, 0]);
         assert_eq!(pixel_scale(&image), 2);
+    }
+
+    #[test]
+    fn faint_dust_does_not_hide_the_grid() {
+        let mut image = scaled(&[b".o", b"o."], 4);
+        for (i, alpha) in [(1, 1), (2, 3), (6 * 8 + 5, 2)] {
+            image.rgba[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, alpha]);
+        }
+        assert_eq!(pixel_scale(&image), 4);
+        // Alpha 4 is a colour.
+        image.rgba[3] = INVISIBLE_ALPHA + 1;
+        assert_eq!(pixel_scale(&image), 1);
     }
 
     #[test]
