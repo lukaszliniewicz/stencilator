@@ -2,7 +2,8 @@
 //!
 //! Images come out upright (EXIF orientation applied) as straight RGBA. 16-bit greyscale,
 //! with or without transparency, is scaled to 8 bits from the bit depth its values
-//! actually use, so 12-bit data in a 16-bit file is not left nearly black.
+//! actually use, so 12-bit data in a 16-bit file is not left nearly black, while 8-bit
+//! data saved as 16 bits keeps its values.
 
 use std::io::Cursor;
 
@@ -121,10 +122,17 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     Ok(Image { width, height, rgba })
 }
 
-/// Scales 16-bit greyscale to 8 bits from the depth the values use (8, 10, 12, 14 or 16
-/// bits), rounding halves to even.
+/// Scales 16-bit greyscale to 8 bits.
+///
+/// Values that are all multiples of 257 are 8-bit data saved as 16 bits (each byte twice,
+/// as editors and Pillow write it), and divide back exactly: a dark picture stays dark.
+/// Otherwise the scale comes from the depth the values use (8, 10, 12, 14 or 16 bits),
+/// rounding halves to even. For true 16-bit data the two agree.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rounded and clamped to 0..=255")]
 fn grey_to_8bit(values: &[u16]) -> Vec<u8> {
+    if values.iter().all(|v| v % 257 == 0) {
+        return values.iter().map(|v| (v / 257) as u8).collect();
+    }
     let high = values.iter().copied().max().unwrap_or(0);
     let ceiling = INTEGER_CEILINGS.iter().copied().find(|&c| high <= c).unwrap_or(u16::MAX);
     let scale = 255.0 / f64::from(ceiling);
@@ -165,6 +173,30 @@ mod tests {
             [image.pixel(0, 0), image.pixel(1, 0), image.pixel(2, 0)],
             [[0, 0, 0, 255], [128, 128, 128, 255], [255, 255, 255, 0]]
         );
+    }
+
+    #[test]
+    fn eight_bit_grey_saved_as_sixteen_keeps_its_values() {
+        // A dark picture: 8-bit 0, 30 and 63, each byte written twice.
+        let grey = image::ImageBuffer::from_raw(3, 1, vec![0_u16, 30 * 257, 63 * 257]).unwrap();
+        let image = decode(&png(&DynamicImage::ImageLuma16(grey))).unwrap();
+        assert_eq!(
+            [image.pixel(0, 0), image.pixel(1, 0), image.pixel(2, 0)],
+            [[0, 0, 0, 255], [30, 30, 30, 255], [63, 63, 63, 255]]
+        );
+        let grey = image::ImageBuffer::from_raw(2, 1, vec![30 * 257, 65_535, 63 * 257, 0]).unwrap();
+        let image = decode(&png(&DynamicImage::ImageLumaA16(grey))).unwrap();
+        assert_eq!([image.pixel(0, 0), image.pixel(1, 0)], [[30, 30, 30, 255], [63, 63, 63, 0]]);
+    }
+
+    #[test]
+    fn grey_of_a_lower_depth_is_scaled_from_that_depth() {
+        // 10-bit and 14-bit data: one value off the multiples of 257 shows the depth.
+        assert_eq!(grey_to_8bit(&[0, 512, 1023]), [0, 128, 255]);
+        assert_eq!(grey_to_8bit(&[0, 257 * 30, 16_383]), [0, 120, 255]);
+        // Full 16-bit data comes out the same either way.
+        assert_eq!(grey_to_8bit(&[0, 257 * 128, 65_535]), [0, 128, 255]);
+        assert_eq!(grey_to_8bit(&[1, 257 * 128, 65_535]), [0, 128, 255]);
     }
 
     #[test]
