@@ -30,7 +30,8 @@ pub(crate) struct TilesArgs {
     #[arg(long, value_name = "WxH", value_parser = parse_size, help_heading = "Grid")]
     canvas: Option<(f64, f64)>,
     /// One tile per pixel, for pixel art, instead of fitting a canvas; the size follows
-    /// from --tile and --line. Art scaled up by a whole factor counts at its drawn size.
+    /// from --tile and --line. Enlarged pixel art counts at its drawn size, even after a
+    /// resampler, JPEG, a crop or a thin border.
     #[arg(long, conflicts_with = "canvas", help_heading = "Grid")]
     pixels: bool,
     /// Keep one tile per artwork pixel and calculate the tile side from the printer bed.

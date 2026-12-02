@@ -23,6 +23,7 @@ pub mod drawing;
 mod error;
 pub mod export;
 pub mod geometry;
+pub mod grid;
 pub mod layout;
 pub mod mesh;
 pub mod paints;

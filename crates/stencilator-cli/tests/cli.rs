@@ -536,3 +536,21 @@ fn a_picture_without_a_sizing_option_is_sized_as_the_app_sizes_it() {
     assert_eq!(report(&dir, &["tiles", "canvas.stencilator"])["sizing"], "canvas");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn resampled_pixel_art_keeps_the_grid_it_was_drawn_on() {
+    let dir = workspace("resampled");
+    let counts = |summary: &serde_json::Value| -> Vec<u64> {
+        summary["palette"].as_array().unwrap().iter().map(|p| p["tiles"].as_u64().unwrap()).collect()
+    };
+    let fox = fixture("pixel-art/fox.png");
+    // The fox at 251 pixels, cells 11.4 pixels wide, saved as a JPEG.
+    let resampled = fixture("pixel-art/fox-resampled.jpg");
+    let original = report(&dir, &["tiles", fox.to_str().unwrap(), "--pixels"]);
+    let read = report(&dir, &["tiles", resampled.to_str().unwrap(), "--pixels"]);
+    assert_eq!(read["tiles"], serde_json::json!([22, 22]));
+    assert_eq!(counts(&read), counts(&original));
+    // The canvas comes through exactly, so it still needs no stencil.
+    assert!(read["palette"].as_array().unwrap().iter().any(|p| p["colour"] == "#ffffff" && p["stencil"].is_null()));
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -4,11 +4,12 @@ use std::ops::RangeInclusive;
 
 use crate::Error;
 use crate::colour::Rgb;
+use crate::grid::{read_grid, sample_grid};
 use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
 use crate::quantise::{ColourMode, quantise_on_canvas};
 use crate::resample::{flatten, resize_box};
-use crate::source::{INVISIBLE_ALPHA, Image, pixel_grid};
+use crate::source::{INVISIBLE_ALPHA, Image};
 
 /// Largest chart rendered as pixels: about 750 MB as RGB. The vector PDF has no such limit.
 pub const MAX_RASTER_PIXELS: u64 = 250_000_000;
@@ -41,13 +42,13 @@ pub enum Sizing {
     #[default]
     Canvas,
     /// One tile per pixel of the picture, for pixel art; the canvas follows. Pixel art
-    /// scaled up by a whole factor counts at the size it was drawn.
+    /// that was enlarged counts at the size it was drawn (see [`read_grid`]).
     Pixels,
     /// One tile per artwork pixel, with tile side calculated to fit the bed.
     Bed,
 }
 
-/// The sizing that suits a picture whose own pixel grid (see [`pixel_grid`]) is `grid`:
+/// The sizing that suits a picture whose own pixel grid (see [`read_grid`]) is `grid`:
 /// a tile per pixel fitted to the bed when that makes tiles of at least
 /// [`PIXEL_ART_MIN_TILE_MM`], as pixel art does, and otherwise filling the canvas.
 pub fn suggested_sizing(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Sizing {
@@ -169,7 +170,9 @@ impl TileChart {
 /// Lays out the grid, samples one colour per tile and reduces the colours to a palette.
 ///
 /// Each tile takes the box-filtered colour of the part of the image it covers, which
-/// avoids the halo colours a sharpening filter would add to the palette. Tiles of the
+/// avoids the halo colours a sharpening filter would add to the palette. Pixel art read
+/// within tolerance takes the median of each cell's middle instead (see
+/// [`crate::grid`]), which leaves out its blurred edges and compression noise. Tiles of the
 /// background colour, transparent ones among them, keep it as a paint of their own (see
 /// [`quantise_on_canvas`]).
 ///
@@ -179,18 +182,23 @@ impl TileChart {
 /// [`Error::Layout`] when the settings cannot produce a grid.
 pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart, Error> {
     settings.check()?;
-    let layout = match settings.sizing {
-        Sizing::Canvas => fit_layout(
+    let grid = (settings.sizing != Sizing::Canvas).then(|| read_grid(image));
+    let layout = match (settings.sizing, &grid) {
+        (Sizing::Pixels, Some(grid)) => pixel_layout(grid.cells, settings.tile_mm, settings.line_mm, settings.dpi)?,
+        (Sizing::Bed, Some(grid)) => bed_layout(grid.cells, settings.canvas_mm, settings.line_mm, settings.dpi)?,
+        _ => fit_layout(
             (image.width, image.height),
             settings.canvas_mm,
             settings.tile_mm,
             settings.line_mm,
             settings.dpi,
         )?,
-        Sizing::Pixels => pixel_layout(pixel_grid(image), settings.tile_mm, settings.line_mm, settings.dpi)?,
-        Sizing::Bed => bed_layout(pixel_grid(image), settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
-    let rgb = sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background);
+    // Pixel art read within tolerance takes its cells' middles; anything else the box filter.
+    let rgb = match grid {
+        Some(grid) if !grid.exact => sample_grid(image, &grid, settings.background),
+        _ => sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background),
+    };
     let palette = quantise_on_canvas(&rgb, settings.background, settings.mode, settings.n_colours, settings.seed)?;
     Ok(TileChart { layout, palette: palette.colours, labels: palette.labels })
 }

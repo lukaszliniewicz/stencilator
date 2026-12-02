@@ -242,8 +242,8 @@ impl Source {
         self.image.height
     }
 
-    /// Columns of the picture's own pixel grid: the width, or for pixel art scaled up by
-    /// a whole factor, the width it was drawn at.
+    /// Columns of the picture's own pixel grid: the width, or for pixel art that was
+    /// enlarged, even through a resampler or JPEG, the width it was drawn at.
     #[wasm_bindgen(getter, js_name = pixelsX)]
     #[must_use]
     pub fn pixels_x(&self) -> u32 {

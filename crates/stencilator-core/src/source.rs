@@ -76,11 +76,10 @@ pub fn pixel_scale(image: &Image) -> u32 {
     scale
 }
 
-/// The picture's own pixel grid: its size, or for pixel art scaled up by a whole factor
-/// (see [`pixel_scale`]), the size it was drawn at.
+/// The picture's own pixel grid: its size, or for pixel art that was enlarged, the size it
+/// was drawn at (see [`crate::grid::read_grid`]).
 pub fn pixel_grid(image: &Image) -> (u32, u32) {
-    let scale = pixel_scale(image).max(1);
-    (image.width / scale, image.height / scale)
+    crate::grid::read_grid(image).cells
 }
 
 fn gcd(mut a: u32, mut b: u32) -> u32 {

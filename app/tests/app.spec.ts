@@ -7,6 +7,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const IMAGE = fileURLToPath(new URL('../../fixtures/reference/chart-0.png', import.meta.url));
 const FOX = fileURLToPath(new URL('../../fixtures/pixel-art/fox.png', import.meta.url));
+const RESAMPLED_FOX = fileURLToPath(
+  new URL('../../fixtures/pixel-art/fox-resampled.jpg', import.meta.url)
+);
 const WIDE_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 80 60">' +
   '<rect width="80" height="60" fill="#1d2f5c"/></svg>';
@@ -209,6 +212,20 @@ test('Fit to bed warns when a small bed leaves tiles too small to paint through'
   await expect(warning).toContainText('Resample makes fewer, larger tiles.');
   await settings(page).getByRole('button', { name: 'Resample', exact: true }).click();
   await expect(warning).toBeHidden();
+});
+
+test('pixel art resampled to an odd size as a JPEG keeps its own grid', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Pixel art', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose artwork…' }).click();
+  await (await chooser).setFiles(RESAMPLED_FOX);
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await expect(page.getByText('22 × 22 tiles · 484 in all · 4 paints')).toBeVisible();
+  await choosePerPixel(page);
+  await expect(
+    settings(page).getByText('The picture reads as 22 × 22 pixels', { exact: false })
+  ).toBeVisible();
 });
 
 async function expectView(page: Page, name: string): Promise<void> {

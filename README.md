@@ -16,6 +16,8 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    artwork, then try the badge, open an SVG or picture, or choose **Type text**.
 2. **Set the size and pick your paints.** For pixel art, **Fit to bed** keeps
    the original grid and adjusts the tile size to fit it, grid lines included.
+   Pixel art that was enlarged, even at an odd size, as a JPEG or with a crop
+   or thin border, keeps the grid it was drawn on.
    Choose **Per pixel** to set the tile size yourself or **Resample** to fit a
    new grid to a canvas. In Free-form, set the artwork size or fit it to the
    bed, leaving room for the margins and keyed frame. Untick paints that need
