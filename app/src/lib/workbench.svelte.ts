@@ -112,6 +112,8 @@ interface Loaded {
 interface LoadOptions {
   defaults?: Settings;
   preset?: Preset;
+  /** The person picked the preset, rather than meeting the suggested one. */
+  presetChosen?: boolean;
   replace?: boolean;
   profileId: string | null;
   resume?: { record: SavedProject; profiles: readonly PrinterProfile[] };
@@ -220,7 +222,12 @@ export class Workbench {
   minTileMm = $state(2);
 
   readonly isFreeform = $derived(this.settings.projectMode === 'freeform');
-  readonly source = $derived(this.artwork?.kind === 'picture' ? this.artwork.info : undefined);
+  /** The picture's pixels, or a pixel-art drawing's squares: what tile mode lays tiles on. */
+  readonly source = $derived(this.artwork?.kind === 'text' ? undefined : this.artwork?.info);
+  /** Why a drawing cannot use tile mode, in the engine's words. */
+  readonly notPixelArt = $derived(
+    this.artwork?.kind === 'svg' ? this.artwork.notPixelArt : undefined
+  );
   readonly fileName = $derived(this.artwork?.kind === 'text' ? '' : (this.artwork?.name ?? ''));
   readonly base = $derived(baseName(this.fileName));
   readonly projectView: ProjectView = $derived({
@@ -966,8 +973,11 @@ export class Workbench {
       }
 
       if (this.pictureUrl) URL.revokeObjectURL(this.pictureUrl);
-      const picture = pictureBytes ? new Blob([pictureBytes.slice()]) : file;
-      this.pictureUrl = source.kind === 'picture' && picture ? URL.createObjectURL(picture) : '';
+      // A pixel-art drawing is shown as itself; an image needs its type to show an SVG.
+      const info = source.kind === 'text' ? undefined : source.info;
+      const type = source.kind === 'svg' ? { type: 'image/svg+xml' } : undefined;
+      const picture = pictureBytes ? new Blob([pictureBytes.slice()], type) : file;
+      this.pictureUrl = info && picture ? URL.createObjectURL(picture) : '';
       this.chart = undefined;
       this.freeform = undefined;
       this.#drawn = undefined;
@@ -996,21 +1006,26 @@ export class Workbench {
         this.settings.registrationExtraHeightMm = null;
         this.settings.paintOrder = [];
         this.settings.supportEdits = [];
-        if (source.kind === 'picture') {
-          if (!replace) {
-            this.settings.sizing =
-              preset === 'pixel'
-                ? this.settings.sizing === 'pixels'
-                  ? 'pixels'
-                  : 'bed'
-                : preset === 'tile'
-                  ? 'canvas'
-                  : guessSizing(source.info, this.settings);
-            if (preset) this.settings.projectMode = preset === 'freeform' ? 'freeform' : 'tiles';
-          }
-        } else {
-          if (this.settings.sizeMode !== 'bed') this.settings.sizeMode = 'natural';
+        if (source.kind !== 'picture' && this.settings.sizeMode !== 'bed')
+          this.settings.sizeMode = 'natural';
+        // A few rectangles are on a grid too, so a drawing follows a preset only when the
+        // person picked it, not when it was merely suggested.
+        const chosen = source.kind === 'picture' || options.presetChosen ? preset : undefined;
+        if (!info) {
           this.settings.projectMode = 'freeform';
+          if (source.kind === 'svg' && source.notPixelArt && chosen && chosen !== 'freeform')
+            this.#actionProblem = text.project.openedFreeform(source.notPixelArt);
+        } else if (!replace) {
+          this.settings.sizing =
+            chosen === 'pixel'
+              ? this.settings.sizing === 'pixels'
+                ? 'pixels'
+                : 'bed'
+              : chosen === 'tile'
+                ? 'canvas'
+                : guessSizing(info, this.settings);
+          if (chosen) this.settings.projectMode = chosen === 'freeform' ? 'freeform' : 'tiles';
+          else if (source.kind === 'svg') this.settings.projectMode = 'freeform';
         }
         if (source.kind === 'text') {
           this.settings.mode = 'colour';

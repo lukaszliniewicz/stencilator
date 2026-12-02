@@ -170,18 +170,35 @@ fn pixel_art_gets_one_tile_per_pixel_with_merges_and_skips() {
     );
     assert_eq!(names(&dir.join("plates")), ["stencil-01-2b2320.stl", "stencil-02-e8772e.stl"]);
 
+    // The fox drawn as squares in an SVG makes the same stencils, byte for byte.
+    let drawn = fixture("pixel-art/fox.svg");
+    let args = ["--pixels", "--tile", "10", "--merge", "9c3d17=e8772e", "--stencils", "drawn"];
+    let drawn_summary = report(&dir, &[&["tiles", drawn.to_str().unwrap()][..], &args].concat());
+    assert_eq!(drawn_summary["palette"], summary["palette"]);
+    for name in names(&dir.join("plates")) {
+        assert_eq!(fs::read(dir.join("drawn").join(&name)).unwrap(), fs::read(dir.join("plates").join(&name)).unwrap());
+    }
+
     let (ok, stderr) = stencilator(&dir, &["--pixels", "--canvas", "100x100"]);
     assert!(!ok && stderr.contains("--canvas"), "{stderr}");
     fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
-fn a_drawing_is_refused_by_tiles_and_cut_by_freeform() {
+fn a_drawing_that_is_not_pixel_art_is_refused_by_tiles_and_cut_by_freeform() {
     let dir = workspace("drawing");
     let badge = fixture("svg/badge.svg");
     let badge = badge.to_str().unwrap();
     let (ok, _, stderr) = run(&dir, &["tiles", badge]);
-    assert!(!ok && stderr.contains("use stencilator freeform for SVG drawings"), "{stderr}");
+    assert!(
+        !ok && stderr.contains("not pixel art: it has curves or slanted edges")
+            && stderr.contains("Use stencilator freeform for this drawing."),
+        "{stderr}"
+    );
+    let (ok, _, stderr) = run(&dir, &["freeform", "--text", "Hi", "--save", "hi.stencilator"]);
+    assert!(ok, "{stderr}");
+    let (ok, _, stderr) = run(&dir, &["tiles", "hi.stencilator"]);
+    assert!(!ok && stderr.contains("use stencilator freeform for typed text"), "{stderr}");
     let (ok, _, stderr) = run(&dir, &["freeform", badge, "--font-size", "20"]);
     assert!(!ok && stderr.contains("--font-size and --text-colour are for typed text"), "{stderr}");
 

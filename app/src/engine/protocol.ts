@@ -110,7 +110,11 @@ export interface TypedText {
 
 export type ArtworkSource =
   | { kind: 'picture'; name: string; info: SourceInfo }
-  | { kind: 'svg'; name: string }
+  /**
+   * A drawing has `info` when it is pixel art, which tile mode can use one square to a
+   * tile, and otherwise the engine's reason why it is not.
+   */
+  | { kind: 'svg'; name: string; info?: SourceInfo; notPixelArt?: string }
   | { kind: 'text'; style: TypedText };
 
 export interface ProjectFont {
@@ -128,7 +132,7 @@ export interface OpenedProject {
   source: ArtworkSource;
   settings: ProjectSettings;
   fonts: ProjectFont[];
-  /** Only sent when a project file supplied the picture. */
+  /** Only sent when a project file supplied the picture, or a pixel-art drawing. */
   pictureBytes?: Uint8Array;
 }
 

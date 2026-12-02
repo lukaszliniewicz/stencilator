@@ -10,6 +10,11 @@ const FOX = fileURLToPath(new URL('../../fixtures/pixel-art/fox.png', import.met
 const RESAMPLED_FOX = fileURLToPath(
   new URL('../../fixtures/pixel-art/fox-resampled.jpg', import.meta.url)
 );
+const FOX_SVG = fileURLToPath(new URL('../../fixtures/pixel-art/fox.svg', import.meta.url));
+const BADGE_SVG = fileURLToPath(new URL('../../fixtures/svg/badge.svg', import.meta.url));
+const ROUND_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 80 60">' +
+  '<circle cx="40" cy="30" r="25" fill="#1d2f5c"/></svg>';
 const WIDE_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 80 60">' +
   '<rect width="80" height="60" fill="#1d2f5c"/></svg>';
@@ -644,6 +649,39 @@ test('the example, a dropped picture and the theme', async ({ page }) => {
   await expect(projectTitle(page, 'dropped')).toBeVisible();
   await expect(root).toHaveAttribute('data-theme', 'auto');
 
+  expect(problems).toEqual([]);
+});
+
+test('a pixel-art SVG gets a tile per square, and other drawings say why not', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  const start = async (file: string) => {
+    await page.getByRole('button', { name: 'Pixel art', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Choose artwork…' }).click();
+    await (await chooser).setFiles(file);
+  };
+
+  await start(FOX_SVG);
+  const chart = page.getByRole('img', { name: 'The chart, 22 by 22 tiles' });
+  await expect(chart).toBeVisible();
+  await openSection(artwork(page), 'Picture');
+  await expect(page.getByText('fox.svg', { exact: true })).toBeVisible();
+  await expect(page.getByText('22 × 22 px', { exact: true }).first()).toBeVisible();
+  await saved(page);
+  await page.reload();
+  await expect(chart).toBeVisible();
+
+  await startNew(page);
+  await start(BADGE_SVG);
+  await expect(
+    page.getByText(
+      'This drawing is not pixel art: it has curves or slanted edges. Tiles need filled squares on one grid. It opened in Free-form instead.'
+    )
+  ).toBeVisible();
+  await openSection(settings(page), 'Stencil mode');
+  const modes = page.getByRole('group', { name: 'Stencil mode' });
+  await expect(modes.getByRole('button', { name: 'Tiles', exact: true })).toBeDisabled();
   expect(problems).toEqual([]);
 });
 
@@ -4188,7 +4226,7 @@ test('a restore preview that cannot be rebuilt after another tab’s import must
   await expect(options.getByRole('button', { name: 'Import backup' })).toHaveCount(0);
 });
 
-test('text and SVG imports marked Tiles build in Free-form and keep their original bytes', async ({
+test('text and drawings marked Tiles that cannot tile build in Free-form and keep their bytes', async ({
   page,
   browser
 }) => {
@@ -4208,7 +4246,7 @@ test('text and SVG imports marked Tiles build in Free-form and keep their origin
     },
     {
       title: 'Drawing',
-      source: { kind: 'svg', name: 'wide.svg', data: Buffer.from(WIDE_SVG).toString('base64') }
+      source: { kind: 'svg', name: 'round.svg', data: Buffer.from(ROUND_SVG).toString('base64') }
     }
   ].map(({ title, source }) => ({
     title,

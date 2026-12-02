@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use crate::Error;
 use crate::colour::Rgb;
-use crate::grid::{read_grid, sample_grid};
+use crate::grid::{PixelGrid, read_grid, sample_grid};
 use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
 use crate::quantise::{ColourMode, quantise_on_canvas};
@@ -181,23 +181,38 @@ impl TileChart {
 /// [`Error::Settings`] when a setting is out of range (see [`ChartSettings::check`]),
 /// [`Error::Layout`] when the settings cannot produce a grid.
 pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart, Error> {
+    let grid = match settings.sizing {
+        Sizing::Canvas => PixelGrid::each_pixel(image.width, image.height),
+        Sizing::Pixels | Sizing::Bed => read_grid(image),
+    };
+    build_chart_on(image, &grid, settings)
+}
+
+/// [`build_chart`] for a picture whose own grid is already known (see [`read_grid`]), such
+/// as a drawing's pixel art, whose squares are its grid: one tile per pixel and fitting to
+/// the bed lay tiles on its cells. Filling the canvas ignores it.
+///
+/// # Errors
+///
+/// As [`build_chart`].
+pub fn build_chart_on(image: &Image, grid: &PixelGrid, settings: &ChartSettings) -> Result<TileChart, Error> {
     settings.check()?;
-    let grid = (settings.sizing != Sizing::Canvas).then(|| read_grid(image));
-    let layout = match (settings.sizing, &grid) {
-        (Sizing::Pixels, Some(grid)) => pixel_layout(grid.cells, settings.tile_mm, settings.line_mm, settings.dpi)?,
-        (Sizing::Bed, Some(grid)) => bed_layout(grid.cells, settings.canvas_mm, settings.line_mm, settings.dpi)?,
-        _ => fit_layout(
+    let layout = match settings.sizing {
+        Sizing::Canvas => fit_layout(
             (image.width, image.height),
             settings.canvas_mm,
             settings.tile_mm,
             settings.line_mm,
             settings.dpi,
         )?,
+        Sizing::Pixels => pixel_layout(grid.cells, settings.tile_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Bed => bed_layout(grid.cells, settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
     // Pixel art read within tolerance takes its cells' middles; anything else the box filter.
-    let rgb = match grid {
-        Some(grid) if !grid.exact => sample_grid(image, &grid, settings.background),
-        _ => sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background),
+    let rgb = if settings.sizing == Sizing::Canvas || grid.exact {
+        sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background)
+    } else {
+        sample_grid(image, grid, settings.background)
     };
     let palette = quantise_on_canvas(&rgb, settings.background, settings.mode, settings.n_colours, settings.seed)?;
     Ok(TileChart { layout, palette: palette.colours, labels: palette.labels })

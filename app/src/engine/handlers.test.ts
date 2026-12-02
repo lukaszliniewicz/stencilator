@@ -133,6 +133,43 @@ describe('the engine in WebAssembly', () => {
     expect(entries(await ask({ kind: 'stencilsZip', thicknessMm: 1.2, skip: [0xffffff] }))).toBe(2);
   });
 
+  it('gives a drawing in pixel art the tiles of the picture it was drawn as', async () => {
+    const fox = toProjectSettings({ ...sanitise(undefined), sizing: 'pixels', tileMm: 10 });
+    await picture('pixel-art/fox.png');
+    const fromPicture = await ask({ kind: 'chart', settings: fox });
+
+    const opened = await ask({
+      kind: 'open',
+      file: 'svg',
+      name: 'fox.svg',
+      bytes: bytesOf('pixel-art/fox.svg')
+    });
+    expect(opened.source).toEqual({
+      kind: 'svg',
+      name: 'fox.svg',
+      info: { width: 22, height: 22, pixelsX: 22, pixelsY: 22 }
+    });
+    // The app shows the drawing itself.
+    expect(new TextDecoder().decode(opened.pictureBytes?.subarray(0, 4))).toBe('<svg');
+    const fromDrawing = await ask({ kind: 'chart', settings: fox });
+    expect([...fromDrawing.palette]).toEqual([...fromPicture.palette]);
+    expect([...fromDrawing.labels]).toEqual([...fromPicture.labels]);
+
+    // A drawing that is not pixel art says why, and tile mode repeats it.
+    const badge = await ask({
+      kind: 'open',
+      file: 'svg',
+      name: 'badge.svg',
+      bytes: bytesOf('svg/badge.svg')
+    });
+    const reason =
+      'This drawing is not pixel art: it has curves or slanted edges. Tiles need filled squares on one grid.';
+    expect(badge.source).toEqual({ kind: 'svg', name: 'badge.svg', notPixelArt: reason });
+    expect(badge.settings.mode).toBe('freeform');
+    expect(badge.pictureBytes).toBeUndefined();
+    await expect(ask({ kind: 'chart', settings: fox })).rejects.toThrow(reason);
+  });
+
   it('checks tile stencils against the saved bed without changing the mesh', async () => {
     await picture('pixel-art/fox.png');
     const fox = toProjectSettings({ ...sanitise(undefined), sizing: 'pixels', tileMm: 20 });

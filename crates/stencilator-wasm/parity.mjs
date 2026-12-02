@@ -30,6 +30,13 @@ const cases = [
     skip: [[255, 255, 255]],
   },
   {
+    name: "fox drawn as an SVG",
+    image: join(root, "fixtures/pixel-art/fox.svg"),
+    settings: { sizing: "pixels", tile_mm: 10, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
+    merges: [[[0x9c, 0x3d, 0x17], [0xe8, 0x77, 0x2e]]],
+    skip: [[255, 255, 255]],
+  },
+  {
     name: "fox fitted to a narrow bed",
     image: join(root, "fixtures/pixel-art/fox.png"),
     settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
@@ -54,6 +61,10 @@ const cases = [
     skip: [],
   },
 ];
+// The built-in fonts, as every shell gives them to the engine.
+const fonts = new engine.Fonts();
+for (const name of engine.Fonts.builtIn()) fonts.add(name, readFileSync(join(root, "fonts", name)));
+
 const work = mkdtempSync(join(tmpdir(), "stencilator-parity-"));
 let failures = 0;
 const number = (colour) => parseInt(hex(colour), 16);
@@ -65,7 +76,8 @@ for (const [n, fixture] of cases.entries()) {
   const pixels = s.sizing === "pixels";
   const bed = s.sizing === "bed";
   const bytes = readFileSync(image);
-  let project = engine.Project.picture(basename(image), bytes);
+  const drawn = image.endsWith(".svg");
+  let project = (drawn ? engine.Project.svg : engine.Project.picture)(basename(image), bytes);
   if (fixture.seed) {
     const saved = new TextDecoder().decode(project.file()).replace(/"seed": \d+/, `"seed": ${fixture.seed}`);
     project.free();
@@ -84,7 +96,8 @@ for (const [n, fixture] of cases.entries()) {
       bed_mm: fixture.bed,
     },
   }), true);
-  const source = new engine.Source(bytes);
+  // A drawing's pixel art, one pixel per square, stands in for a picture.
+  const source = drawn ? engine.Source.fromProject(project, fonts) : new engine.Source(bytes);
   const chart = project.tileChart(source);
 
   const browser = { "project.stencilator": project.file() };
@@ -138,9 +151,6 @@ for (const [n, fixture] of cases.entries()) {
 
 // Free-form: each case makes a project in the browser build and the same with the
 // command line's options.
-// The built-in fonts, as every shell gives them to the engine.
-const fonts = new engine.Fonts();
-for (const name of engine.Fonts.builtIn()) fonts.add(name, readFileSync(join(root, "fonts", name)));
 const badge = join(root, "fixtures/svg/badge.svg");
 const FOX = readFileSync(join(root, "fixtures/pixel-art/fox.png"));
 const freeform = [

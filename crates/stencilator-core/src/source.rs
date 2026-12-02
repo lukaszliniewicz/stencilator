@@ -76,12 +76,6 @@ pub fn pixel_scale(image: &Image) -> u32 {
     scale
 }
 
-/// The picture's own pixel grid: its size, or for pixel art that was enlarged, the size it
-/// was drawn at (see [`crate::grid::read_grid`]).
-pub fn pixel_grid(image: &Image) -> (u32, u32) {
-    crate::grid::read_grid(image).cells
-}
-
 fn gcd(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -153,6 +147,10 @@ fn alpha_to_8bit(alpha: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pixel_grid(image: &Image) -> (u32, u32) {
+        crate::grid::read_grid(image).cells
+    }
 
     fn png(image: &DynamicImage) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());

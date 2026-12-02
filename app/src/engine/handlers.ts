@@ -20,6 +20,7 @@ import type {
   RasterPreview,
   Replies,
   Request,
+  SourceInfo,
   SupportIssue
 } from './protocol';
 import type * as Wasm from './wasm/stencilator_wasm.js';
@@ -43,7 +44,10 @@ export interface Answer {
 
 interface Workspace {
   project: Wasm.Project;
+  /** What tile mode works from: the picture, or a drawing's pixel art. */
   picture: Wasm.Source | undefined;
+  /** Why a drawing has no pixel art for tile mode. */
+  notPixelArt?: string;
   artwork: Wasm.Artwork | undefined;
   labelled: { key: string; labels: Wasm.Labels } | undefined;
   fontRevision: number;
@@ -60,14 +64,14 @@ function readProjectFile<T>(read: () => T): T {
   }
 }
 
-function settingsOf(project: Wasm.Project): ProjectSettings {
+function settingsOf(project: Wasm.Project, canTile = project.kind === 'picture'): ProjectSettings {
   const settings = JSON.parse(project.settings) as ProjectSettings;
   const { mode, count, background } = settings.colours;
   return {
     ...settings,
-    // A drawing cannot make a tile chart. Use the same mode on open and when
-    // validating an unchanged import, even if its original bytes specify Tiles.
-    mode: project.kind === 'picture' ? settings.mode : 'freeform',
+    // Only a picture or a pixel-art drawing can make a tile chart. Use the same mode on
+    // open and when validating an unchanged import, even if its original bytes specify Tiles.
+    mode: canTile ? settings.mode : 'freeform',
     colours: { mode, count, background }
   };
 }
@@ -181,6 +185,11 @@ async function applyArtwork(workspace: Workspace, edits: ArtworkEdits): Promise<
   });
 }
 
+function infoOf(picture: Wasm.Source): SourceInfo {
+  const { width, height, pixelsX, pixelsY } = picture;
+  return { width, height, pixelsX, pixelsY };
+}
+
 export function createHandlers(
   engine: Engine,
   drawingFonts: () => Promise<Wasm.Fonts>
@@ -210,9 +219,23 @@ export function createHandlers(
   }
 
   async function artworkOf(w: Workspace): Promise<Wasm.Artwork> {
-    return (w.artwork ??= w.picture
-      ? engine.Artwork.fromPicture(w.picture)
-      : new engine.Artwork(w.project, await drawingFonts()));
+    // A drawing's pixel art is for tiles; free-form follows the drawing itself.
+    return (w.artwork ??=
+      w.picture && w.project.kind === 'picture'
+        ? engine.Artwork.fromPicture(w.picture)
+        : new engine.Artwork(w.project, await drawingFonts()));
+  }
+
+  /** A drawing's pixel art for tile mode, or the engine's reason why it has none. */
+  function pixelArtOf(
+    project: Wasm.Project,
+    fonts: Wasm.Fonts
+  ): { picture: Wasm.Source } | { notPixelArt: string } {
+    try {
+      return { picture: engine.Source.fromProject(project, fonts) };
+    } catch (error) {
+      return { notPixelArt: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   async function install(
@@ -235,16 +258,7 @@ export function createHandlers(
         const bytes = rawPicture ?? project.sourceData();
         const picture = readArtwork(() => new engine.Source(bytes));
         next.picture = picture;
-        source = {
-          kind: 'picture',
-          name: project.name,
-          info: {
-            width: picture.width,
-            height: picture.height,
-            pixelsX: picture.pixelsX,
-            pixelsY: picture.pixelsY
-          }
-        };
+        source = { kind: 'picture', name: project.name, info: infoOf(picture) };
         if (!rawPicture) {
           pictureBytes = bytes;
           transfer.push(bytes.buffer);
@@ -252,23 +266,38 @@ export function createHandlers(
       } else {
         const fonts = await drawingFonts();
         next.artwork = readArtwork(() => new engine.Artwork(project, fonts));
-        source =
-          project.kind === 'svg'
-            ? { kind: 'svg', name: project.name }
-            : {
-                kind: 'text',
-                style: {
-                  value: project.typedText,
-                  fontMm: project.fontMm,
-                  colour: `#${project.textColour.toString(16).padStart(6, '0')}`
-                }
-              };
+        if (project.kind === 'svg') {
+          const pixelArt = pixelArtOf(project, fonts);
+          if ('picture' in pixelArt) {
+            next.picture = pixelArt.picture;
+            // The app shows the drawing itself beside its tiles.
+            pictureBytes = project.sourceData();
+            transfer.push(pictureBytes.buffer);
+            source = { kind: 'svg', name: project.name, info: infoOf(pixelArt.picture) };
+          } else {
+            next.notPixelArt = pixelArt.notPixelArt;
+            source = { kind: 'svg', name: project.name, notPixelArt: pixelArt.notPixelArt };
+          }
+        } else {
+          source = {
+            kind: 'text',
+            style: {
+              value: project.typedText,
+              fontMm: project.fontMm,
+              colour: `#${project.textColour.toString(16).padStart(6, '0')}`
+            }
+          };
+        }
       }
       const fonts = project.fontNames().map((name, i) => {
         const bytes = project.fontBytes(i);
         return bytes ? { name, data: new Blob([bytes.slice()]) } : { name };
       });
-      const value: OpenedProject = { source, settings: settingsOf(project), fonts };
+      const value: OpenedProject = {
+        source,
+        settings: settingsOf(project, next.picture !== undefined),
+        fonts
+      };
       if (pictureBytes) value.pictureBytes = pictureBytes;
 
       clearResults();
@@ -375,7 +404,7 @@ export function createHandlers(
       case 'chart': {
         const { project, picture } = opened();
         clearResults();
-        if (!picture) throw new Error(text.errors.tilesNeedPicture);
+        if (!picture) throw new Error(opened().notPixelArt ?? text.errors.tilesNeedPicture);
         applyActiveSettings(project, request.settings, 'preview');
         chart = project.tileChart(picture);
         const summary = {
@@ -473,13 +502,19 @@ export function createHandlers(
         try {
           // A failed font load says nothing about the file. Let it reject the request.
           const fonts = project.kind === 'picture' ? undefined : await drawingFonts();
+          let canTile = !fonts;
           try {
             if (fonts) new engine.Artwork(project, fonts).free();
             else new engine.Source(project.sourceData()).free();
           } catch {
             return { value: null, transfer: [] };
           }
-          return { value: settingsOf(project).mode, transfer: [] };
+          if (fonts && project.kind === 'svg') {
+            const pixelArt = pixelArtOf(project, fonts);
+            canTile = 'picture' in pixelArt;
+            if ('picture' in pixelArt) pixelArt.picture.free();
+          }
+          return { value: settingsOf(project, canTile).mode, transfer: [] };
         } finally {
           project.free();
         }

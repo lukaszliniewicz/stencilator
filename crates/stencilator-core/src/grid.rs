@@ -69,6 +69,12 @@ pub struct PixelGrid {
 }
 
 impl PixelGrid {
+    /// Every pixel of a `width` by `height` picture a cell of its own.
+    #[must_use]
+    pub fn each_pixel(width: u32, height: u32) -> PixelGrid {
+        PixelGrid { cells: (width, height), pitch: 1.0, origin: (0.0, 0.0), exact: true }
+    }
+
     /// The pixel spans of each cell's middle half along both axes.
     fn middles(&self, image: &Image) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
         (

@@ -5,28 +5,29 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use serde_json::json;
-use stencilator_core::chart::{Sizing, TileChart, build_chart, merge_paints, suggested_sizing};
+use stencilator_core::chart::{Sizing, TileChart, build_chart_on, merge_paints, suggested_sizing};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit, bed_fit};
-use stencilator_core::project::{Colour, Mode, Project, Source, TileSizing};
-use stencilator_core::source::{Image, pixel_grid};
+use stencilator_core::project::{Colour, Mode, Project, Source, TilePicture, TileSizing};
 use stencilator_core::stencil::{RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_filename, stencil_files};
-use stencilator_core::{source, zip};
+use stencilator_core::zip;
 
-use crate::sources::Input;
+use crate::sources::{Input, font_data};
 use crate::{ColourArgs, StencilArgs, files, hex, is_zip, parse_colour, parse_size, stencil_destinations};
 
 #[derive(Args)]
 pub(crate) struct TilesArgs {
-    /// A PNG, JPEG or WebP picture, or a project saved with --save.
+    /// A PNG, JPEG or WebP picture, an SVG drawn as pixel art (filled squares on one
+    /// grid; with --pixels or --fit-to-bed each square is a tile), or a project saved
+    /// with --save.
     input: PathBuf,
 
     /// Canvas width and height in millimetres; the grid never exceeds it [default: 200x200].
-    /// A picture given with none of --canvas, --pixels and --fit-to-bed is sized as the
-    /// web app sizes it: pixel art gets a tile per pixel fitted to the bed, while those
-    /// tiles are at least 1 mm (with --tile, a tile per pixel of that size), and any
-    /// other picture fills the canvas.
+    /// Artwork given with none of --canvas, --pixels and --fit-to-bed is sized as the web
+    /// app sizes it: pixel art gets a tile per pixel fitted to the bed, while those tiles
+    /// are at least 1 mm (with --tile, a tile per pixel of that size), and any other
+    /// picture fills the canvas.
     #[arg(long, value_name = "WxH", value_parser = parse_size, help_heading = "Grid")]
     canvas: Option<(f64, f64)>,
     /// One tile per pixel, for pixel art, instead of fitting a canvas; the size follows
@@ -121,13 +122,17 @@ pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
     args.apply(&mut project)?;
     // Settings first, so that a typing mistake is reported before a large picture is read.
     project.check().map_err(|e| e.to_string())?;
-    picture(&project)?;
-    input.load(&mut project)?;
-    let image = source::decode(picture(&project)?).map_err(|e| e.to_string())?;
-    if matches!(input, Input::File(_)) && !args.sizes_tiles() {
-        guess_sizing(&mut project, &image, args.tile.is_some());
+    if matches!(project.source, Source::Text { .. }) {
+        return Err(
+            "tiles take pictures and pixel-art SVG drawings; use stencilator freeform for typed text".to_owned()
+        );
     }
-    let chart = chart_of(&image, &project)?;
+    input.load(&mut project)?;
+    let picture = tile_picture(&project)?;
+    if matches!(input, Input::File(_)) && !args.sizes_tiles() {
+        guess_sizing(&mut project, &picture, args.tile.is_some());
+    }
+    let chart = chart_of(&picture, &project)?;
     let skip = project.stencil_skip();
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
@@ -187,22 +192,13 @@ pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn picture(project: &Project) -> Result<&[u8], String> {
-    match &project.source {
-        Source::Picture { data, .. } => Ok(data),
-        _ => {
-            Err("tiles take PNG, JPEG and WebP pictures; use stencilator freeform for SVG drawings and text".to_owned())
-        }
-    }
-}
-
-/// Sizes a new picture's tiles as the web app does when it opens one: pixel art gets a
-/// tile per pixel fitted to the bed, or of the size given with --tile, and any other
-/// picture fills the canvas (see [`suggested_sizing`]).
-fn guess_sizing(project: &mut Project, image: &Image, tile_given: bool) {
+/// Sizes new artwork's tiles as the web app does when it opens it: pixel art gets a tile
+/// per pixel fitted to the bed, or of the size given with --tile, and any other picture
+/// fills the canvas (see [`suggested_sizing`]).
+fn guess_sizing(project: &mut Project, picture: &TilePicture, tile_given: bool) {
     let settings = project.chart_settings();
     let [bed_w, bed_h] = project.stencils.bed_mm;
-    let sizing = match suggested_sizing(pixel_grid(image), (bed_w, bed_h), settings.line_mm, settings.dpi) {
+    let sizing = match suggested_sizing(picture.grid.cells, (bed_w, bed_h), settings.line_mm, settings.dpi) {
         Sizing::Bed if tile_given => Sizing::Pixels,
         sizing => sizing,
     };
@@ -211,11 +207,22 @@ fn guess_sizing(project: &mut Project, image: &Image, tile_given: bool) {
 
 /// Builds the chart without reading or writing any files.
 pub(crate) fn build(project: &Project) -> Result<TileChart, String> {
-    chart_of(&source::decode(picture(project)?).map_err(|e| e.to_string())?, project)
+    chart_of(&tile_picture(project)?, project)
 }
 
-fn chart_of(image: &Image, project: &Project) -> Result<TileChart, String> {
-    let chart = build_chart(image, &project.chart_settings()).map_err(|e| e.to_string())?;
+/// The picture tile mode lays its grid over: the project's picture, or its drawing's
+/// pixel art, with the grid it was drawn on.
+fn tile_picture(project: &Project) -> Result<TilePicture, String> {
+    // Fonts matter only for finding text in a drawing.
+    let fonts = if matches!(project.source, Source::Svg { .. }) { font_data(project)? } else { Vec::new() };
+    project.tile_picture(&fonts).map_err(|e| match project.source {
+        Source::Svg { .. } => format!("{e} Use stencilator freeform for this drawing."),
+        _ => e.to_string(),
+    })
+}
+
+fn chart_of(picture: &TilePicture, project: &Project) -> Result<TileChart, String> {
+    let chart = build_chart_on(&picture.image, &picture.grid, &project.chart_settings()).map_err(|e| e.to_string())?;
     Ok(merge_paints(&chart, &project.merges()))
 }
 
