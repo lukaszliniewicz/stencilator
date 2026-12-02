@@ -10,7 +10,7 @@ use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit, bed_fit};
 use stencilator_core::project::{Colour, Mode, Project, Source};
-use stencilator_core::stencil::{RECOMMENDED_MIN_WEB_MM, stencil_filename, stencil_files};
+use stencilator_core::stencil::{RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_filename, stencil_files};
 use stencilator_core::{source, zip};
 
 use crate::sources::Input;
@@ -207,6 +207,17 @@ impl<'a> Summary<'a> {
             warnings.push(format!(
                 "grid lines of {:.2} mm make a fragile stencil web; {RECOMMENDED_MIN_WEB_MM} mm or more suits a 0.4 mm nozzle",
                 g.line_mm()
+            ));
+        }
+        if g.tile_mm() < RECOMMENDED_MIN_TILE_MM {
+            let fitted = if project.tiles.sizing == Sizing::Bed.into() {
+                "; the picture has too many pixels for the bed, and --canvas makes fewer, larger tiles"
+            } else {
+                ""
+            };
+            warnings.push(format!(
+                "tiles of {:.2} mm are hard to paint through; {RECOMMENDED_MIN_TILE_MM} mm or more works best{fitted}",
+                g.tile_mm()
             ));
         }
         match fit {

@@ -17,7 +17,9 @@ use stencilator_core::geometry::{BedFit as CoreBedFit, bed_fit as fit};
 use stencilator_core::plate::BED_MM;
 use stencilator_core::quantise::ColourMode;
 use stencilator_core::source::{Image, decode, pixel_grid};
-use stencilator_core::stencil::{RECOMMENDED_MIN_WEB_MM, stencil_file, stencil_filename, stencil_files};
+use stencilator_core::stencil::{
+    RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_file, stencil_filename, stencil_files,
+};
 use stencilator_core::zip::zip;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -33,6 +35,13 @@ pub fn version() -> String {
 #[must_use]
 pub fn recommended_min_web_mm() -> f64 {
     RECOMMENDED_MIN_WEB_MM
+}
+
+/// Smallest tile, in millimetres, worth painting through.
+#[wasm_bindgen(js_name = recommendedMinTileMm)]
+#[must_use]
+pub fn recommended_min_tile_mm() -> f64 {
+    RECOMMENDED_MIN_TILE_MM
 }
 
 /// The orientation needed for one part on the bed.

@@ -116,8 +116,11 @@ const DEFAULTS: Readonly<Settings> = {
   stencilCanvasColour: false
 };
 
-/** The largest picture, in its own pixels a side, taken for pixel art when it opens. */
-const PIXEL_ART_MAX = 128;
+/**
+ * The smallest tile, fitted to the bed, at which a picture opens as pixel art, a tile per
+ * pixel: the engine's `PIXEL_ART_MIN_TILE_MM`.
+ */
+const PIXEL_ART_MIN_TILE_MM = 1;
 
 const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[];
 const MODES: readonly string[] = ['colour', 'greyscale', 'black-white'] satisfies Mode[];
@@ -570,9 +573,30 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
   return settings;
 }
 
-/** Pixel art gets a tile per pixel; anything larger is fitted to the canvas. */
-export function guessSizing(source: SourceInfo): Sizing {
-  return Math.max(source.pixelsX, source.pixelsY) <= PIXEL_ART_MAX ? 'bed' : 'canvas';
+type BedSettings = Pick<Settings, 'bedWidthMm' | 'bedDepthMm' | 'lineMm' | 'dpi'>;
+
+/**
+ * The tile side Fit to bed gives a picture, worked out as the engine does: in whole
+ * device pixels, outer lines included, turned a quarter when that allows larger tiles.
+ */
+export function bedTileMm(source: SourceInfo, settings: BedSettings): number {
+  const dpi = Math.round(settings.dpi);
+  const pixels = (mm: number): number => (mm / MM_PER_INCH) * dpi;
+  const line = settings.lineMm > 0 ? Math.max(1, roundTiesEven(pixels(settings.lineMm))) : 0;
+  const width = Math.floor(pixels(settings.bedWidthMm) + 1e-9) - line;
+  const depth = Math.floor(pixels(settings.bedDepthMm) + 1e-9) - line;
+  const pitch = (across: number, down: number): number =>
+    Math.min(Math.floor(across / source.pixelsX), Math.floor(down / source.pixelsY));
+  const tile = Math.max(pitch(width, depth), pitch(depth, width)) - line;
+  return (tile / dpi) * MM_PER_INCH;
+}
+
+/**
+ * Pixel art gets a tile per pixel, fitted to the bed, while its tiles stay large enough to
+ * paint; a picture with more pixels than that is fitted to the canvas.
+ */
+export function guessSizing(source: SourceInfo, settings: BedSettings): Sizing {
+  return bedTileMm(source, settings) >= PIXEL_ART_MIN_TILE_MM ? 'bed' : 'canvas';
 }
 
 /** Whether a paint goes without a stencil. */

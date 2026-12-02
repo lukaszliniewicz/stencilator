@@ -26,7 +26,14 @@ import type * as Wasm from './wasm/stencilator_wasm.js';
 
 type Engine = Pick<
   typeof Wasm,
-  'Artwork' | 'Fonts' | 'Project' | 'Source' | 'version' | 'recommendedMinWebMm' | 'bedFit'
+  | 'Artwork'
+  | 'Fonts'
+  | 'Project'
+  | 'Source'
+  | 'version'
+  | 'recommendedMinWebMm'
+  | 'recommendedMinTileMm'
+  | 'bedFit'
 >;
 
 export interface Answer {
@@ -340,7 +347,11 @@ export function createHandlers(
     switch (request.kind) {
       case 'about':
         return {
-          value: { version: engine.version(), minWebMm: engine.recommendedMinWebMm() },
+          value: {
+            version: engine.version(),
+            minWebMm: engine.recommendedMinWebMm(),
+            minTileMm: engine.recommendedMinTileMm()
+          },
           transfer: []
         };
       case 'open': {

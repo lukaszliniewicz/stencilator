@@ -490,3 +490,22 @@ fn tiles_report_bed_fit_alongside_fits_bed() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn tiles_too_small_to_paint_through_are_warned_about() {
+    let dir = workspace("small-tiles");
+    let fox = fixture("pixel-art/fox.png");
+    let fox = fox.to_str().unwrap();
+    let warnings = |args: &[&str]| -> Vec<String> {
+        let summary = report(&dir, &[&["tiles", fox][..], args].concat());
+        summary["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_owned()).collect()
+    };
+    let small = |w: &String| w.starts_with("tiles of ");
+    // 22 pixels fitted to a 50 mm bed make tiles of about 1.4 mm.
+    let fitted = warnings(&["--fit-to-bed", "--bed", "50x50"]);
+    assert!(fitted.iter().any(|w| small(w) && w.contains("1.44 mm") && w.contains("--canvas")), "{fitted:?}");
+    assert!(!warnings(&["--fit-to-bed"]).iter().any(small));
+    let chosen = warnings(&["--pixels", "--tile", "1"]);
+    assert!(chosen.iter().any(|w| small(w) && !w.contains("--canvas")), "{chosen:?}");
+    fs::remove_dir_all(&dir).unwrap();
+}

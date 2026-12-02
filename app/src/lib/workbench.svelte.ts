@@ -217,6 +217,7 @@ export class Workbench {
   canRedo = $state(false);
   version = $state('');
   minWebMm = $state(0.6);
+  minTileMm = $state(2);
 
   readonly isFreeform = $derived(this.settings.projectMode === 'freeform');
   readonly source = $derived(this.artwork?.kind === 'picture' ? this.artwork.info : undefined);
@@ -277,6 +278,7 @@ export class Workbench {
       (about) => {
         this.version = about.version;
         this.minWebMm = about.minWebMm;
+        this.minTileMm = about.minTileMm;
       },
       (error: unknown) => {
         this.#actionProblem = message(error);
@@ -1003,7 +1005,7 @@ export class Workbench {
                   : 'bed'
                 : preset === 'tile'
                   ? 'canvas'
-                  : guessSizing(source.info);
+                  : guessSizing(source.info, this.settings);
             if (preset) this.settings.projectMode = preset === 'freeform' ? 'freeform' : 'tiles';
           }
         } else {

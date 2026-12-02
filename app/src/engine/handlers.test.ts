@@ -61,10 +61,11 @@ describe('the engine in WebAssembly', () => {
     handle = createHandlers(engine, () => Promise.resolve(fonts));
   });
 
-  it('tells its version and the thinnest web it recommends', async () => {
+  it('tells its version and the thinnest web and smallest tile it recommends', async () => {
     const about = await ask({ kind: 'about' });
     expect(about.version).toMatch(/^\d+\.\d+\.\d+/);
     expect(about.minWebMm).toBeGreaterThan(0);
+    expect(about.minTileMm).toBe(2);
   });
 
   it('refuses files before there is a chart', async () => {

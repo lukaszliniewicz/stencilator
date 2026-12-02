@@ -20,6 +20,10 @@ use crate::layout::{GridLayout, MM_PER_INCH};
 /// Thinnest web worth printing: about 1.5 extrusion widths of a 0.4 mm nozzle.
 pub const RECOMMENDED_MIN_WEB_MM: f64 = 0.6;
 
+/// Smallest tile worth painting through. Smaller holes clog with paint and fill unevenly,
+/// and a 0.4 mm nozzle prints them only a few lines wide.
+pub const RECOMMENDED_MIN_TILE_MM: f64 = 2.0;
+
 /// Accepted plate thicknesses in millimetres.
 pub const THICKNESS_MM: RangeInclusive<f64> = 0.2..=20.0;
 

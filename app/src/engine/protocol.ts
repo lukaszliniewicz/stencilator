@@ -87,10 +87,11 @@ export interface ProjectSettings {
   };
 }
 
-/** The engine's version, and the thinnest web between holes it recommends. */
+/** The engine's version, the thinnest web between holes and the smallest tile it recommends. */
 export interface About {
   version: string;
   minWebMm: number;
+  minTileMm: number;
 }
 
 export interface SourceInfo {

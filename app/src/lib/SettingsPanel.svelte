@@ -192,6 +192,13 @@
         {:else if chart.lineMm < bench.minWebMm}
           <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
         {/if}
+        {#if chart.tileMm < bench.minTileMm}
+          <p class="notice">
+            {s.sizing === 'bed'
+              ? text.settings.smallFittedTiles(bench.minTileMm)
+              : text.settings.smallTiles(bench.minTileMm)}
+          </p>
+        {/if}
       {/if}
     </SidebarSection>
   {/if}

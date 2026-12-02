@@ -28,6 +28,12 @@ pub const DPI: RangeInclusive<u32> = 72..=2_400;
 /// Accepted palette sizes.
 pub const COLOURS: RangeInclusive<usize> = 1..=256;
 
+/// Smallest tile, fitted to the bed, at which a picture counts as pixel art and gets a tile
+/// per pixel. A picture with too many pixels for that is a photo or a large drawing, and
+/// fills the canvas instead. Tiles under [`crate::stencil::RECOMMENDED_MIN_TILE_MM`] still
+/// count, with a warning, so that pixel art is not resampled into new colours.
+pub const PIXEL_ART_MIN_TILE_MM: f64 = 1.0;
+
 /// How the number of tiles is decided.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sizing {
@@ -39,6 +45,16 @@ pub enum Sizing {
     Pixels,
     /// One tile per artwork pixel, with tile side calculated to fit the bed.
     Bed,
+}
+
+/// The sizing that suits a picture whose own pixel grid (see [`pixel_grid`]) is `grid`:
+/// a tile per pixel fitted to the bed when that makes tiles of at least
+/// [`PIXEL_ART_MIN_TILE_MM`], as pixel art does, and otherwise filling the canvas.
+pub fn suggested_sizing(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Sizing {
+    match bed_layout(grid, bed_mm, line_mm, dpi) {
+        Ok(layout) if layout.tile_mm() >= PIXEL_ART_MIN_TILE_MM => Sizing::Bed,
+        _ => Sizing::Canvas,
+    }
 }
 
 /// Everything that decides which tiles a chart has and what colour they are.
@@ -353,6 +369,24 @@ mod tests {
         // Alpha 4 is still laid on the canvas as a faint colour.
         let faint = Image { width: 2, height: 1, rgba: vec![0, 0, 0, 3, 0, 0, 0, 4] };
         assert_eq!(sample_tiles(&faint, 2, 1, [255, 255, 255]), [[255, 255, 255], [251, 251, 251]]);
+    }
+
+    #[test]
+    fn pixel_art_is_fitted_to_the_bed_while_its_tiles_stay_useful() {
+        let suggest = |grid, bed| suggested_sizing(grid, bed, 0.8, 300);
+        // The fox: 22 pixels a side on a 256 mm bed make tiles of about 10.8 mm.
+        assert_eq!(suggest((22, 22), (256.0, 256.0)), Sizing::Bed);
+        // 128 pixels make 1.2 mm tiles: small, but still a tile per pixel.
+        assert_eq!(suggest((128, 64), (256.0, 256.0)), Sizing::Bed);
+        assert_eq!(suggest((140, 140), (256.0, 256.0)), Sizing::Bed);
+        assert_eq!(suggest((150, 100), (256.0, 256.0)), Sizing::Canvas);
+        // A smaller bed takes fewer pixels; a picture turned a quarter fits a long bed.
+        assert_eq!(suggest((100, 100), (180.0, 180.0)), Sizing::Bed);
+        assert_eq!(suggest((110, 110), (180.0, 180.0)), Sizing::Canvas);
+        assert_eq!(suggest((60, 140), (300.0, 120.0)), Sizing::Bed);
+        // Photos, and pictures past the tile limit.
+        assert_eq!(suggest((300, 300), (256.0, 256.0)), Sizing::Canvas);
+        assert_eq!(suggest((4000, 3000), (256.0, 256.0)), Sizing::Canvas);
     }
 
     fn four_paints() -> TileChart {

@@ -195,6 +195,22 @@ test('Fit to bed keeps the fox grid and paints after a printer change', async ({
   ).toBeVisible();
 });
 
+test('Fit to bed warns when a small bed leaves tiles too small to paint through', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
+  const warning = settings(page).getByText(/^Tiles under 2 mm are hard to paint through\./);
+  await expect(warning).toBeHidden();
+  // 22 pixels on a 50 mm bed make tiles of about 1.4 mm.
+  await changeBed(page, '50', '50');
+  await expect(warning).toContainText('Resample makes fewer, larger tiles.');
+  await settings(page).getByRole('button', { name: 'Resample', exact: true }).click();
+  await expect(warning).toBeHidden();
+});
+
 async function expectView(page: Page, name: string): Promise<void> {
   await expect(viewButton(page, name)).toHaveAttribute('aria-pressed', 'true');
 }
