@@ -157,7 +157,10 @@ For a saved design, use `"source": {"kind": "project", "path": "ring.stencilator
 For a PNG, JPEG, WebP, SVG or `.stencilator` file, use `kind: "file"`. A picture
 starts in tile mode and a drawing or text in free-form mode. To make free-form
 plates from a picture set `"settings": {"mode": "freeform"}`. To make tiles
-follow pixel art use `"settings": {"tiles": {"sizing": "pixels"}}`.
+follow pixel art use `"settings": {"tiles": {"sizing": "pixels"}}`. An SVG
+drawn as pixel art, with filled squares on one grid and no curves, outlines or
+text, can use tile mode too: set `"settings": {"mode": "tiles"}` and each square
+becomes a tile.
 
 For SVG supplied directly, use `kind: "svg"` and put the complete drawing in
 `svg`. Use [solid paint colours](svg-paints.md) to keep the intended palette.

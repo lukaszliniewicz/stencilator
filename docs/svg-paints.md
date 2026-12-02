@@ -37,3 +37,22 @@ visible area there. The SVG stack decides what is visible; the project's
 In the command line or MCP, `#ef7d2d` identifies the orange paint regardless of
 the SVG title. RAL Classic matches are approximate suggestions; the source
 paint code still identifies the plate.
+
+## Pixel art
+
+An SVG made only of filled squares on one grid can also use tile mode, with
+one tile per square. Choose **Pixel art** or **Tile grid** when you start the
+project, switch an open drawing to **Tiles**, or pass the SVG to
+`stencilator tiles`. A drawing qualifies when:
+
+- every shape is a `<rect>` or a path with only horizontal and vertical edges,
+  filled with one solid, opaque colour;
+- all of the edges lie on one square grid. The squares can be any size and
+  start anywhere, and runs of squares can be one shape;
+- it has no outlines (strokes), curves, slanted edges, text, gradients,
+  transparency or embedded pictures. Clipping is allowed.
+
+The grid covers the SVG's canvas, so leave out empty squares you don't want
+as tiles. A square whose centre lies outside the canvas is left out.
+Transparent squares take the canvas colour. When a drawing doesn't qualify,
+Stencilator says why, and free-form mode still makes plates from it.

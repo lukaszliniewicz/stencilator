@@ -431,6 +431,16 @@ fn checks_pixel_art_and_exports_the_same_chart_and_stencils_as_the_cli() {
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(dir.join("report.json")).unwrap()).unwrap(), checked);
     assert_eq!(session.export(&design, "wrong.3mf")["isError"], true);
     assert!(!dir.join("wrong.3mf").exists());
+
+    // The same fox drawn as squares in an SVG gives the same chart once set to tiles.
+    fs::write(dir.join("fox.svg"), include_bytes!("../../../fixtures/pixel-art/fox.svg")).unwrap();
+    let mut drawn = design.clone();
+    drawn["source"]["path"] = json!("fox.svg");
+    drawn["settings"]["mode"] = json!("tiles");
+    session.save(&drawn, "drawn.pdf");
+    session.save(&drawn, "drawn.zip");
+    same_file(dir, "drawn.pdf", "cli.pdf");
+    same_file(dir, "drawn.zip", "cli.zip");
 }
 
 #[test]

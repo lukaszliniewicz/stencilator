@@ -76,9 +76,11 @@
     />
     <p class="note">
       {bench.artwork && !source
-        ? text.project.tilesNeedPicture
+        ? (bench.notPixelArt ?? text.project.tilesNeedPicture)
         : bench.isFreeform
-          ? text.project.freeformNote
+          ? bench.artwork?.kind === 'svg'
+            ? text.project.pixelArtNote
+            : text.project.freeformNote
           : text.project.tilesNote}
     </p>
   </SidebarSection>

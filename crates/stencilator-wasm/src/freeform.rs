@@ -214,16 +214,17 @@ impl Project {
         Ok(())
     }
 
-    /// Builds a tile chart from the decoded picture and the project's settings, including
-    /// a seed that may be too large to represent as a JavaScript number.
+    /// Builds a tile chart from the decoded picture, or the drawing's pixel art (see
+    /// [`Picture::from_project`]), and the project's settings, including a seed that may be
+    /// too large to represent as a JavaScript number.
     ///
     /// # Errors
     ///
-    /// When the project does not contain a picture or the settings cannot make a chart.
+    /// When the project is typed text or the settings cannot make a chart.
     #[wasm_bindgen(js_name = tileChart)]
     pub fn tile_chart(&self, picture: &Picture) -> Result<Chart, JsError> {
-        if !matches!(self.project.source, Source::Picture { .. }) {
-            return Err(JsError::new("Tile mode needs a PNG, JPEG or WebP picture."));
+        if matches!(self.project.source, Source::Text { .. }) {
+            return Err(JsError::new("Tile mode takes pictures and pixel-art drawings, not typed text."));
         }
         let chart = build_chart(&picture.image, &self.project.chart_settings()).map_err(|e| error(&e))?;
         Ok(Chart { chart: merge_paints(&chart, &self.project.merges()) })
@@ -263,6 +264,18 @@ impl Fonts {
     pub fn add(&mut self, name: String, bytes: Vec<u8>) {
         self.fonts.push((name, bytes));
     }
+}
+
+/// The picture tile mode works from for a project, as [`Picture::from_project`] gives it.
+pub(crate) fn tile_picture(project: &Project, fonts: &Fonts) -> Result<Image, JsError> {
+    let project = &project.project;
+    let built_in: Vec<(&str, &[u8])> =
+        fonts.fonts.iter().map(|(name, data)| (name.as_str(), data.as_slice())).collect();
+    let fonts = match project.source {
+        Source::Svg { .. } => project.font_data(&built_in).map_err(|e| error(&e))?,
+        _ => Vec::new(),
+    };
+    project.tile_picture(&fonts).map_err(|e| error(&e))
 }
 
 /// The artwork as the engine works with it.

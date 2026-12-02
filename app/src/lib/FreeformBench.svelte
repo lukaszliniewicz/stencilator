@@ -14,9 +14,10 @@
   const summary = $derived(bench.freeform);
   const faded = $derived(!bench.current || !bench.valid || bench.opening);
   const originalAspect = $derived.by(() => {
-    if (bench.source) return bench.source.width / bench.source.height;
-    const original = summary?.artwork;
-    return original ? original.width / original.height : 1;
+    // A drawing keeps its own shape, which its pixel-art grid can differ from slightly.
+    const original = bench.artwork?.kind === 'picture' ? undefined : summary?.artwork;
+    if (original) return original.width / original.height;
+    return bench.source ? bench.source.width / bench.source.height : 1;
   });
   const stage = $derived(bench.progress === 'plates' ? words.building : words.finding);
   function fittedWidth(aspect: number, availableWidth: number, extra = 0): number {

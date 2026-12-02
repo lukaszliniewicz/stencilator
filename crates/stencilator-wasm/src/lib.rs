@@ -198,11 +198,18 @@ impl TryFrom<&Settings> for ChartSettings {
     }
 }
 
-/// A decoded image, upright, as straight RGBA.
+/// A decoded image, upright, as straight RGBA: a picture, or a drawing's pixel art.
 #[wasm_bindgen]
 pub struct Source {
     image: Rc<Image>,
     grid: (u32, u32),
+}
+
+impl Source {
+    pub(crate) fn from_image(image: Image) -> Source {
+        let grid = pixel_grid(&image);
+        Source { image: Rc::new(image), grid }
+    }
 }
 
 #[wasm_bindgen]
@@ -214,9 +221,20 @@ impl Source {
     /// When the bytes are not such an image, or it is too large.
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<Source, JsError> {
-        let image = decode(bytes).map_err(|e| error(&e))?;
-        let grid = pixel_grid(&image);
-        Ok(Source { image: Rc::new(image), grid })
+        decode(bytes).map(Source::from_image).map_err(|e| error(&e))
+    }
+
+    /// The picture tile mode works from for a project: its picture decoded, or its drawing
+    /// as pixel art, one pixel per square. `fonts` are the built-in ones, as for
+    /// [`freeform::Artwork::new`], so that text in a drawing is found.
+    ///
+    /// # Errors
+    ///
+    /// When the picture cannot be read, the drawing is not pixel art (the message says
+    /// why), or the project is typed text.
+    #[wasm_bindgen(js_name = fromProject)]
+    pub fn from_project(project: &freeform::Project, fonts: &freeform::Fonts) -> Result<Source, JsError> {
+        freeform::tile_picture(project, fonts).map(Source::from_image)
     }
 
     /// Width in pixels.

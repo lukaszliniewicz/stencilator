@@ -4,7 +4,8 @@
 //! to the settings of both modes and the paint choices, which name paints by colour. A
 //! file needs `stencilator`, the format version, and `source`. Other settings can be left
 //! out and take the engine's defaults. A drawing or typed text defaults to free-form mode
-//! at its own size; a picture to tile mode, and to 200 mm wide in free-form mode. Use the
+//! at its own size; a picture to tile mode, and to 200 mm wide in free-form mode. A drawing
+//! that is pixel art can use tile mode too. Use the
 //! extension `.stencilator` to open the file in the web app.
 //! Flat bridges need format 2 and a registration frame needs format 3. Raised
 //! connectors, support edits, custom dimensions for disabled supports, paint order
@@ -29,10 +30,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::artwork::{ArtworkSettings, Size};
 use crate::chart::{ChartSettings, Sizing};
 use crate::colour::Rgb;
+use crate::drawing::parse_svg;
 use crate::geometry::{UM_PER_MM, um};
 use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
 use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
+use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
@@ -496,6 +499,25 @@ impl Project {
     /// Whether the source is a drawing or text, which has a size of its own.
     fn is_drawn(&self) -> bool {
         matches!(self.source, Source::Svg { .. } | Source::Text { .. })
+    }
+
+    /// The picture tile mode lays its grid over: the project's picture, or its drawing as
+    /// pixel art, one pixel per square (see [`crate::drawing::Drawing::pixel_art`]).
+    /// `fonts` are the project's fonts, as [`Project::font_data`] gives them, so that text
+    /// in a drawing is found rather than left out.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Image`] when the picture cannot be read, the drawing is not pixel art, or
+    /// the source is typed text.
+    pub fn tile_picture(&self, fonts: &[&[u8]]) -> Result<Image, Error> {
+        match &self.source {
+            Source::Picture { data, .. } => decode(data),
+            Source::Svg { data, .. } => parse_svg(data, fonts)?.pixel_art(),
+            Source::Text { .. } => {
+                Err(Error::Image("Tile mode takes pictures and pixel-art drawings, not typed text.".to_owned()))
+            }
+        }
     }
 
     /// Tile mode's settings for the engine.
@@ -1197,6 +1219,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pixel_art_drawing_makes_the_tiles_its_picture_makes() {
+        use crate::chart::build_chart;
+
+        let fonts = [include_bytes!("../../../fonts/NotoSans-Bold.ttf").as_slice()];
+        let svg = include_bytes!("../../../fixtures/pixel-art/fox.svg").to_vec();
+        let png = include_bytes!("../../../fixtures/pixel-art/fox.png").to_vec();
+        let settings = ChartSettings { sizing: Sizing::Pixels, ..ChartSettings::default() };
+        let chart = |source| build_chart(&Project::new(source).tile_picture(&fonts).unwrap(), &settings).unwrap();
+        let drawn = chart(Source::Svg { name: "fox.svg".to_owned(), data: svg });
+        assert_eq!((drawn.layout.tiles_x, drawn.layout.tiles_y), (22, 22));
+        assert_eq!(drawn, chart(Source::Picture { name: "fox.png".to_owned(), data: png }));
+        assert_eq!(
+            Project::new(Source::text("Hi")).tile_picture(&fonts).unwrap_err().to_string(),
+            "Tile mode takes pictures and pixel-art drawings, not typed text."
+        );
+    }
+
+    #[test]
     fn bed_sizing_leaves_room_for_margins_and_the_entire_keyed_frame() {
         use crate::artwork::label_drawing;
         use crate::geometry::{BedFit, bed_fit, mm};
@@ -1212,7 +1252,7 @@ mod tests {
         project.stencils.bed_mm = [75.0, 55.25];
         let opened = read_project(&project.to_json()).unwrap();
         assert_eq!(opened.stencilator, 6);
-        let drawing = crate::drawing::parse_svg(svg, &[]).unwrap();
+        let drawing = parse_svg(svg, &[]).unwrap();
         let artwork = label_drawing(&drawing, &opened.artwork_settings()).unwrap();
         let plates = build_plates(&artwork, &opened.plate_settings(), &[]).unwrap();
         let frame = registration_frame(&plates).unwrap();
@@ -1281,7 +1321,7 @@ mod tests {
 
         let Source::Picture { name, data } = &project.source else { panic!("the fox is a picture") };
         assert_eq!(name, "fox.png");
-        let image = crate::source::decode(data).unwrap();
+        let image = decode(data).unwrap();
         let map = label_picture(&image, &project.artwork_settings()).unwrap().merged(&project.merges());
         let plates = build_plates(&map, &project.plate_settings(), &project.skipped()).unwrap();
         let names: Vec<String> = plates.iter().map(crate::plate::Plate::file_name).collect();
