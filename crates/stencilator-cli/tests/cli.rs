@@ -509,3 +509,30 @@ fn tiles_too_small_to_paint_through_are_warned_about() {
     assert!(chosen.iter().any(|w| small(w) && !w.contains("--canvas")), "{chosen:?}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_picture_without_a_sizing_option_is_sized_as_the_app_sizes_it() {
+    let dir = workspace("guess");
+    let fox = fixture("pixel-art/fox.png");
+    let fox = fox.to_str().unwrap();
+    let colours = |summary: &serde_json::Value| -> Vec<String> {
+        summary["palette"].as_array().unwrap().iter().map(|p| p["colour"].as_str().unwrap().to_owned()).collect()
+    };
+    // Pixel art: a tile per pixel on the bed, in the picture's own colours.
+    let guessed = report(&dir, &["tiles", fox]);
+    assert_eq!((guessed["sizing"].as_str(), &guessed["tiles"]), (Some("bed"), &serde_json::json!([22, 22])));
+    assert_eq!(colours(&guessed), ["#2b2320", "#9c3d17", "#e8772e", "#ffffff"]);
+    // A tile size given makes it a tile per pixel of that size.
+    let tiled = report(&dir, &["tiles", fox, "--tile", "10", "--dpi", "254"]);
+    assert_eq!((tiled["sizing"].as_str(), tiled["tile_mm"].as_f64()), (Some("pixels"), Some(10.0)));
+    // A photo, or pixels too many for useful tiles on the bed, fill the canvas.
+    let photo = fixture("reference/plates-photo.png");
+    assert_eq!(report(&dir, &["tiles", photo.to_str().unwrap()])["sizing"], "canvas");
+    assert_eq!(report(&dir, &["tiles", fox, "--bed", "50x50", "--line", "2"])["sizing"], "canvas");
+    // An option, or a saved project, decides instead.
+    assert_eq!(report(&dir, &["tiles", fox, "--canvas", "200x200"])["tiles"], serde_json::json!([34, 34]));
+    let (ok, stderr) = stencilator(&dir, &["--canvas", "100x100", "--save", "canvas.stencilator"]);
+    assert!(ok, "{stderr}");
+    assert_eq!(report(&dir, &["tiles", "canvas.stencilator"])["sizing"], "canvas");
+    fs::remove_dir_all(&dir).unwrap();
+}

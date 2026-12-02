@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use serde_json::json;
-use stencilator_core::chart::{Sizing, TileChart, build_chart, merge_paints};
+use stencilator_core::chart::{Sizing, TileChart, build_chart, merge_paints, suggested_sizing};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit, bed_fit};
-use stencilator_core::project::{Colour, Mode, Project, Source};
+use stencilator_core::project::{Colour, Mode, Project, Source, TileSizing};
+use stencilator_core::source::{Image, pixel_grid};
 use stencilator_core::stencil::{RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_filename, stencil_files};
 use stencilator_core::{source, zip};
 
@@ -21,7 +22,11 @@ pub(crate) struct TilesArgs {
     /// A PNG, JPEG or WebP picture, or a project saved with --save.
     input: PathBuf,
 
-    /// Canvas width and height in millimetres; the grid never exceeds it [default: 200x200]
+    /// Canvas width and height in millimetres; the grid never exceeds it [default: 200x200].
+    /// A picture given with none of --canvas, --pixels and --fit-to-bed is sized as the
+    /// web app sizes it: pixel art gets a tile per pixel fitted to the bed, while those
+    /// tiles are at least 1 mm (with --tile, a tile per pixel of that size), and any
+    /// other picture fills the canvas.
     #[arg(long, value_name = "WxH", value_parser = parse_size, help_heading = "Grid")]
     canvas: Option<(f64, f64)>,
     /// One tile per pixel, for pixel art, instead of fitting a canvas; the size follows
@@ -68,6 +73,11 @@ pub(crate) struct TilesArgs {
 }
 
 impl TilesArgs {
+    /// Whether the options say how the tiles are sized.
+    fn sizes_tiles(&self) -> bool {
+        self.canvas.is_some() || self.pixels || self.fit_to_bed
+    }
+
     fn apply(&self, project: &mut Project) -> Result<(), String> {
         project.mode = Mode::Tiles;
         let tiles = &mut project.tiles;
@@ -112,7 +122,11 @@ pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
     project.check().map_err(|e| e.to_string())?;
     picture(&project)?;
     input.load(&mut project)?;
-    let chart = build(&project)?;
+    let image = source::decode(picture(&project)?).map_err(|e| e.to_string())?;
+    if matches!(input, Input::File(_)) && !args.sizes_tiles() {
+        guess_sizing(&mut project, &image, args.tile.is_some());
+    }
+    let chart = chart_of(&image, &project)?;
     let skip = project.stencil_skip();
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
@@ -181,10 +195,26 @@ fn picture(project: &Project) -> Result<&[u8], String> {
     }
 }
 
+/// Sizes a new picture's tiles as the web app does when it opens one: pixel art gets a
+/// tile per pixel fitted to the bed, or of the size given with --tile, and any other
+/// picture fills the canvas (see [`suggested_sizing`]).
+fn guess_sizing(project: &mut Project, image: &Image, tile_given: bool) {
+    let settings = project.chart_settings();
+    let [bed_w, bed_h] = project.stencils.bed_mm;
+    let sizing = match suggested_sizing(pixel_grid(image), (bed_w, bed_h), settings.line_mm, settings.dpi) {
+        Sizing::Bed if tile_given => Sizing::Pixels,
+        sizing => sizing,
+    };
+    project.tiles.sizing = sizing.into();
+}
+
 /// Builds the chart without reading or writing any files.
 pub(crate) fn build(project: &Project) -> Result<TileChart, String> {
-    let image = source::decode(picture(project)?).map_err(|e| e.to_string())?;
-    let chart = build_chart(&image, &project.chart_settings()).map_err(|e| e.to_string())?;
+    chart_of(&source::decode(picture(project)?).map_err(|e| e.to_string())?, project)
+}
+
+fn chart_of(image: &Image, project: &Project) -> Result<TileChart, String> {
+    let chart = build_chart(image, &project.chart_settings()).map_err(|e| e.to_string())?;
     Ok(merge_paints(&chart, &project.merges()))
 }
 
@@ -194,6 +224,7 @@ pub(crate) struct Summary<'a> {
     written: &'a [&'a Path],
     warnings: Vec<String>,
     bed_fit: BedFit,
+    sizing: TileSizing,
 }
 
 impl<'a> Summary<'a> {
@@ -231,7 +262,7 @@ impl<'a> Summary<'a> {
             )),
             BedFit::AsDrawn => {}
         }
-        Self { chart, skip, written, warnings, bed_fit: fit }
+        Self { chart, skip, written, warnings, bed_fit: fit, sizing: project.tiles.sizing }
     }
 
     pub(crate) fn json(&self) -> serde_json::Value {
@@ -246,6 +277,7 @@ impl<'a> Summary<'a> {
             .collect();
         json!({
             "mode": "tiles",
+            "sizing": self.sizing,
             "tiles": [g.tiles_x, g.tiles_y],
             "size_mm": [g.width_mm(), g.height_mm()],
             "size_px": [g.width_px(), g.height_px()],
@@ -262,7 +294,12 @@ impl<'a> Summary<'a> {
 
     fn print(&self) {
         let g = &self.chart.layout;
-        println!("grid     {} x {} tiles ({})", g.tiles_x, g.tiles_y, g.tile_count());
+        let sizing = match self.sizing {
+            TileSizing::Canvas => "filling the canvas",
+            TileSizing::Pixels => "a tile per pixel",
+            TileSizing::Bed => "a tile per pixel, fitted to the bed",
+        };
+        println!("grid     {} x {} tiles ({}), {sizing}", g.tiles_x, g.tiles_y, g.tile_count());
         println!(
             "size     {:.1} x {:.1} mm, {} x {} px at {} DPI",
             g.width_mm(),

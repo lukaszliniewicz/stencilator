@@ -89,7 +89,9 @@ Make a chart with up to six paints and a ZIP of stencils from your own picture:
 
 All sizes are in millimetres. Use `--pixels` instead of `--canvas` for
 one tile per pixel, or `--fit-to-bed --bed 220x220` without `--tile` to
-fit the original grid to a bed. Use `--merge` to combine paints and
+fit the original grid to a bed. Without any of the three, a picture is sized
+as the web app sizes it: pixel art gets a tile per pixel, fitted to the bed,
+and a photo fills the canvas. Use `--merge` to combine paints and
 `--skip` to leave one out. Give `--stencils` a folder name to get individual
 STL files.
 

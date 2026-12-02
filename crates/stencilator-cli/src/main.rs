@@ -37,6 +37,8 @@ enum Command {
     ///
     /// Without --chart, --tiles, --stencils or --save it only prints what it would make.
     /// Settings not given come from the project, if the input is one, or are the defaults.
+    /// A picture without a sizing option is sized as the web app sizes it: pixel art gets a
+    /// tile per pixel, fitted to the bed, and any other picture fills a canvas.
     Tiles(tiles::TilesArgs),
     /// Make one plate per paint, with openings that follow the shapes of a picture, an SVG
     /// drawing or typed text, and report what may not print well.
