@@ -962,6 +962,8 @@ export class Workbench {
       const { project, file, kind } = await load();
       const { source, pictureBytes, fonts } = project;
       const { resume, replace, preset } = options;
+      // What tile mode laid tiles on before a replacement, to tell a guessed sizing apart.
+      const previous = replace ? this.source : undefined;
       const cached = resume && this.#takeHistory(resume);
       const view = resume?.record.view ?? (replace ? this.projectView : undefined);
       let keepHistory = false;
@@ -1026,6 +1028,9 @@ export class Workbench {
                 : guessSizing(info, this.settings);
           if (chosen) this.settings.projectMode = chosen === 'freeform' ? 'freeform' : 'tiles';
           else if (source.kind === 'svg') this.settings.projectMode = 'freeform';
+        } else if (previous && this.settings.sizing === guessSizing(previous, this.settings)) {
+          // A sizing guessed for the old picture follows the new one; a chosen one stays.
+          this.settings.sizing = guessSizing(info, this.settings);
         }
         if (source.kind === 'text') {
           this.settings.mode = 'colour';

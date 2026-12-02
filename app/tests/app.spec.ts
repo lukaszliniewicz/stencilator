@@ -2143,6 +2143,34 @@ test('replacing a raster picture keeps settings-only undo', async ({ page }) => 
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
 });
 
+test('a replacement picture gets a new sizing guess unless the sizing was chosen', async ({
+  page
+}) => {
+  await page.goto('/');
+  await openFittedPicture(page);
+  await openSection(settings(page), 'Tile sizing');
+  const sizing = (name: string) => settings(page).getByRole('button', { name, exact: true });
+  await expect(sizing('Fit to bed')).toHaveAttribute('aria-pressed', 'true');
+  const replace = async (file: string) => {
+    const chooser = page.waitForEvent('filechooser');
+    await openSection(artwork(page), 'Picture');
+    await page.getByRole('button', { name: 'Replace', exact: true }).click();
+    await (await chooser).setFiles(fileURLToPath(new URL(file, import.meta.url)));
+    await openSection(artwork(page), 'Picture');
+    await expect(page.getByText(file.split('/').at(-1) ?? '', { exact: true })).toBeVisible();
+  };
+  // 240 by 160 pixels would make tiles of under a millimetre on the bed: a photo.
+  await replace('../../fixtures/reference/plates-photo.png');
+  await openSection(settings(page), 'Tile sizing');
+  await expect(sizing('Resample')).toHaveAttribute('aria-pressed', 'true');
+  // A sizing the person picks stays with the next picture.
+  await sizing('Per pixel').click();
+  await replace('../../fixtures/pixel-art/fox.png');
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
+  await expect(sizing('Per pixel')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a picture can switch modes and be saved with an unfinished setting in the other mode', async ({
   page
 }) => {
