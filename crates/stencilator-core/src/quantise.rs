@@ -7,6 +7,10 @@
 //!
 //! When the tiles have no more colours than requested, those colours are the palette,
 //! unchanged. Clustering is seeded, so the same settings always give the same palette.
+//!
+//! Tiles of the canvas colour, which include every transparent one, can keep that colour as
+//! a paint of their own while the rest are clustered (see [`quantise_on_canvas`]), so the
+//! canvas never merges with the artwork's light paints.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -89,6 +93,40 @@ pub fn quantise(rgb: &[Rgb], mode: ColourMode, n_colours: usize, seed: u64) -> R
         nearest.entry(c).or_insert_with(|| fit.nearest(c));
     }
     Ok(canonical(&fit.colours, rgb.iter().map(|c| nearest[c])))
+}
+
+/// Reduces tile colours to at most `n_colours` paints, one of them the canvas.
+///
+/// Tiles of exactly the `canvas` colour, which include every transparent tile, keep it as
+/// their paint, unchanged by the mode: it is the surface painted on, and the paint that
+/// needs no stencil. Only the other tiles are clustered, into the paints left, so the
+/// canvas cannot swallow the artwork's light paints or drift off its own colour. Black and
+/// white mode, where the canvas helps place the split, a single paint, and tiles without
+/// the canvas colour are reduced as [`quantise`] does.
+///
+/// # Errors
+///
+/// As [`quantise`].
+pub fn quantise_on_canvas(
+    rgb: &[Rgb],
+    canvas: Rgb,
+    mode: ColourMode,
+    n_colours: usize,
+    seed: u64,
+) -> Result<Palette, Error> {
+    if mode == ColourMode::BlackWhite || n_colours < 2 || !rgb.contains(&canvas) {
+        return quantise(rgb, mode, n_colours, seed);
+    }
+    let art: Vec<Rgb> = rgb.iter().copied().filter(|&c| c != canvas).collect();
+    let fit = if art.is_empty() { None } else { Some(quantise(&art, mode, n_colours - 1, seed)?) };
+    let mut colours = vec![canvas];
+    let mut art_labels = fit.iter().flat_map(|f| f.labels.iter());
+    let labels: Vec<usize> =
+        rgb.iter().map(|&c| if c == canvas { 0 } else { art_labels.next().map_or(0, |&l| l as usize + 1) }).collect();
+    if let Some(fit) = fit {
+        colours.extend(fit.colours);
+    }
+    Ok(canonical(&colours, labels.into_iter()))
 }
 
 /// Paints fitted to a set of colours, which can then take any colour in: each paint is a
@@ -405,6 +443,61 @@ mod tests {
         let palette = quantise(&rgb, ColourMode::Colour, 8, 0).unwrap();
         assert_eq!(palette.colours.len(), 8);
         assert_eq!(palette, quantise(&rgb, ColourMode::Colour, 8, 0).unwrap());
+    }
+
+    /// A transparent background, a dark patch, and 16 colours: four of them near-white.
+    fn light_paints_on_a_canvas() -> Vec<Rgb> {
+        let mut rgb = vec![WHITE; 400];
+        rgb.extend([[40, 40, 40]; 100]);
+        for (i, c) in (0_u8..12).map(|i| [20 * i, 200 - 15 * i, 90]).enumerate() {
+            rgb.extend(vec![c; 10 + i]);
+        }
+        rgb.extend([[255, 252, 235], [250, 250, 255], [246, 246, 240], [200, 200, 200]]);
+        rgb
+    }
+
+    #[test]
+    fn the_canvas_keeps_its_own_colour_and_paint() {
+        let rgb = light_paints_on_a_canvas();
+        let palette = quantise_on_canvas(&rgb, WHITE, ColourMode::Colour, 16, 0).unwrap();
+        assert_eq!(palette.colours.len(), 16);
+        let canvas = palette.colours.iter().position(|&c| c == WHITE).unwrap();
+        let on_canvas: Vec<bool> = palette.labels.iter().map(|&l| l as usize == canvas).collect();
+        assert_eq!(on_canvas, rgb.iter().map(|&c| c == WHITE).collect::<Vec<_>>());
+        // Clustering everything, the canvas swallows the light paints.
+        let together = quantise(&rgb, ColourMode::Colour, 16, 0).unwrap();
+        let canvas = together.labels[0];
+        assert!(rgb.iter().zip(&together.labels).any(|(&c, &l)| c != WHITE && l == canvas));
+    }
+
+    #[test]
+    fn the_canvas_takes_no_paint_from_the_budget_it_does_not_need() {
+        // No more colours than requested: every colour kept exactly, as before.
+        let rgb = [WHITE, [10, 20, 30], [200, 0, 0], WHITE];
+        let exact = quantise_on_canvas(&rgb, WHITE, ColourMode::Colour, 3, 0).unwrap();
+        assert_eq!(exact, quantise(&rgb, ColourMode::Colour, 3, 0).unwrap());
+        // Without canvas tiles, or in black and white, nothing changes.
+        let art = [[10, 20, 30], [200, 0, 0], [0, 200, 0]];
+        assert_eq!(
+            quantise_on_canvas(&art, WHITE, ColourMode::Colour, 2, 0).unwrap(),
+            quantise(&art, ColourMode::Colour, 2, 0).unwrap()
+        );
+        assert_eq!(
+            quantise_on_canvas(&rgb, WHITE, ColourMode::BlackWhite, 2, 0).unwrap(),
+            quantise(&rgb, ColourMode::BlackWhite, 2, 0).unwrap()
+        );
+        // Only canvas.
+        let blank = quantise_on_canvas(&[WHITE; 3], WHITE, ColourMode::Colour, 4, 0).unwrap();
+        assert_eq!((blank.colours, blank.labels), (vec![WHITE], vec![0; 3]));
+    }
+
+    #[test]
+    fn a_coloured_canvas_stays_itself_in_greyscale() {
+        let red = [200, 0, 0];
+        let rgb = [red, [10, 10, 10], [120, 120, 120], red];
+        let palette = quantise_on_canvas(&rgb, red, ColourMode::Greyscale, 4, 0).unwrap();
+        assert_eq!(palette.colours, [[10, 10, 10], red, [120, 120, 120]]);
+        assert_eq!(palette.labels, [1, 0, 2, 1]);
     }
 
     #[test]

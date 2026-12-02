@@ -6,7 +6,7 @@ use crate::Error;
 use crate::colour::Rgb;
 use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
-use crate::quantise::{ColourMode, quantise};
+use crate::quantise::{ColourMode, quantise_on_canvas};
 use crate::resample::{flatten, resize_box};
 use crate::source::{INVISIBLE_ALPHA, Image, pixel_grid};
 
@@ -153,7 +153,9 @@ impl TileChart {
 /// Lays out the grid, samples one colour per tile and reduces the colours to a palette.
 ///
 /// Each tile takes the box-filtered colour of the part of the image it covers, which
-/// avoids the halo colours a sharpening filter would add to the palette.
+/// avoids the halo colours a sharpening filter would add to the palette. Tiles of the
+/// background colour, transparent ones among them, keep it as a paint of their own (see
+/// [`quantise_on_canvas`]).
 ///
 /// # Errors
 ///
@@ -173,7 +175,7 @@ pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart,
         Sizing::Bed => bed_layout(pixel_grid(image), settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
     let rgb = sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background);
-    let palette = quantise(&rgb, settings.mode, settings.n_colours, settings.seed)?;
+    let palette = quantise_on_canvas(&rgb, settings.background, settings.mode, settings.n_colours, settings.seed)?;
     Ok(TileChart { layout, palette: palette.colours, labels: palette.labels })
 }
 
