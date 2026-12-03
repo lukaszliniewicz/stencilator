@@ -1017,7 +1017,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 
   const design = await downloadProject(page);
   const buffer = await readFile(await design.path());
-  expect(buffer.toString('utf8')).toContain('"stencilator": 7');
+  expect(buffer.toString('utf8')).toContain('"stencilator": 9');
   expect(buffer.toString('utf8')).toContain('"support_edits": [');
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: 'Restored raised endpoints.stencilator',
@@ -1109,7 +1109,7 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.keyboard.press('Escape');
   const file = await downloadProject(page);
   const buffer = await readFile(await file.path());
-  expect(buffer.toString()).toContain('"stencilator": 7');
+  expect(buffer.toString()).toContain('"stencilator": 9');
   expect(buffer.toString()).toContain('"roof": "triangular"');
   expect(buffer.toString()).toContain('"normal_roof": true');
   expect(buffer.toString()).toContain('"chamfer_feet": true');
@@ -1766,8 +1766,17 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   await page.getByLabel('Chamfer (mm)').fill('0.4');
   await page.getByLabel('Overlap (mm)').fill('0.2');
   await artworkPaints(page);
-  await page.getByRole('button', { name: /^Paint 2, #C6532D,/ }).click();
+  // Lightest first unless chosen otherwise: the orange is the first coat.
+  const lightest = page.getByText(
+    'Lightest first: each darker coat covers the edges of the lighter ones.'
+  );
+  await expect(lightest).toBeVisible();
+  await page.getByRole('button', { name: /^Paint 1, #1D2F5C,/ }).click();
   await page.getByRole('button', { name: 'Move coat earlier' }).click();
+  await expect(
+    page.getByText('Coats in your order. Lightest first usually covers best.')
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lightest first', exact: true })).toBeVisible();
 
   await showView(page, 'Spray preview');
   const result = page.getByRole('img', {
@@ -1775,12 +1784,12 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
   });
   const coats = result.locator('path[data-paint]');
   await expect(coats).toHaveCount(2);
-  await expect(coats.first()).toHaveAttribute('data-paint', '1');
-  await expect(coats.last()).toHaveAttribute('data-paint', '0');
+  await expect(coats.first()).toHaveAttribute('data-paint', '0');
+  await expect(coats.last()).toHaveAttribute('data-paint', '1');
   await page.getByRole('combobox', { name: 'Coats shown' }).selectOption({ label: 'Coat 1' });
   await expect(coats).toHaveCount(1);
-  await expect(coats.first()).toHaveAttribute('data-paint', '1');
-  await expect(coats.first()).not.toHaveAttribute('fill', '#c6532d');
+  await expect(coats.first()).toHaveAttribute('data-paint', '0');
+  await expect(coats.first()).not.toHaveAttribute('fill', '#1d2f5c');
 
   await showBedTop(page);
   await bench(page).getByRole('checkbox', { name: 'Show spray preview alongside' }).check();
@@ -1823,7 +1832,7 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
 
   await exportButton(page).click();
   const parts = page.getByRole('region', { name: 'Individual parts' });
-  await expect(parts.getByRole('list').getByRole('listitem').first()).toContainText('Plate 2');
+  await expect(parts.getByRole('list').getByRole('listitem').first()).toContainText('Plate 1');
   expect(
     await savedName(page, () => parts.getByRole('button', { name: 'Save frame STL' }).click())
   ).toBe('two-paints-registration-frame.stl');
@@ -1852,6 +1861,11 @@ test('the keyed 3D preview and print files follow the chosen paint order', async
     'true'
   );
   await showView(page, 'Spray preview');
+  await expect(coats.first()).toHaveAttribute('data-paint', '0');
+  // Back to lightest first in one step.
+  await artworkPaints(page);
+  await page.getByRole('button', { name: 'Lightest first', exact: true }).click();
+  await expect(lightest).toBeVisible();
   await expect(coats.first()).toHaveAttribute('data-paint', '1');
   expect(problems).toEqual([]);
 });
@@ -2005,7 +2019,7 @@ test('3D issue highlights wait for the matching plate mesh', async ({ page }) =>
   await expect(part.locator('option:checked')).toContainText('#1D2F5C');
   await expect(model).toHaveAttribute('data-stale', 'false');
   await mesh.hold();
-  await part.selectOption({ label: 'Plate 2 · #C6532D' });
+  await part.selectOption({ label: 'Coat 1 · Plate 2 · #C6532D' });
   await mesh.held();
 
   // The new drawing already exists, even though the new mesh is still held.
@@ -3536,7 +3550,7 @@ test('undoing the keyed frame returns to the selected plate and its tools', asyn
   await settings(page).getByRole('button', { name: 'Raised', exact: true }).click();
   await showBedTop(page);
   const part = page.getByRole('combobox', { name: 'Part on the bed' });
-  await part.selectOption({ label: 'Plate 2 · #EF7D2D' });
+  await part.selectOption({ label: 'Coat 1 · Plate 2 · #EF7D2D' });
   const paint = await part.inputValue();
   await saved(page);
   await addPrint(page).click();

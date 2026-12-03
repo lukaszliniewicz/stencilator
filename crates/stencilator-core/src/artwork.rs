@@ -16,7 +16,10 @@
 //!    from them, however speckled their paints are.
 //! 3. In colour mode, a paint most of whose pixels are one exact colour, as in any flat
 //!    artwork, takes that colour rather than the average of its pixels: the artwork's own
-//!    colours come back, and the canvas colour stays exactly the canvas colour.
+//!    colours come back, and the canvas colour stays exactly the canvas colour. A paint
+//!    the eye cannot tell from the canvas colour, such as the off-white background of a
+//!    scan or an export, becomes the canvas colour, in every mode and in drawings too, so
+//!    it gets no plate of its own unless the canvas colour does.
 //! 4. The picture is resized to the cells with Pillow's bilinear filter, which keeps edges
 //!    smooth when enlarging, laid on the canvas colour, and every cell takes the nearest
 //!    paint.
@@ -34,6 +37,7 @@ use crate::Error;
 use crate::chart::{CANVAS_MM, COLOURS};
 use crate::colour::Rgb;
 use crate::drawing::Drawing;
+use crate::grid::NOISE;
 use crate::paints::merge_plan;
 use crate::quantise::{ColourMode, Fit, darkest_first};
 use crate::resample::{Filter, flatten, resize, resize_box};
@@ -305,6 +309,10 @@ pub fn label_drawing(drawing: &Drawing, settings: &ArtworkSettings) -> Result<La
         }
         (paints.len() <= settings.n_colours).then(|| Fit::of(&paints, settings.mode))
     });
+    let exact = exact.map(|mut fit| {
+        take_the_canvas(&mut fit, settings.background);
+        fit
+    });
     let fit = match exact {
         Some(fit) => fit,
         None => fit_paints(&drawn, settings)?,
@@ -331,7 +339,19 @@ fn fit_paints(image: &Image, settings: &ArtworkSettings) -> Result<Fit, Error> {
     if settings.mode == ColourMode::Colour {
         take_exact_colours(&mut fit, &fit_rgb);
     }
+    take_the_canvas(&mut fit, settings.background);
     Ok(fit)
+}
+
+/// Paints closer to the canvas colour than [`NOISE`] in every channel take the canvas
+/// colour: nobody paints a background that is all but the canvas already.
+fn take_the_canvas(fit: &mut Fit, canvas: Rgb) {
+    for i in 0..fit.len() {
+        let colour = fit.colours[i];
+        if colour != canvas && colour.iter().zip(canvas).all(|(a, b)| a.abs_diff(b) <= NOISE) {
+            fit.set_colour(i, canvas);
+        }
+    }
 }
 
 /// Gives every cell its paint and merges small patches. Paints no cell took are left out,
@@ -630,6 +650,25 @@ mod tests {
         let settings = ArtworkSettings { size: Size::Width(20.0), background: canvas, ..ArtworkSettings::default() };
         let map = label_picture(&image, &settings).unwrap();
         assert_eq!(map.palette, [BLUE, RED, canvas]);
+    }
+
+    #[test]
+    fn an_off_white_ground_is_the_canvas() {
+        // An export's background a few levels off the canvas colour is the canvas, in a
+        // picture and in a drawing; one further off keeps its own paint.
+        let settings = ArtworkSettings { size: Size::Width(20.0), ..ArtworkSettings::default() };
+        let near = label_picture(&drawing(80, [251, 253, 253, 255]), &settings).unwrap();
+        assert_eq!(near.palette, [BLUE, RED, WHITE]);
+        let far = label_picture(&drawing(80, [240, 240, 240, 255]), &settings).unwrap();
+        assert_eq!(far.palette, [BLUE, RED, [240; 3]]);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10">
+            <rect width="20" height="10" fill="#fdfdfe"/><rect x="5" y="2" width="8" height="6" fill="#1e3cbe"/></svg>"##;
+        let drawn = label_drawing(&crate::drawing::parse_svg(svg, &[]).unwrap(), &settings).unwrap();
+        assert_eq!(drawn.palette, [BLUE, WHITE]);
+        // On a dark canvas, a near-black ground is the canvas.
+        let dark = ArtworkSettings { background: [10, 10, 10], ..settings };
+        let ground = label_picture(&drawing(80, [4, 6, 12, 255]), &dark).unwrap();
+        assert_eq!(ground.palette, [[10; 3], BLUE, RED]);
     }
 
     #[test]

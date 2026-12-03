@@ -12,6 +12,8 @@
 //! and finishing need format 4. Shaped roofs and per-connector dimensions need
 //! format 5. Bed sizing, chamfered feet and normal roof thickness need format 6;
 //! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
+//! Lightest-first coats and coat marks need format 9: a project of an earlier format that
+//! says nothing of them keeps darkest-first coats and plain margins, as it was made.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -33,14 +35,14 @@ use crate::colour::Rgb;
 use crate::drawing::parse_svg;
 use crate::geometry::{UM_PER_MM, um};
 use crate::grid::{PixelGrid, read_grid};
-use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
+use crate::plate::{CoatOrder, FRAME_CLEARANCE_MM, FinishSettings, Mark, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
 use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
 use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = FRAME_DIMENSIONS_FORMAT;
+pub const FORMAT: u32 = COAT_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -51,6 +53,7 @@ const CONNECTOR_FORMAT: u32 = 5;
 const BED_SIZING_FORMAT: u32 = 6;
 const SMOOTH_JOINS_FORMAT: u32 = 7;
 const FRAME_DIMENSIONS_FORMAT: u32 = 8;
+const COAT_FORMAT: u32 = 9;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -374,9 +377,13 @@ pub struct Freeform {
     /// Manual changes to the supports suggested for a paint.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub support_edits: Vec<SupportEdit>,
-    /// Coat order by source paint, before the paints left in palette order.
+    /// Coat order by source paint, before the paints left out, which follow `coat_order`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paint_order: Vec<Colour>,
+    /// The order of the coats `paint_order` leaves out: lightest first unless a project
+    /// saved before format 9 says nothing, when it is darkest first, as it was made.
+    #[serde(skip_serializing_if = "is_lightest")]
+    pub coat_order: CoatOrder,
     /// Optional chamfer, overlap, marks and paint matches.
     #[serde(skip_serializing_if = "FinishSettings::is_plain")]
     pub finish: FinishSettings,
@@ -401,9 +408,15 @@ impl Default for Freeform {
             inactive_raised_connectors: None,
             support_edits: plates.support_edits,
             paint_order: Vec::new(),
+            coat_order: plates.coat_order,
             finish: plates.finish,
         }
     }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde passes fields by reference")]
+fn is_lightest(order: &CoatOrder) -> bool {
+    *order == CoatOrder::Lightest
 }
 
 /// How large free-form artwork is made, as the file names it: `"natural"`,
@@ -645,6 +658,7 @@ impl Project {
             raised_connectors: f.raised_connectors,
             support_edits: f.support_edits.clone(),
             paint_order: f.paint_order.iter().map(|colour| colour.0).collect(),
+            coat_order: f.coat_order,
             finish: f.finish,
         }
     }
@@ -663,6 +677,7 @@ impl Project {
         self.freeform.raised_connectors = settings.raised_connectors;
         self.freeform.support_edits.clone_from(&settings.support_edits);
         self.freeform.paint_order = settings.paint_order.iter().copied().map(Colour).collect();
+        self.freeform.coat_order = settings.coat_order;
         self.freeform.finish = settings.finish;
     }
 
@@ -813,7 +828,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.registration_rim_mm.is_some() || freeform.registration_extra_height_mm.is_some() {
+        if freeform.coat_order == CoatOrder::Lightest || freeform.finish.mark == Mark::Coat {
+            (COAT_FORMAT, "lightest-first coats or coat marks")
+        } else if freeform.registration_rim_mm.is_some() || freeform.registration_extra_height_mm.is_some() {
             (FRAME_DIMENSIONS_FORMAT, "adjustable registration frame dimensions")
         } else if raised.into_iter().flatten().any(|r| r.smooth_joins) {
             (SMOOTH_JOINS_FORMAT, "smooth raised connector joins")
@@ -831,7 +848,7 @@ impl Project {
             || freeform.inactive_raised_connectors.is_some()
             || !freeform.support_edits.is_empty()
             || !freeform.paint_order.is_empty()
-            || !freeform.finish.is_plain()
+            || !freeform.finish.is_bare()
         {
             (SHAPING_FORMAT, "raised connectors, saved support settings, paint order or finishing")
         } else if freeform.registration_clearance_mm.is_some() {
@@ -877,7 +894,18 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, Error> {
         _ => return Err(Error::Project("This is not a Stencilator project.".to_owned())),
     }
     let given = Given::of(&value);
+    let (order_given, mark_given) =
+        (value.pointer("/freeform/coat_order").is_some(), value.pointer("/freeform/finish/mark").is_some());
     let mut project: Project = serde_json::from_value(value).map_err(damaged)?;
+    if project.stencilator < COAT_FORMAT {
+        // Made before lightest-first coats and coat marks: what it leaves out stays as it was.
+        if !order_given {
+            project.freeform.coat_order = CoatOrder::Darkest;
+        }
+        if !mark_given {
+            project.freeform.finish.mark = Mark::None;
+        }
+    }
     let (format, feature) = project.required_format();
     if project.stencilator < format {
         return Err(Error::Project(format!("A project with {feature} needs format {format}.")));
@@ -943,10 +971,28 @@ mod tests {
         assert_eq!(project.mode, Mode::Freeform);
         assert_eq!(project.chart_settings(), ChartSettings::default());
         assert_eq!(project.artwork_settings(), ArtworkSettings { size: Size::Natural, ..ArtworkSettings::default() });
-        assert_eq!(project.plate_settings(), PlateSettings::default());
+        // Made before format 9, it keeps darkest-first coats and a bare margin.
+        let made_before_coats =
+            PlateSettings { coat_order: CoatOrder::Darkest, finish: FinishSettings::BARE, ..PlateSettings::default() };
+        assert_eq!(project.plate_settings(), made_before_coats);
         assert_eq!(project.tiles.grid_colour, Colour([0, 0, 0]));
         assert!(project.merges().is_empty() && project.skipped().is_empty() && !project.stencils.stencil_canvas_colour);
-        assert_eq!(project, Project { written_by: String::new(), ..Project::new(text_source()) });
+        let mut new = Project { written_by: String::new(), ..Project::new(text_source()) };
+        new.set_plate_settings(&made_before_coats);
+        assert_eq!(project, new);
+        // Saved again, it says so and keeps its format.
+        let saved = project.to_json();
+        assert_eq!(read_project(&saved).unwrap().stencilator, 1);
+        assert_eq!(read_project(&saved).unwrap().plate_settings(), made_before_coats);
+        // From format 9 on, what a project leaves out is lightest first, with coat marks.
+        let current = read_project(
+            br##"{"stencilator": 9, "source": {"kind": "text", "text": "Hi", "font_mm": 20, "colour": "#000000"}}"##,
+        )
+        .unwrap();
+        assert_eq!(current.plate_settings(), PlateSettings::default());
+        assert_eq!(current.plate_settings().coat_order, CoatOrder::Lightest);
+        assert_eq!(current.plate_settings().finish.mark, Mark::Coat);
+        assert_eq!(read_project(&Project::new(text_source()).to_json()).unwrap().stencilator, 9);
         // The canvas colour gets no stencil unless asked for.
         assert_eq!(project.stencil_skip(), [[255, 255, 255]]);
         let mut cut = project.clone();
@@ -1001,7 +1047,8 @@ mod tests {
         assert!(text.contains(r#""data": "AQID/v8=""#), "{text}");
         assert!(text.contains(r#""within_mm": ["#), "{text}");
         assert!(text.contains(r#""mode": "greyscale""#), "{text}");
-        assert_eq!(read_project(&file).unwrap(), project);
+        // Lightest-first coats and coat marks are the defaults, which need format 9.
+        assert_eq!(read_project(&file).unwrap(), Project { stencilator: 9, ..project });
     }
 
     #[test]
@@ -1090,8 +1137,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 9}"#),
-            "This project was saved by a newer version of Stencilator (format 9); this one opens up to format 8. \
+            message(r#"{"stencilator": 10}"#),
+            "This project was saved by a newer version of Stencilator (format 10); this one opens up to format 9. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1119,7 +1166,9 @@ mod tests {
         use crate::plate::{Mark, SupportKind};
 
         let mut project = Project::new(text_source());
-        let mut settings = project.plate_settings();
+        // As made before format 9: the formats before it describe these.
+        let mut settings =
+            PlateSettings { coat_order: CoatOrder::Darkest, finish: FinishSettings::BARE, ..project.plate_settings() };
         for (format, change) in [(1, None), (2, Some(1.2))] {
             settings.bridge_width_mm = change;
             project.set_plate_settings(&settings);
@@ -1179,6 +1228,29 @@ mod tests {
         assert_eq!(loaded.stencilator, 5);
         assert_eq!(loaded.plate_settings(), shaped.plate_settings());
         assert_eq!(loaded.to_json(), bytes);
+
+        // Either lightest-first coats or a coat mark needs format 9, which then states
+        // the other when it is as made before.
+        for (order, mark) in [(CoatOrder::Lightest, Mark::Ral), (CoatOrder::Darkest, Mark::Coat)] {
+            let mut coated = loaded.clone();
+            coated.freeform.coat_order = order;
+            coated.freeform.finish.mark = mark;
+            let bytes = coated.to_json();
+            let opened = read_project(&bytes).unwrap();
+            assert_eq!(opened.stencilator, 9);
+            assert_eq!(opened.plate_settings(), coated.plate_settings());
+            assert_eq!(opened.to_json(), bytes);
+            // Labelled older, the order it leaves out is darkest first; a coat mark is refused.
+            let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            older["stencilator"] = 8.into();
+            let older = read_project(&serde_json::to_vec(&older).unwrap());
+            if mark == Mark::Coat {
+                let refused = older.unwrap_err().to_string();
+                assert_eq!(refused, "A project with lightest-first coats or coat marks needs format 9.");
+            } else {
+                assert_eq!(older.unwrap().freeform.coat_order, CoatOrder::Darkest);
+            }
+        }
     }
 
     #[test]
@@ -1284,6 +1356,8 @@ mod tests {
         project.freeform.margin_mm = 4.0;
         project.freeform.registration_clearance_mm = Some(0.35);
         project.stencils.bed_mm = [75.0, 55.25];
+        project.freeform.coat_order = CoatOrder::Darkest;
+        project.freeform.finish = FinishSettings::BARE;
         let opened = read_project(&project.to_json()).unwrap();
         assert_eq!(opened.stencilator, 6);
         let drawing = parse_svg(svg, &[]).unwrap();
@@ -1348,10 +1422,26 @@ mod tests {
         const FOX: &[u8] = include_bytes!("../../../fixtures/projects/fox.stencilator");
         let project = read_project(FOX).unwrap();
         assert_eq!((project.mode, project.written_by.as_str()), (Mode::Freeform, "0.0.0"));
-        // Saved again, the file is the same but for the version that saved it.
+        // Saved again, the file is the same but for the version that saved it, and it now
+        // says what it took for the coat order and finishing it left out, in the same format.
         let saved = String::from_utf8(project.to_json()).unwrap();
         let golden = String::from_utf8(FOX.to_vec()).unwrap();
-        assert_eq!(saved, golden.replace(r#""written_by": "0.0.0""#, &format!(r#""written_by": "{VERSION}""#)));
+        let stated = r#""min_opening_mm": 0.5,
+    "coat_order": "darkest",
+    "finish": {
+      "chamfer_mm": 0.0,
+      "overlap_mm": 0.0,
+      "mark": "none",
+      "match_ral": false
+    }"#;
+        let golden = golden
+            .replace(r#""written_by": "0.0.0""#, &format!(r#""written_by": "{VERSION}""#))
+            .replace(r#""min_opening_mm": 0.5"#, stated);
+        assert_eq!(saved, golden);
+        assert_eq!(
+            read_project(saved.as_bytes()).unwrap(),
+            Project { written_by: VERSION.to_owned(), ..project.clone() }
+        );
 
         let Source::Picture { name, data } = &project.source else { panic!("the fox is a picture") };
         assert_eq!(name, "fox.png");

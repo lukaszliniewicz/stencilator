@@ -365,13 +365,15 @@ fn plates_match_trimesh_and_lib3mf() {
     use stencilator_core::artwork::{ArtworkSettings, Size, label_drawing, label_picture};
     use stencilator_core::drawing::{parse_svg, text_drawing};
     use stencilator_core::mesh::inspect;
-    use stencilator_core::plate::{PlateSettings, build_plates, check_plate};
+    use stencilator_core::plate::{CoatOrder, FinishSettings, PlateSettings, build_plates, check_plate};
     use stencilator_core::source::decode;
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |path: &str| std::fs::read(root.join(path)).unwrap();
     let font = read("fonts/NotoSans-Bold.ttf");
     let cases: Vec<PlateCase> = fixture("plates.json");
+    let referenced =
+        PlateSettings { coat_order: CoatOrder::Darkest, finish: FinishSettings::BARE, ..PlateSettings::default() };
     let mut checked = 0;
     for case in &cases {
         let settings = ArtworkSettings {
@@ -391,7 +393,8 @@ fn plates_match_trimesh_and_lib3mf() {
         .unwrap();
         let skip: Vec<[u8; 3]> =
             case.skip.iter().map(|hex| [1, 3, 5].map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())).collect();
-        let plates = build_plates(&map, &PlateSettings::default(), &skip).unwrap();
+        // The references are darkest first with bare margins, as plates were made then.
+        let plates = build_plates(&map, &referenced, &skip).unwrap();
         let names: Vec<String> = plates.iter().map(stencilator_core::plate::Plate::file_name).collect();
         let expected_names: Vec<&str> = case.plates.iter().map(|p| p.file.as_str()).collect();
         assert_eq!(names, expected_names, "{}", case.name);
@@ -423,7 +426,7 @@ fn plates_match_trimesh_and_lib3mf() {
         }
         if case.name == "text" {
             // A, O and 8 have four counters.
-            assert_eq!(check_plate(&plates[0], &PlateSettings::default()).unwrap().islands.len(), 4);
+            assert_eq!(check_plate(&plates[0], &referenced).unwrap().islands.len(), 4);
         }
     }
     assert_eq!(checked, 13);
