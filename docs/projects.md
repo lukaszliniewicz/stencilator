@@ -4,7 +4,10 @@ A `.stencilator` file is UTF-8 JSON. It carries the artwork, settings of both
 modes and paint choices, so it can be reopened in the browser, command line
 or MCP. Choose **Download project** in the app or use `--save` on the command
 line. If you download an unchanged import, the app can keep the original file.
-Any settings it omits use the engine's defaults.
+Any settings it omits use the engine's defaults, except those added after the
+format it states: one older than format 9 opens darkest coat first and
+unmarked, and one older than format 10 keeps the original support placement and
+4 mm raised clearance, as the table and the sections below describe.
 
 `stencils.bed_mm` holds the usable bed width and depth applied to the project.
 The browser's printer profiles, project list and app preferences are kept
@@ -25,11 +28,11 @@ settings for any excluded printer profile. If your default printer is excluded,
 recreate its profile from your notes after restoring all the files, then set it
 as the default in **Printer profiles**.
 
-A minimal project that makes plain plates from typed text:
+A minimal project that makes plain plates from typed text, with the current defaults:
 
 ```json
 {
-  "stencilator": 1,
+  "stencilator": 10,
   "source": {
     "kind": "text",
     "text": "Hello",
