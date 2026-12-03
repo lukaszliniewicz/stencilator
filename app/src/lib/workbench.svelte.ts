@@ -48,7 +48,7 @@ import {
   normaliseDefaults,
   raisedDimensions,
   raisedDimensionsFit,
-  raisedOverrides,
+  resizedOverrides,
   sanitise,
   toProjectSettings,
   toggledStencil,
@@ -717,6 +717,9 @@ export class Workbench {
       this.supportProblem = text.supports.dimensionRange;
       return;
     }
+    const defaults = raisedDimensions(this.settings);
+    const saved =
+      support.edit === undefined ? undefined : this.settings.supportEdits[support.edit]?.raised;
     if (all) {
       const edits = $state.snapshot(this.settings.supportEdits).flatMap((edit) => {
         if (!edit.raised) return [edit];
@@ -724,10 +727,15 @@ export class Workbench {
         delete edit.raised;
         return [edit];
       });
-      this.#commitSupportEdits(edits, dimensions);
+      // A width left as drawn on a widened bridge is not one to give every bridge.
+      const width =
+        dimensions.width_mm === support.raised.width_mm
+          ? (saved?.width_mm ?? defaults.width_mm)
+          : dimensions.width_mm;
+      this.#commitSupportEdits(edits, { ...dimensions, width_mm: width });
       return;
     }
-    const local = raisedOverrides(dimensions, raisedDimensions(this.settings));
+    const local = resizedOverrides(dimensions, support.raised.width_mm, saved, defaults);
     await this.#startSupportCheck(plate, support, support.ends, local);
   };
 

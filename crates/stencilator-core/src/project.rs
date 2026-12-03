@@ -42,7 +42,7 @@ use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = COAT_FORMAT;
+pub const FORMAT: u32 = SPREAD_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -54,6 +54,9 @@ const BED_SIZING_FORMAT: u32 = 6;
 const SMOOTH_JOINS_FORMAT: u32 = 7;
 const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 const COAT_FORMAT: u32 = 9;
+const SPREAD_FORMAT: u32 = 10;
+/// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
+const EARLIER_CLEARANCE_MM: f64 = 4.0;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -384,6 +387,10 @@ pub struct Freeform {
     /// saved before format 9 says nothing, when it is darkest first, as it was made.
     #[serde(skip_serializing_if = "is_lightest")]
     pub coat_order: CoatOrder,
+    /// Spread placement of suggested supports: on unless a project saved before format 10
+    /// says nothing, when it keeps the original placement.
+    #[serde(skip_serializing_if = "is_true")]
+    pub spread_supports: bool,
     /// Optional chamfer, overlap, marks and paint matches.
     #[serde(skip_serializing_if = "FinishSettings::is_plain")]
     pub finish: FinishSettings,
@@ -409,6 +416,7 @@ impl Default for Freeform {
             support_edits: plates.support_edits,
             paint_order: Vec::new(),
             coat_order: plates.coat_order,
+            spread_supports: plates.spread_supports,
             finish: plates.finish,
         }
     }
@@ -417,6 +425,11 @@ impl Default for Freeform {
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde passes fields by reference")]
 fn is_lightest(order: &CoatOrder) -> bool {
     *order == CoatOrder::Lightest
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde passes fields by reference")]
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// How large free-form artwork is made, as the file names it: `"natural"`,
@@ -659,6 +672,7 @@ impl Project {
             support_edits: f.support_edits.clone(),
             paint_order: f.paint_order.iter().map(|colour| colour.0).collect(),
             coat_order: f.coat_order,
+            spread_supports: f.spread_supports,
             finish: f.finish,
         }
     }
@@ -678,6 +692,7 @@ impl Project {
         self.freeform.support_edits.clone_from(&settings.support_edits);
         self.freeform.paint_order = settings.paint_order.iter().copied().map(Colour).collect();
         self.freeform.coat_order = settings.coat_order;
+        self.freeform.spread_supports = settings.spread_supports;
         self.freeform.finish = settings.finish;
     }
 
@@ -828,7 +843,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.coat_order == CoatOrder::Lightest || freeform.finish.mark == Mark::Coat {
+        if freeform.spread_supports {
+            (SPREAD_FORMAT, "spread supports")
+        } else if freeform.coat_order == CoatOrder::Lightest || freeform.finish.mark == Mark::Coat {
             (COAT_FORMAT, "lightest-first coats or coat marks")
         } else if freeform.registration_rim_mm.is_some() || freeform.registration_extra_height_mm.is_some() {
             (FRAME_DIMENSIONS_FORMAT, "adjustable registration frame dimensions")
@@ -896,7 +913,26 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, Error> {
     let given = Given::of(&value);
     let (order_given, mark_given) =
         (value.pointer("/freeform/coat_order").is_some(), value.pointer("/freeform/finish/mark").is_some());
+    let spread_given = value.pointer("/freeform/spread_supports").is_some();
+    let clearance_given =
+        ["/freeform/raised_connectors/clearance_mm", "/freeform/inactive_raised_connectors/clearance_mm"]
+            .map(|pointer| value.pointer(pointer).is_some());
     let mut project: Project = serde_json::from_value(value).map_err(damaged)?;
+    if project.stencilator < SPREAD_FORMAT {
+        if !spread_given {
+            // Made before spread supports: its suggestions, and the edits made to them, stay put.
+            project.freeform.spread_supports = false;
+        }
+        // Made when raised connectors stood 4 mm clear unless told otherwise.
+        let raised = [&mut project.freeform.raised_connectors, &mut project.freeform.inactive_raised_connectors];
+        for (settings, given) in raised.into_iter().zip(clearance_given) {
+            if let Some(settings) = settings.as_mut()
+                && !given
+            {
+                settings.clearance_mm = EARLIER_CLEARANCE_MM;
+            }
+        }
+    }
     if project.stencilator < COAT_FORMAT {
         // Made before lightest-first coats and coat marks: what it leaves out stays as it was.
         if !order_given {
@@ -971,9 +1007,14 @@ mod tests {
         assert_eq!(project.mode, Mode::Freeform);
         assert_eq!(project.chart_settings(), ChartSettings::default());
         assert_eq!(project.artwork_settings(), ArtworkSettings { size: Size::Natural, ..ArtworkSettings::default() });
-        // Made before format 9, it keeps darkest-first coats and a bare margin.
-        let made_before_coats =
-            PlateSettings { coat_order: CoatOrder::Darkest, finish: FinishSettings::BARE, ..PlateSettings::default() };
+        // Made before format 9, it keeps darkest-first coats, a bare margin and the
+        // original support placement.
+        let made_before_coats = PlateSettings {
+            coat_order: CoatOrder::Darkest,
+            finish: FinishSettings::BARE,
+            spread_supports: false,
+            ..PlateSettings::default()
+        };
         assert_eq!(project.plate_settings(), made_before_coats);
         assert_eq!(project.tiles.grid_colour, Colour([0, 0, 0]));
         assert!(project.merges().is_empty() && project.skipped().is_empty() && !project.stencils.stencil_canvas_colour);
@@ -984,15 +1025,20 @@ mod tests {
         let saved = project.to_json();
         assert_eq!(read_project(&saved).unwrap().stencilator, 1);
         assert_eq!(read_project(&saved).unwrap().plate_settings(), made_before_coats);
-        // From format 9 on, what a project leaves out is lightest first, with coat marks.
-        let current = read_project(
-            br##"{"stencilator": 9, "source": {"kind": "text", "text": "Hi", "font_mm": 20, "colour": "#000000"}}"##,
-        )
-        .unwrap();
-        assert_eq!(current.plate_settings(), PlateSettings::default());
-        assert_eq!(current.plate_settings().coat_order, CoatOrder::Lightest);
-        assert_eq!(current.plate_settings().finish.mark, Mark::Coat);
-        assert_eq!(read_project(&Project::new(text_source()).to_json()).unwrap().stencilator, 9);
+        // From format 9 on, what a project leaves out is lightest first, with coat marks,
+        // and from format 10 its supports are spread.
+        let short = |format: u32| {
+            let text = format!(
+                r##"{{"stencilator": {format}, "source": {{"kind": "text", "text": "Hi", "font_mm": 20, "colour": "#000000"}}}}"##
+            );
+            read_project(text.as_bytes()).unwrap().plate_settings()
+        };
+        assert_eq!(short(9), PlateSettings { spread_supports: false, ..PlateSettings::default() });
+        assert_eq!(short(10), PlateSettings::default());
+        assert_eq!(short(10).coat_order, CoatOrder::Lightest);
+        assert_eq!(short(10).finish.mark, Mark::Coat);
+        assert!(short(10).spread_supports);
+        assert_eq!(read_project(&Project::new(text_source()).to_json()).unwrap().stencilator, 10);
         // The canvas colour gets no stencil unless asked for.
         assert_eq!(project.stencil_skip(), [[255, 255, 255]]);
         let mut cut = project.clone();
@@ -1047,8 +1093,8 @@ mod tests {
         assert!(text.contains(r#""data": "AQID/v8=""#), "{text}");
         assert!(text.contains(r#""within_mm": ["#), "{text}");
         assert!(text.contains(r#""mode": "greyscale""#), "{text}");
-        // Lightest-first coats and coat marks are the defaults, which need format 9.
-        assert_eq!(read_project(&file).unwrap(), Project { stencilator: 9, ..project });
+        // Spread supports are the default, which needs format 10.
+        assert_eq!(read_project(&file).unwrap(), Project { stencilator: 10, ..project });
     }
 
     #[test]
@@ -1137,8 +1183,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 10}"#),
-            "This project was saved by a newer version of Stencilator (format 10); this one opens up to format 9. \
+            message(r#"{"stencilator": 11}"#),
+            "This project was saved by a newer version of Stencilator (format 11); this one opens up to format 10. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1167,8 +1213,12 @@ mod tests {
 
         let mut project = Project::new(text_source());
         // As made before format 9: the formats before it describe these.
-        let mut settings =
-            PlateSettings { coat_order: CoatOrder::Darkest, finish: FinishSettings::BARE, ..project.plate_settings() };
+        let mut settings = PlateSettings {
+            coat_order: CoatOrder::Darkest,
+            finish: FinishSettings::BARE,
+            spread_supports: false,
+            ..project.plate_settings()
+        };
         for (format, change) in [(1, None), (2, Some(1.2))] {
             settings.bridge_width_mm = change;
             project.set_plate_settings(&settings);
@@ -1251,6 +1301,18 @@ mod tests {
                 assert_eq!(older.unwrap().freeform.coat_order, CoatOrder::Darkest);
             }
         }
+
+        // Spread supports need format 10; labelled older, they are refused.
+        let mut spread = loaded;
+        spread.freeform.spread_supports = true;
+        let bytes = spread.to_json();
+        assert_eq!(read_project(&bytes).unwrap().stencilator, 10);
+        assert!(!String::from_utf8(bytes.clone()).unwrap().contains("spread_supports"));
+        let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        older["stencilator"] = 9.into();
+        older["freeform"]["spread_supports"] = true.into();
+        let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+        assert_eq!(refused, "A project with spread supports needs format 10.");
     }
 
     #[test]
@@ -1282,6 +1344,7 @@ mod tests {
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
         assert_eq!(raised.roof, crate::plate::RoofProfile::Teardrop);
         assert!(!raised.normal_roof && !raised.chamfer_feet && !raised.smooth_joins);
+        assert!((raised.clearance_mm - 4.0).abs() < 1e-9, "an older project keeps the clearance it was made with");
         assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 5);
 
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
@@ -1307,6 +1370,22 @@ mod tests {
                 .to_string()
                 .ends_with("needs format 7.")
         );
+    }
+
+    #[test]
+    fn raised_connectors_without_a_clearance_stand_as_clear_as_their_format_made_them() {
+        let project = |format: u32| {
+            let bytes = format!(
+                r##"{{"stencilator": {format},
+                    "source": {{"kind": "text", "text": "O", "font_mm": 30, "colour": "#000000"}},
+                    "freeform": {{"raised_connectors": {{"beam_mm": 1.0}},
+                                  "inactive_raised_connectors": {{"clearance_mm": 6.0}}}}}}"##
+            );
+            let opened = read_project(bytes.as_bytes()).unwrap().freeform;
+            (opened.raised_connectors.unwrap().clearance_mm, opened.inactive_raised_connectors.unwrap().clearance_mm)
+        };
+        assert_eq!(project(9), (4.0, 6.0));
+        assert_eq!(project(10), (5.0, 6.0));
     }
 
     #[test]
@@ -1358,6 +1437,7 @@ mod tests {
         project.stencils.bed_mm = [75.0, 55.25];
         project.freeform.coat_order = CoatOrder::Darkest;
         project.freeform.finish = FinishSettings::BARE;
+        project.freeform.spread_supports = false;
         let opened = read_project(&project.to_json()).unwrap();
         assert_eq!(opened.stencilator, 6);
         let drawing = parse_svg(svg, &[]).unwrap();
@@ -1428,6 +1508,7 @@ mod tests {
         let golden = String::from_utf8(FOX.to_vec()).unwrap();
         let stated = r#""min_opening_mm": 0.5,
     "coat_order": "darkest",
+    "spread_supports": false,
     "finish": {
       "chamfer_mm": 0.0,
       "overlap_mm": 0.0,

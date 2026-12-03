@@ -92,6 +92,10 @@ pub struct PlateSettings {
     pub raised_connectors: Option<RaisedSettings>,
     /// Manual changes to the suggested supports.
     pub support_edits: Vec<SupportEdit>,
+    /// Suggest supports spread round each island: a second support on another side,
+    /// between neighbouring islands or through a small island, and raised feet set back
+    /// from the openings. Off for the original placement, which older projects keep.
+    pub spread_supports: bool,
     /// Gap at each edge between the plate and the frame, or `None` for plain plates.
     pub registration_clearance_mm: Option<f64>,
     /// Width of the registration rim, or `None` for the original width.
@@ -117,6 +121,7 @@ impl Default for PlateSettings {
             bridge_width_mm: None,
             raised_connectors: None,
             support_edits: Vec::new(),
+            spread_supports: true,
             registration_clearance_mm: None,
             registration_rim_mm: None,
             registration_extra_height_mm: None,
@@ -499,6 +504,7 @@ impl Plate {
                 &settings.support_edits,
                 0,
                 um(settings.thickness_mm),
+                settings.spread_supports,
             );
             self.add_flat_bridges(outline)
         });
@@ -513,6 +519,7 @@ impl Plate {
                 &settings.support_edits,
                 um(settings.finish.chamfer_mm),
                 um(settings.thickness_mm),
+                settings.spread_supports,
             );
         }
         Ok(())
@@ -1036,6 +1043,62 @@ mod tests {
     }
 
     #[test]
+    fn spread_supports_hold_a_small_island_from_both_sides_with_feet_set_back() {
+        // A 9 mm opening, 10 mm in from the plate's edges, round a 3 mm island.
+        let art = map(90, 90, |x, y| !((30..60).contains(&x) && (30..60).contains(&y)));
+        let build = |settings: &PlateSettings| {
+            let plate = build_plates(&art, settings, &[PAPER]).unwrap().remove(0);
+            let (report, problems) = inspect_plate(&plate, settings).unwrap();
+            let supports = plate_drawing(&plate, &problems).supports;
+            let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
+            assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+            (report.raised_connectors.unwrap(), supports)
+        };
+        let raised = RaisedSettings::default();
+        let spread = PlateSettings { raised_connectors: Some(raised), ..plain() };
+
+        // The original placement holds it from one side, its foot 0.1 mm from the edge.
+        let (report, supports) = build(&PlateSettings { spread_supports: false, ..spread.clone() });
+        assert_eq!((report.count, report.single_support_islands.len()), (1, 1));
+        assert_eq!(supports[0].ends, [[8_700, 14_500], [14_300, 14_500]]);
+
+        // Spread, a second span carries on from the same pillar, centred on the island,
+        // and the feet on the rim stand 1 mm back from the opening.
+        let (report, supports) = build(&spread);
+        assert_eq!((report.count, report.single_support_islands.len()), (2, 0));
+        let ends: Vec<_> = supports.iter().map(|support| support.ends).collect();
+        assert_eq!(ends, [[[7_800, 14_500], [15_100, 14_500]], [[13_900, 14_500], [21_200, 14_500]]]);
+
+        // Sloped roofs can't share a pillar, so the one support left is widened instead.
+        let sloped = RaisedSettings { roof: RoofProfile::Triangular, ..raised };
+        let sloped = PlateSettings { raised_connectors: Some(sloped), ..spread };
+        let (report, supports) = build(&sloped);
+        assert_eq!((report.count, report.single_support_islands.len()), (1, 1));
+        assert_eq!(supports[0].raised.map(|raised| raised.width_mm), Some(2.0));
+        let suggested = [[7_800, 14_500], [15_100, 14_500]];
+        assert_eq!(supports[0].ends, suggested);
+
+        // It stays widened when only its clearance is changed, and keeps a width set by hand.
+        let edited = |raised: RaisedOverrides| PlateSettings {
+            support_edits: vec![SupportEdit {
+                paint: Colour(INK),
+                kind: SupportKind::Raised,
+                original: Some(suggested),
+                ends: Some(suggested),
+                raised: Some(raised),
+            }],
+            ..sloped.clone()
+        };
+        let higher = RaisedOverrides { clearance_mm: Some(6.0), ..RaisedOverrides::default() };
+        let (_, supports) = build(&edited(higher));
+        let drawn = supports[0].raised.unwrap();
+        assert_eq!((supports[0].issue, drawn.width_mm, drawn.clearance_mm), (None, 2.0, 6.0));
+        let narrow = RaisedOverrides { width_mm: Some(1.2), ..higher };
+        let (_, supports) = build(&edited(narrow));
+        assert_eq!(supports[0].raised.map(|raised| raised.width_mm), Some(1.2));
+    }
+
+    #[test]
     fn raised_supports_hold_the_ring_without_blocking_the_work_face() {
         let art = map(200, 120, ring);
         let plain = plain();
@@ -1056,10 +1119,11 @@ mod tests {
             RaisedReport { count: 2, single_support_islands: vec![], long_spans: 2 }
         );
         assert_eq!(report.islands, []);
-        assert_eq!(report.height_with_supports_mm, Some(5.0));
+        // 5 mm clearance and a 1 mm beam.
+        assert_eq!(report.height_with_supports_mm, Some(6.0));
         let mesh = inspect(&raised.mesh(settings.thickness_mm).unwrap());
         assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
-        assert_eq!(mesh.max_mm, [40.0, 32.0, 5.0]);
+        assert_eq!(mesh.max_mm, [40.0, 32.0, 6.0]);
 
         // Move one suggestion to a diagonal, remove the other, and leave the new
         // support as the only one on the island.
@@ -1126,13 +1190,13 @@ mod tests {
         let (report, problems) = inspect_plate(plate, &settings).unwrap();
         assert_eq!(report.unplaced_supports, 0);
         assert_eq!(report.raised_connectors.unwrap().long_spans, 1);
-        assert_eq!(report.height_with_supports_mm, Some(13.0));
+        assert_eq!(report.height_with_supports_mm, Some(14.0));
         let drawing = plate_drawing(plate, &problems);
         let manual = drawing.supports.iter().find(|support| support.edit == Some(0)).unwrap();
         assert!((manual.span_mm - 39.5).abs() < 0.001, "{manual:?}");
         let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
         assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
-        assert_eq!(mesh.max_mm[2], 13.0);
+        assert_eq!(mesh.max_mm[2], 14.0);
     }
 
     #[test]

@@ -1017,7 +1017,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 
   const design = await downloadProject(page);
   const buffer = await readFile(await design.path());
-  expect(buffer.toString('utf8')).toContain('"stencilator": 9');
+  expect(buffer.toString('utf8')).toContain('"stencilator": 10');
   expect(buffer.toString('utf8')).toContain('"support_edits": [');
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: 'Restored raised endpoints.stencilator',
@@ -1109,7 +1109,7 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.keyboard.press('Escape');
   const file = await downloadProject(page);
   const buffer = await readFile(await file.path());
-  expect(buffer.toString()).toContain('"stencilator": 9');
+  expect(buffer.toString()).toContain('"stencilator": 10');
   expect(buffer.toString()).toContain('"roof": "triangular"');
   expect(buffer.toString()).toContain('"normal_roof": true');
   expect(buffer.toString()).toContain('"chamfer_feet": true');
@@ -1205,6 +1205,64 @@ test('a format-6 raised bridge keeps its old mesh until smooth joins are enabled
   const changed = await print();
   expect(changed).not.toEqual(before);
   await open('Smooth copy', upgraded);
+  expect(await print()).toEqual(changed);
+  expect(problems).toEqual([]);
+});
+
+test('an older project keeps its bridge placement until spreading is ticked', async ({ page }) => {
+  const problems = watchForProblems(page);
+  const legacy = {
+    stencilator: 9,
+    mode: 'freeform',
+    source: { kind: 'text', text: 'O', font_mm: 30, colour: '#1d2f5c' },
+    freeform: { raised_connectors: { width_mm: 1.2, clearance_mm: 4 } }
+  };
+  const open = async (name: string, buffer: Buffer) => {
+    await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
+      name: `${name}.stencilator`,
+      mimeType: 'application/json',
+      buffer
+    });
+    await expect(projectTitle(page, name)).toBeVisible();
+    await saved(page);
+  };
+  const print = async () => {
+    await exportButton(page).click();
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save 3MF', exact: true }).click();
+    const bytes = await readFile(await (await file).path());
+    await backToWorkbench(page).click();
+    return bytes;
+  };
+
+  await page.goto('/');
+  await workspaceReady(page);
+  await open('Legacy placement', Buffer.from(JSON.stringify(legacy)));
+  const before = await print();
+  await openSection(settings(page), 'Bridges');
+  const spread = settings(page).getByRole('checkbox', { name: 'Spread bridges round each island' });
+  const note = settings(page).getByText('This project keeps the placement of earlier versions.', {
+    exact: false
+  });
+  await expect(spread).not.toBeChecked();
+  await expect(note).toBeVisible();
+  // Unchanged, it downloads as it came, and still opens placed as it was.
+  const copy = await readFile(await (await downloadProject(page)).path());
+  expect(JSON.parse(copy.toString())).toMatchObject(legacy);
+  expect(copy.toString()).not.toContain('spread_supports');
+  await open('Legacy copy', copy);
+  expect(await print()).toEqual(before);
+  await openSection(settings(page), 'Bridges');
+
+  await spread.check();
+  await expect(note).toBeHidden();
+  const upgraded = await readFile(await (await downloadProject(page)).path());
+  const project = JSON.parse(upgraded.toString()) as { stencilator: number; freeform: object };
+  expect(project.stencilator).toBe(10);
+  expect(project.freeform).not.toHaveProperty('spread_supports');
+  const changed = await print();
+  expect(changed).not.toEqual(before);
+  await open('Spread copy', upgraded);
   expect(await print()).toEqual(changed);
   expect(problems).toEqual([]);
 });

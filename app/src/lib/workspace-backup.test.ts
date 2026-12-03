@@ -892,7 +892,7 @@ describe('workspace backups', () => {
       marginMm: 10,
       minWebMm: 1.1,
       bridgeWidthMm: 1.2,
-      connectorClearanceMm: 4,
+      connectorClearanceMm: 5,
       thicknessMm: 1.2,
       bedWidthMm: 256,
       registrationClearanceMm: null,
@@ -932,7 +932,7 @@ describe('workspace backups', () => {
     );
     expect(tight.preferences.defaults).toMatchObject({
       thicknessMm: 1.2,
-      connectorClearanceMm: 4,
+      connectorClearanceMm: 5,
       chamferMm: 0
     });
   });

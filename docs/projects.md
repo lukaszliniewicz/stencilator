@@ -4,7 +4,10 @@ A `.stencilator` file is UTF-8 JSON. It carries the artwork, settings of both
 modes and paint choices, so it can be reopened in the browser, command line
 or MCP. Choose **Download project** in the app or use `--save` on the command
 line. If you download an unchanged import, the app can keep the original file.
-Any settings it omits use the engine's defaults.
+Any settings it omits use the engine's defaults, except those added after the
+format it states: one older than format 9 opens darkest coat first and
+unmarked, and one older than format 10 keeps the original support placement and
+4 mm raised clearance, as the table and the sections below describe.
 
 `stencils.bed_mm` holds the usable bed width and depth applied to the project.
 The browser's printer profiles, project list and app preferences are kept
@@ -25,11 +28,11 @@ settings for any excluded printer profile. If your default printer is excluded,
 recreate its profile from your notes after restoring all the files, then set it
 as the default in **Printer profiles**.
 
-A minimal project that makes plain plates from typed text:
+A minimal project that makes plain plates from typed text, with the current defaults:
 
 ```json
 {
-  "stencilator": 1,
+  "stencilator": 10,
   "source": {
     "kind": "text",
     "text": "Hello",
@@ -69,7 +72,10 @@ before format 9 that leaves `coat_order` out keeps darkest first, as it was made
 and one that leaves out `finish.mark` keeps a plain margin. `finish.mark` is
 `"coat"` (the default: the coat number large, then `P` and the plate number, then
 the RAL code when `match_ral` is on, as room allows), `"number"`, `"ral"` or
-`"none"`. Manual support edits are
+`"none"`. `freeform.spread_supports`, on unless set to `false`, spreads the
+suggested supports round each island and sets raised feet back from the openings.
+A project saved before format 10 that leaves it out keeps the original placement,
+so its plates and the support edits saved with it stay as they were. Manual support edits are
 stored in `freeform.support_edits`: each names a `paint`, a `kind` (`"flat"` or
 `"raised"`) and the `original` and/or new `ends` of a support. Each pair of ends
 is `[[x1, y1], [x2, y2]]` in integer micrometres from the plate's bottom-left
@@ -88,10 +94,12 @@ carries the sloped roof all the way to the outside of each pillar without a flat
 ledge. New raised connectors enable it; older projects keep their saved joins
 until you opt in. In the CLI, pass `--smooth-joins` to opt in or
 `--smooth-joins=false` to switch back. A foot that lacks room for the full bevel
-keeps its plain square base.
+keeps its plain square base. `clearance_mm` defaults to 5; a project saved before
+format 10 that leaves it out keeps the 4 mm it was made with.
 A placed raised support edit can also include a `raised` object with any of
 `width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
-project's raised connector settings. The CLI sets the project roof with
+project's raised connector settings, and a support whose `width_mm` is left out
+may be widened when it is all that holds an island. The CLI sets the project roof with
 `--connector-roof`.
 
 | Format | When it is needed                                                                               |
@@ -105,6 +113,7 @@ project's raised connector settings. The CLI sets the project roof with
 | 7      | Continuous foot bevels and flush sloped-roof shoulders                                             |
 | 8      | Custom registration frame rim width or height                                                   |
 | 9      | Lightest-first coats or coat marks, the defaults for new projects                               |
+| 10     | Spread supports, the default for new projects                                                   |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

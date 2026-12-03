@@ -10,7 +10,7 @@ use stencilator_core::colour::Rgb;
 use stencilator_core::drawing::{parse_svg, text_drawing};
 use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
-    CoatOrder, Mark, Plate, PlateProblems, PlateReport, RaisedSettings, RoofProfile, Spot, SupportEdit, SupportKind,
+    CoatOrder, Mark, Plate, PlateProblems, PlateReport, PlateSettings, RaisedSettings, RoofProfile, Spot, SupportKind,
     build_plates, inspect_plate, plate_files, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
@@ -108,7 +108,7 @@ pub(crate) struct FreeformArgs {
         long, value_name = "MM", num_args = 0..=1, require_equals = true, help_heading = "Plates"
     )]
     raised_connectors: Option<Option<f64>>,
-    /// Minimum height beneath a raised beam, from the work face [default: 4]
+    /// Minimum height beneath a raised beam, from the work face [default: 5]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     connector_clearance: Option<f64>,
     /// Thickness of a raised beam [default: 1]
@@ -123,6 +123,11 @@ pub(crate) struct FreeformArgs {
     /// Warn about free spans longer than this [default: 40]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     warn_span: Option<f64>,
+    /// Spread suggested supports round each island and set raised feet back from the
+    /// openings. Projects saved by earlier versions keep their original placement until
+    /// given this; pass =false to go back to it.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Plates")]
+    spread_supports: Option<bool>,
     /// Key the plates to one registration frame (0.3 mm clearance at each edge).
     /// Pass =MM to set the clearance, or =0 for plain plates.
     #[arg(
@@ -302,6 +307,9 @@ impl FreeformArgs {
                 raised.width_mm = width.unwrap_or(raised.width_mm);
                 f.raised_connectors = Some(raised);
             }
+        }
+        if let Some(spread) = self.spread_supports {
+            f.spread_supports = spread;
         }
         let dimensions = [self.connector_clearance, self.beam_thickness, self.warn_span];
         if dimensions.iter().any(Option::is_some) || self.connector_roof.is_some() || self.smooth_joins.is_some() {
@@ -511,8 +519,10 @@ fn spots_summary(spots: &[Spot]) -> Value {
 }
 
 /// A plate's bridges, numbered from 1 as the web app numbers them, with where each came
-/// from. `edits` are the project's saved support edits.
-pub(crate) fn bridges_json(plate: &Plate, edits: &[SupportEdit]) -> Value {
+/// from. A raised bridge lists its dimensions when they are its own: set by an edit, or
+/// widened as the only support of an island.
+pub(crate) fn bridges_json(plate: &Plate, settings: &PlateSettings) -> Value {
+    let edits = &settings.support_edits;
     let bridges: Vec<Value> = plate
         .support_drawings()
         .iter()
@@ -530,7 +540,8 @@ pub(crate) fn bridges_json(plate: &Plate, edits: &[SupportEdit]) -> Value {
                 None => entry["span_mm"] = json!((bridge.span_mm * 100.0).round() / 100.0),
                 Some(issue) => entry["issue"] = json!(issue.code()),
             }
-            if let (Some(_), Some(raised)) = (edit.and_then(|edit| edit.raised), bridge.raised) {
+            let own = edit.and_then(|edit| edit.raised).is_some() || bridge.raised != settings.raised_connectors;
+            if let (true, Some(raised)) = (own, bridge.raised) {
                 entry["raised"] = json!({
                     "width_mm": raised.width_mm,
                     "clearance_mm": raised.clearance_mm,
@@ -783,7 +794,7 @@ impl Report<'_> {
         let entries = plates.as_array_mut().into_iter().flatten();
         for ((entry, plate), report) in entries.zip(self.plates).zip(self.reports) {
             if supported {
-                entry["bridges"] = bridges_json(plate, &settings.support_edits);
+                entry["bridges"] = bridges_json(plate, &settings);
             }
             if detail == Detail::Summary {
                 if let Some(entry) = entry.as_object_mut() {

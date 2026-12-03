@@ -585,6 +585,9 @@ export const text = {
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
     note: 'Flat bridges leave unpainted lines. Raised bridges leave the work face open but can still cast a spray shadow.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
+    spread: 'Spread bridges round each island',
+    legacySpreadNote:
+      'This project keeps the placement of earlier versions. Spreading moves the suggested bridges, so edits made to them may need redoing.',
     chamferFeet: 'Chamfer feet where they fit',
     chamferFeetNote:
       'Widens each foot at the plate surface. A foot stays plain if there isn’t room.',

@@ -49,6 +49,8 @@ export interface Settings {
   normalRoof: boolean;
   chamferFeet: boolean;
   smoothJoins: boolean;
+  /** Spread suggested bridges round each island; off keeps an older project's placement. */
+  spreadSupports: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   registrationRimMm: number;
@@ -95,13 +97,14 @@ const DEFAULTS: Readonly<Settings> = {
   supportKind: 'none',
   bridgeWidthMm: 1.2,
   connectorWidthMm: 1.2,
-  connectorClearanceMm: 4,
+  connectorClearanceMm: 5,
   beamMm: 1,
   warnSpanMm: 40,
   connectorRoof: 'flat',
   normalRoof: true,
   chamferFeet: true,
   smoothJoins: true,
+  spreadSupports: true,
   supportEdits: [],
   registrationClearanceMm: null,
   registrationRimMm: 5,
@@ -205,6 +208,7 @@ export function sanitise(value: unknown): Settings {
     normalRoof: stored.normalRoof !== false,
     chamferFeet: stored.chamferFeet !== false,
     smoothJoins: stored.smoothJoins !== false,
+    spreadSupports: stored.spreadSupports !== false,
     supportEdits: [],
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
@@ -394,7 +398,7 @@ export function raisedDimensions(s: Settings): RaisedDimensions {
   };
 }
 
-export function raisedOverrides(
+function raisedOverrides(
   value: RaisedDimensions,
   defaults: RaisedDimensions
 ): RaisedOverrides | undefined {
@@ -406,6 +410,29 @@ export function raisedOverrides(
     ...(value.beam_mm !== defaults.beam_mm ? { beam_mm: entered(value.beam_mm) } : {}),
     ...(value.roof !== defaults.roof ? { roof: value.roof } : {})
   };
+  return Object.keys(overrides).length ? overrides : undefined;
+}
+
+/**
+ * What to save for a bridge drawn `drawnWidthMm` wide, with `saved` as its saved dimensions,
+ * when it is given `value`. A width left as drawn keeps what the bridge had, so one widened
+ * as an island's only support goes on following the project, while a widened bridge given
+ * the project's width keeps that width. The engine follows the same rule.
+ */
+export function resizedOverrides(
+  value: RaisedDimensions,
+  drawnWidthMm: number,
+  saved: RaisedOverrides | undefined,
+  defaults: RaisedDimensions
+): RaisedOverrides | undefined {
+  const overrides: RaisedOverrides = { ...raisedOverrides(value, defaults) };
+  const own = saved?.width_mm;
+  if (value.width_mm === drawnWidthMm) {
+    delete overrides.width_mm;
+    if (own !== undefined) overrides.width_mm = own;
+  } else if (drawnWidthMm !== (own ?? defaults.width_mm) && value.width_mm === defaults.width_mm) {
+    overrides.width_mm = value.width_mm;
+  }
   return Object.keys(overrides).length ? overrides : undefined;
 }
 
@@ -502,6 +529,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
+      ...(s.spreadSupports ? {} : { spread_supports: false }),
       ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== DEFAULTS.mark || s.matchRal
         ? {
             finish: {
@@ -557,6 +585,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
+    spreadSupports: f.spread_supports ?? DEFAULTS.spreadSupports,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
