@@ -93,6 +93,8 @@ const TYPES: Record<ChartFormat, string> = {
 
 interface Edit {
   settings: Settings;
+  /** The person picked the sizing in Tile sizing, so it stays when the picture is replaced. */
+  sizingPicked: boolean;
   typed: TypedText | undefined;
   fonts: FontSelection;
   profileId: string | null;
@@ -123,7 +125,6 @@ interface SavedHistory {
   record: Omit<SavedProject, 'file'>;
   history: History<Edit>;
   edit: Edit;
-  pickedSizing: Settings['sizing'] | undefined;
 }
 
 const message = (error: unknown): string =>
@@ -134,6 +135,7 @@ const sameEnds = (a: Ends | undefined, b: Ends | undefined): boolean =>
 
 const sameEdit = (a: Edit, b: Edit): boolean =>
   equalSettings(a.settings, b.settings) &&
+  a.sizingPicked === b.sizingPicked &&
   a.typed === b.typed &&
   a.fonts === b.fonts &&
   a.profileId === b.profileId;
@@ -169,8 +171,7 @@ export class Workbench {
   #buildSerial = 0;
   #nextFontRevision = 0;
   #follow: string | undefined;
-  /** The sizing last picked in Tile sizing; it stays when the picture is replaced. */
-  #pickedSizing: Settings['sizing'] | undefined;
+  #sizingPicked = false;
   #rememberedColour = $state<string | null>(null);
   #buildProblem = $state('');
   #actionProblem = $state('');
@@ -412,6 +413,7 @@ export class Workbench {
   #snapshot(): Edit {
     return {
       settings: $state.snapshot(this.settings),
+      sizingPicked: this.#sizingPicked,
       typed: this.typed,
       fonts: this.fonts,
       profileId: this.profileId
@@ -442,7 +444,8 @@ export class Workbench {
   };
 
   pickSizing = (sizing: Settings['sizing']): void => {
-    this.#pickedSizing = sizing;
+    if (sizing === this.settings.sizing) return;
+    this.#sizingPicked = true;
     this.change('sizing', sizing);
   };
 
@@ -908,8 +911,7 @@ export class Workbench {
         ...(origin ? { origin } : {})
       },
       history: this.#history.copy(),
-      edit: this.#snapshot(),
-      pickedSizing: this.#pickedSizing
+      edit: this.#snapshot()
     });
     // History is only for this session; cap how many inactive artwork/font sets it can hold.
     if (this.#histories.size > 12) {
@@ -1039,7 +1041,7 @@ export class Workbench {
           else if (source.kind === 'svg') this.settings.projectMode = 'freeform';
         } else if (
           previous &&
-          this.settings.sizing !== this.#pickedSizing &&
+          !this.#sizingPicked &&
           guessSizing(previous, this.settings) !== guessSizing(info, this.settings)
         ) {
           // Pixel art replaced by a photo, or the other way round, gets the sizing of its
@@ -1059,7 +1061,7 @@ export class Workbench {
       this.artworkVersion++;
       this.editVersion++;
       if (cached) this.settings = { ...cached.edit.settings };
-      if (!replace) this.#pickedSizing = cached?.pickedSizing;
+      if (!replace) this.#sizingPicked = cached?.edit.sizingPicked ?? false;
       if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (source.kind === 'picture' && this.settings.sizeMode === 'natural')
         this.settings.sizeMode = 'width';
@@ -1104,6 +1106,7 @@ export class Workbench {
     if (edit) {
       this.#changing();
       this.settings = { ...edit.settings };
+      this.#sizingPicked = edit.sizingPicked;
       if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (this.settings.projectMode === 'tiles' && this.view === 'result') this.view = 'chart';
       this.typed = edit.typed;

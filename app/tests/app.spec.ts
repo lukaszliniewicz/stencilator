@@ -2177,6 +2177,21 @@ test('a replacement picture of another kind gets its own sizing unless the sizin
   await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('a sizing that undo brings back is still the one the person picked', async ({ page }) => {
+  await page.goto('/');
+  await openFittedPicture(page);
+  await openSection(settings(page), 'Tile sizing');
+  const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
+  await sizingButton(page, 'Per pixel').click();
+  // Each pick is a step of its own.
+  await expect(undo).toBeEnabled();
+  await sizingButton(page, 'Resample').click();
+  await undo.click();
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+  await replacePicture(page, '../../fixtures/reference/plates-photo.png');
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a replacement picture of the same kind keeps the sizing of its preset', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Tile grid', exact: true }).click();
