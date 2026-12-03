@@ -1,7 +1,7 @@
 // Runs the browser build under Node and the command line on the same work, and checks
 // that every file they write is identical, byte for byte: tile charts and stencils for
-// the reference charts, pixel art with merged and skipped paints, and a photo with a
-// 64-bit seed; free-form plates, 3MF files, reports and projects for SVG, text and pictures.
+// the reference charts, pixel art with merged and skipped paints, pixel art resampled to
+// an odd size as a JPEG, and a photo with a 64-bit seed; free-form plates, 3MF files, reports and projects for SVG, text and pictures.
 // Usage: node parity.mjs <wasm-pkg-dir> <stencilator-binary> <repo-root>
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -41,6 +41,14 @@ const cases = [
     image: join(root, "fixtures/pixel-art/fox.png"),
     settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
     bed: [73.12, 116.34],
+    merges: [],
+    skip: [[255, 255, 255]],
+  },
+  {
+    name: "fox resampled as a JPEG",
+    image: join(root, "fixtures/pixel-art/fox-resampled.jpg"),
+    settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
+    bed: [256, 256],
     merges: [],
     skip: [[255, 255, 255]],
   },

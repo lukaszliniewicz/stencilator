@@ -17,6 +17,8 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    picture, or choose **Type text**.
 2. **Set the size and pick your paints.** For pixel art, **Fit to bed** keeps
    the original grid and adjusts the tile size to fit it, grid lines included.
+   Pixel art that was enlarged, even at an odd size, as a JPEG or with a crop
+   or thin border, keeps the grid it was drawn on.
    Choose **Per pixel** to set the tile size yourself or **Resample** to fit a
    new grid to a canvas. In Free-form, set the artwork size or fit it to the
    bed, leaving room for the margins and keyed frame. Untick paints that need
@@ -92,9 +94,11 @@ All sizes are in millimetres. Use `--pixels` instead of `--canvas` for
 one tile per pixel, or `--fit-to-bed --bed 220x220` without `--tile` to
 fit the original grid to a bed. An SVG drawn as pixel art works too, with
 one tile per square under `--pixels` or `--fit-to-bed`; see
-[pixel art in SVG](docs/svg-paints.md#pixel-art).
-Use `--merge` to combine paints and `--skip` to leave one out. Give
-`--stencils` a folder name to get individual STL files.
+[pixel art in SVG](docs/svg-paints.md#pixel-art). Without any of the three,
+artwork is sized as the web app sizes it: pixel art gets a tile per pixel,
+fitted to the bed, and a photo fills the canvas. Use `--merge` to combine
+paints and `--skip` to leave one out. Give `--stencils` a folder name to get
+individual STL files.
 
 Make a set with a keyed frame from an SVG drawing:
 

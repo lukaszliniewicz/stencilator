@@ -7,6 +7,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const IMAGE = fileURLToPath(new URL('../../fixtures/reference/chart-0.png', import.meta.url));
 const FOX = fileURLToPath(new URL('../../fixtures/pixel-art/fox.png', import.meta.url));
+const RESAMPLED_FOX = fileURLToPath(
+  new URL('../../fixtures/pixel-art/fox-resampled.jpg', import.meta.url)
+);
 const FOX_SVG = fileURLToPath(new URL('../../fixtures/pixel-art/fox.svg', import.meta.url));
 const BADGE_SVG = fileURLToPath(new URL('../../fixtures/svg/badge.svg', import.meta.url));
 const ROUND_SVG =
@@ -197,6 +200,36 @@ test('Fit to bed keeps the fox grid and paints after a printer change', async ({
   await showBedTop(page);
   await expect(
     bench(page).getByRole('region', { name: 'Print-bed fit' }).getByText('Fits as drawn')
+  ).toBeVisible();
+});
+
+test('Fit to bed warns when a small bed leaves tiles too small to paint through', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
+  const warning = settings(page).getByText(/^Tiles under 2 mm are hard to paint through\./);
+  await expect(warning).toBeHidden();
+  // 22 pixels on a 50 mm bed make tiles of about 1.4 mm.
+  await changeBed(page, '50', '50');
+  await expect(warning).toContainText('try Resample with tiles of 2 mm or more.');
+  await settings(page).getByRole('button', { name: 'Resample', exact: true }).click();
+  await expect(warning).toBeHidden();
+});
+
+test('pixel art resampled to an odd size as a JPEG keeps its own grid', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Pixel art', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose artwork…' }).click();
+  await (await chooser).setFiles(RESAMPLED_FOX);
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await expect(page.getByText('22 × 22 tiles · 484 in all · 4 paints')).toBeVisible();
+  await choosePerPixel(page);
+  await expect(
+    settings(page).getByText('The picture reads as 22 × 22 pixels', { exact: false })
   ).toBeVisible();
 });
 
@@ -2108,6 +2141,68 @@ test('replacing a raster picture keeps settings-only undo', async ({ page }) => 
   await expect(tile).toHaveValue('5');
   await openSection(artwork(page), 'Picture');
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
+});
+
+const sizingButton = (page: Page, name: string) =>
+  settings(page).getByRole('button', { name, exact: true });
+
+async function replacePicture(page: Page, file: string): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await openSection(artwork(page), 'Picture');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await (await chooser).setFiles(fileURLToPath(new URL(file, import.meta.url)));
+  await openSection(artwork(page), 'Picture');
+  await expect(page.getByText(file.split('/').at(-1) ?? '', { exact: true })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
+}
+
+test('a replacement picture of another kind gets its own sizing unless the sizing was picked', async ({
+  page
+}) => {
+  await page.goto('/');
+  await openFittedPicture(page);
+  await openSection(settings(page), 'Tile sizing');
+  await expect(sizingButton(page, 'Fit to bed')).toHaveAttribute('aria-pressed', 'true');
+  // A pick that is undone is not a choice any more.
+  await sizingButton(page, 'Per pixel').click();
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(sizingButton(page, 'Fit to bed')).toHaveAttribute('aria-pressed', 'true');
+  // 240 by 160 pixels would make tiles of under a millimetre on the bed: a photo.
+  await replacePicture(page, '../../fixtures/reference/plates-photo.png');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
+  // A sizing the person picks stays with the next picture.
+  await sizingButton(page, 'Per pixel').click();
+  await replacePicture(page, '../../fixtures/pixel-art/fox.png');
+  await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a sizing that undo brings back is still the one the person picked', async ({ page }) => {
+  await page.goto('/');
+  await openFittedPicture(page);
+  await openSection(settings(page), 'Tile sizing');
+  const undo = page.getByRole('button', { name: 'Undo (Ctrl+Z)' });
+  await sizingButton(page, 'Per pixel').click();
+  // Each pick is a step of its own.
+  await expect(undo).toBeEnabled();
+  await sizingButton(page, 'Resample').click();
+  await undo.click();
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+  await replacePicture(page, '../../fixtures/reference/plates-photo.png');
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a replacement picture of the same kind keeps the sizing of its preset', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Tile grid', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose artwork…' }).click();
+  await (await chooser).setFiles(IMAGE);
+  await openSection(settings(page), 'Tile sizing');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
+  // Both pictures are pixel art, so the sizing the preset gave stays.
+  await replacePicture(page, '../../fixtures/pixel-art/fox.png');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a picture can switch modes and be saved with an unfinished setting in the other mode', async ({

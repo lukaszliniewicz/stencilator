@@ -32,10 +32,11 @@ use crate::chart::{ChartSettings, Sizing};
 use crate::colour::Rgb;
 use crate::drawing::parse_svg;
 use crate::geometry::{UM_PER_MM, um};
+use crate::grid::{PixelGrid, read_grid};
 use crate::plate::{FRAME_CLEARANCE_MM, FinishSettings, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
 use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
-use crate::source::{Image, decode, pixel_grid};
+use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
@@ -105,14 +106,14 @@ fn format() -> u32 {
 
 /// What tile mode lays its grid over, from [`Project::tile_picture`]. Build its chart with
 /// [`crate::chart::build_chart_on`] and `grid`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TilePicture {
     /// The picture, or a drawing's pixel art at one pixel per square.
     pub image: Image,
-    /// The columns and rows of one tile per pixel: a picture's own pixels, counting pixel
-    /// art scaled up by a whole factor at the size it was drawn (see [`pixel_grid`]), or a
-    /// drawing's squares exactly as drawn.
-    pub grid: (u32, u32),
+    /// The cells one tile per pixel lays tiles on: a picture's own pixels, counting pixel
+    /// art that was enlarged at the size it was drawn (see [`read_grid`]), or a drawing's
+    /// squares exactly as drawn.
+    pub grid: PixelGrid,
 }
 
 /// Which kind of stencils a project makes.
@@ -526,11 +527,11 @@ impl Project {
         match &self.source {
             Source::Picture { data, .. } => {
                 let image = decode(data)?;
-                Ok(TilePicture { grid: pixel_grid(&image), image })
+                Ok(TilePicture { grid: read_grid(&image), image })
             }
             Source::Svg { data, .. } => {
                 let image = parse_svg(data, fonts)?.pixel_art()?;
-                Ok(TilePicture { grid: (image.width, image.height), image })
+                Ok(TilePicture { grid: PixelGrid::each_pixel(image.width, image.height), image })
             }
             Source::Text { .. } => {
                 Err(Error::Image("Tile mode takes pictures and pixel-art drawings, not typed text.".to_owned()))
@@ -1246,7 +1247,7 @@ mod tests {
         let settings = ChartSettings { sizing: Sizing::Pixels, ..ChartSettings::default() };
         let chart = |source| {
             let picture = Project::new(source).tile_picture(&fonts).unwrap();
-            build_chart_on(&picture.image, picture.grid, &settings).unwrap()
+            build_chart_on(&picture.image, &picture.grid, &settings).unwrap()
         };
         let drawn = chart(Source::Svg { name: "fox.svg".to_owned(), data: svg });
         assert_eq!((drawn.layout.tiles_x, drawn.layout.tiles_y), (22, 22));

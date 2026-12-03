@@ -93,6 +93,8 @@ const TYPES: Record<ChartFormat, string> = {
 
 interface Edit {
   settings: Settings;
+  /** The person picked the sizing in Tile sizing, so it stays when the picture is replaced. */
+  sizingPicked: boolean;
   typed: TypedText | undefined;
   fonts: FontSelection;
   profileId: string | null;
@@ -133,6 +135,7 @@ const sameEnds = (a: Ends | undefined, b: Ends | undefined): boolean =>
 
 const sameEdit = (a: Edit, b: Edit): boolean =>
   equalSettings(a.settings, b.settings) &&
+  a.sizingPicked === b.sizingPicked &&
   a.typed === b.typed &&
   a.fonts === b.fonts &&
   a.profileId === b.profileId;
@@ -168,6 +171,7 @@ export class Workbench {
   #buildSerial = 0;
   #nextFontRevision = 0;
   #follow: string | undefined;
+  #sizingPicked = false;
   #rememberedColour = $state<string | null>(null);
   #buildProblem = $state('');
   #actionProblem = $state('');
@@ -219,6 +223,7 @@ export class Workbench {
   canRedo = $state(false);
   version = $state('');
   minWebMm = $state(0.6);
+  minTileMm = $state(2);
 
   readonly isFreeform = $derived(this.settings.projectMode === 'freeform');
   /** The picture's pixels, or a pixel-art drawing's squares: what tile mode lays tiles on. */
@@ -284,6 +289,7 @@ export class Workbench {
       (about) => {
         this.version = about.version;
         this.minWebMm = about.minWebMm;
+        this.minTileMm = about.minTileMm;
       },
       (error: unknown) => {
         this.#actionProblem = message(error);
@@ -407,6 +413,7 @@ export class Workbench {
   #snapshot(): Edit {
     return {
       settings: $state.snapshot(this.settings),
+      sizingPicked: this.#sizingPicked,
       typed: this.typed,
       fonts: this.fonts,
       profileId: this.profileId
@@ -434,6 +441,12 @@ export class Workbench {
     this.#changing();
     this.settings[key] = value;
     if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
+  };
+
+  pickSizing = (sizing: Settings['sizing']): void => {
+    if (sizing === this.settings.sizing) return;
+    this.#sizingPicked = true;
+    this.change('sizing', sizing);
   };
 
   chooseMode = (mode: ProjectMode): void => {
@@ -960,6 +973,8 @@ export class Workbench {
       const { project, file, kind } = await load();
       const { source, pictureBytes, fonts } = project;
       const { resume, replace, preset } = options;
+      // What tile mode laid tiles on before a replacement, to see whether its kind changes.
+      const previous = replace ? this.source : undefined;
       const cached = resume && this.#takeHistory(resume);
       const view = resume?.record.view ?? (replace ? this.projectView : undefined);
       let keepHistory = false;
@@ -1021,9 +1036,17 @@ export class Workbench {
                 : 'bed'
               : chosen === 'tile'
                 ? 'canvas'
-                : guessSizing(info);
+                : guessSizing(info, this.settings);
           if (chosen) this.settings.projectMode = chosen === 'freeform' ? 'freeform' : 'tiles';
           else if (source.kind === 'svg') this.settings.projectMode = 'freeform';
+        } else if (
+          previous &&
+          !this.#sizingPicked &&
+          guessSizing(previous, this.settings) !== guessSizing(info, this.settings)
+        ) {
+          // Pixel art replaced by a photo, or the other way round, gets the sizing of its
+          // kind. A sizing picked in Tile sizing stays, and so does one for the same kind.
+          this.settings.sizing = guessSizing(info, this.settings);
         }
         if (source.kind === 'text') {
           this.settings.mode = 'colour';
@@ -1038,6 +1061,7 @@ export class Workbench {
       this.artworkVersion++;
       this.editVersion++;
       if (cached) this.settings = { ...cached.edit.settings };
+      if (!replace) this.#sizingPicked = cached?.edit.sizingPicked ?? false;
       if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (source.kind === 'picture' && this.settings.sizeMode === 'natural')
         this.settings.sizeMode = 'width';
@@ -1082,6 +1106,7 @@ export class Workbench {
     if (edit) {
       this.#changing();
       this.settings = { ...edit.settings };
+      this.#sizingPicked = edit.sizingPicked;
       if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (this.settings.projectMode === 'tiles' && this.view === 'result') this.view = 'chart';
       this.typed = edit.typed;

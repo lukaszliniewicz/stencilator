@@ -492,8 +492,13 @@
       {#if part.plate}
         <PlateIssues plate={part.plate} includeFit={false} />
         {#if part.plate.raised_connectors?.count}<p class="note">{text.supports.trial}</p>{/if}
-      {:else if !bench.isFreeform && bench.chart && bench.chart.lineMm < bench.minWebMm}
-        <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
+      {:else if !bench.isFreeform && bench.chart}
+        {#if bench.chart.lineMm < bench.minWebMm}
+          <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
+        {/if}
+        {#if bench.chart.tileMm < bench.minTileMm}
+          <p class="notice">{text.settings.smallTiles(bench.minTileMm)}</p>
+        {/if}
       {/if}
     </div>
   {:else if parts === null}

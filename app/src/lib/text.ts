@@ -111,6 +111,9 @@ export const text = {
       `Rounded to whole pixels at ${num(dpi)} DPI: ${num(tileMm, 3)} mm tiles, ${num(lineMm, 3)} mm lines.`,
     noLines: 'Without grid lines there are no stencils: their holes would run together.',
     thinLines: (minMm: number) => `Lines under ${num(minMm, 2)} mm make fragile stencils.`,
+    smallTiles: (minMm: number) => `Tiles under ${num(minMm, 2)} mm are hard to paint through.`,
+    smallFittedTiles: (minMm: number) =>
+      `Tiles under ${num(minMm, 2)} mm are hard to paint through. This picture has too many pixels for the bed: try Resample with tiles of ${num(minMm, 2)} mm or more.`,
     colourHeading: 'Colours',
     colourSummary: (mode: 'colour' | 'greyscale' | 'black-white', most: number) =>
       mode === 'black-white'

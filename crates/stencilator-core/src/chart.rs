@@ -4,11 +4,12 @@ use std::ops::RangeInclusive;
 
 use crate::Error;
 use crate::colour::Rgb;
+use crate::grid::{PixelGrid, read_grid, sample_grid};
 use crate::layout::{GridLayout, bed_layout, fit_layout, pixel_layout};
 use crate::paints::merge_plan;
-use crate::quantise::{ColourMode, quantise};
+use crate::quantise::{ColourMode, quantise_on_canvas};
 use crate::resample::{flatten, resize_box};
-use crate::source::{Image, pixel_grid};
+use crate::source::{INVISIBLE_ALPHA, Image};
 
 /// Largest chart rendered as pixels: about 750 MB as RGB. The vector PDF has no such limit.
 pub const MAX_RASTER_PIXELS: u64 = 250_000_000;
@@ -28,6 +29,12 @@ pub const DPI: RangeInclusive<u32> = 72..=2_400;
 /// Accepted palette sizes.
 pub const COLOURS: RangeInclusive<usize> = 1..=256;
 
+/// Smallest tile, fitted to the bed, at which a picture counts as pixel art and gets a tile
+/// per pixel. A picture with too many pixels for that is a photo or a large drawing, and
+/// fills the canvas instead. Tiles under [`crate::stencil::RECOMMENDED_MIN_TILE_MM`] still
+/// count, with a warning, so that pixel art is not resampled into new colours.
+pub const PIXEL_ART_MIN_TILE_MM: f64 = 1.0;
+
 /// How the number of tiles is decided.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sizing {
@@ -35,10 +42,20 @@ pub enum Sizing {
     #[default]
     Canvas,
     /// One tile per pixel of the picture, for pixel art; the canvas follows. Pixel art
-    /// scaled up by a whole factor counts at the size it was drawn.
+    /// that was enlarged counts at the size it was drawn (see [`read_grid`]).
     Pixels,
     /// One tile per artwork pixel, with tile side calculated to fit the bed.
     Bed,
+}
+
+/// The sizing that suits a picture whose own pixel grid (see [`read_grid`]) is `grid`:
+/// a tile per pixel fitted to the bed when that makes tiles of at least
+/// [`PIXEL_ART_MIN_TILE_MM`], as pixel art does, and otherwise filling the canvas.
+pub fn suggested_sizing(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Sizing {
+    match bed_layout(grid, bed_mm, line_mm, dpi) {
+        Ok(layout) if layout.tile_mm() >= PIXEL_ART_MIN_TILE_MM => Sizing::Bed,
+        _ => Sizing::Canvas,
+    }
 }
 
 /// Everything that decides which tiles a chart has and what colour they are.
@@ -153,7 +170,11 @@ impl TileChart {
 /// Lays out the grid, samples one colour per tile and reduces the colours to a palette.
 ///
 /// Each tile takes the box-filtered colour of the part of the image it covers, which
-/// avoids the halo colours a sharpening filter would add to the palette.
+/// avoids the halo colours a sharpening filter would add to the palette. Pixel art read
+/// within tolerance takes the median of each cell's middle instead (see
+/// [`crate::grid`]), which leaves out its blurred edges and compression noise. Tiles of the
+/// background colour, transparent ones among them, keep it as a paint of their own (see
+/// [`quantise_on_canvas`]).
 ///
 /// # Errors
 ///
@@ -161,20 +182,20 @@ impl TileChart {
 /// [`Error::Layout`] when the settings cannot produce a grid.
 pub fn build_chart(image: &Image, settings: &ChartSettings) -> Result<TileChart, Error> {
     let grid = match settings.sizing {
-        Sizing::Canvas => (image.width, image.height),
-        Sizing::Pixels | Sizing::Bed => pixel_grid(image),
+        Sizing::Canvas => PixelGrid::each_pixel(image.width, image.height),
+        Sizing::Pixels | Sizing::Bed => read_grid(image),
     };
-    build_chart_on(image, grid, settings)
+    build_chart_on(image, &grid, settings)
 }
 
-/// [`build_chart`] for a picture whose own pixel grid is already known, such as a
-/// drawing's pixel art, whose squares are its grid: `grid` is the columns and rows that
-/// one tile per pixel and fitting to the bed lay tiles on.
+/// [`build_chart`] for a picture whose own grid is already known (see [`read_grid`]), such
+/// as a drawing's pixel art, whose squares are its grid: one tile per pixel and fitting to
+/// the bed lay tiles on its cells. Filling the canvas ignores it.
 ///
 /// # Errors
 ///
 /// As [`build_chart`].
-pub fn build_chart_on(image: &Image, grid: (u32, u32), settings: &ChartSettings) -> Result<TileChart, Error> {
+pub fn build_chart_on(image: &Image, grid: &PixelGrid, settings: &ChartSettings) -> Result<TileChart, Error> {
     settings.check()?;
     let layout = match settings.sizing {
         Sizing::Canvas => fit_layout(
@@ -184,11 +205,16 @@ pub fn build_chart_on(image: &Image, grid: (u32, u32), settings: &ChartSettings)
             settings.line_mm,
             settings.dpi,
         )?,
-        Sizing::Pixels => pixel_layout(grid, settings.tile_mm, settings.line_mm, settings.dpi)?,
-        Sizing::Bed => bed_layout(grid, settings.canvas_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Pixels => pixel_layout(grid.cells, settings.tile_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Bed => bed_layout(grid.cells, settings.canvas_mm, settings.line_mm, settings.dpi)?,
     };
-    let rgb = sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background);
-    let palette = quantise(&rgb, settings.mode, settings.n_colours, settings.seed)?;
+    // Pixel art read within tolerance takes its cells' middles; anything else the box filter.
+    let rgb = if settings.sizing == Sizing::Canvas || grid.exact {
+        sample_tiles(image, layout.tiles_x, layout.tiles_y, settings.background)
+    } else {
+        sample_grid(image, grid, settings.background)
+    };
+    let palette = quantise_on_canvas(&rgb, settings.background, settings.mode, settings.n_colours, settings.seed)?;
     Ok(TileChart { layout, palette: palette.colours, labels: palette.labels })
 }
 
@@ -201,9 +227,17 @@ pub fn merge_paints(chart: &TileChart, merges: &[(Rgb, Rgb)]) -> TileChart {
 }
 
 /// One colour per tile: the image shrunk with Pillow's box filter, then laid on the
-/// background colour. Rows from the top.
+/// background colour. A tile whose alpha comes to no more than [`INVISIBLE_ALPHA`], such
+/// as a soft eraser's dust, takes the background exactly rather than a paint of its own.
+/// Rows from the top.
 pub fn sample_tiles(image: &Image, tiles_x: u32, tiles_y: u32, background: Rgb) -> Vec<Rgb> {
-    flatten(&resize_box(image, tiles_x, tiles_y), background)
+    let mut tiles = resize_box(image, tiles_x, tiles_y);
+    for pixel in tiles.rgba.as_chunks_mut::<4>().0 {
+        if pixel[3] <= INVISIBLE_ALPHA {
+            pixel[3] = 0;
+        }
+    }
+    flatten(&tiles, background)
 }
 
 /// RGB pixels, rows from the top.
@@ -334,6 +368,48 @@ mod tests {
         assert_eq!((chart.layout.tiles_x, chart.layout.tiles_y), (3, 2));
         assert_eq!(chart.palette, [[20, 20, 20], [200, 40, 40], [250, 250, 250]]);
         assert_eq!(chart.labels, [1, 0, 1, 0, 2, 2]);
+    }
+
+    #[test]
+    fn faint_dust_makes_no_paints_and_keeps_the_grid() {
+        // Two cells drawn 3 times larger on a transparent row, with a soft eraser's dust.
+        let mut rgba = Vec::new();
+        for y in 0..3 {
+            for x in 0..9 {
+                let colour = match x / 3 {
+                    0 => [20, 20, 20, 255],
+                    1 => [200, 40, 40, 255],
+                    _ => [0, 0, 0, u8::from((x + y) % 4 == 0) * 2],
+                };
+                rgba.extend(colour);
+            }
+        }
+        let image = Image { width: 9, height: 3, rgba };
+        let settings = ChartSettings { sizing: Sizing::Pixels, ..ChartSettings::default() };
+        let chart = build_chart(&image, &settings).unwrap();
+        assert_eq!((chart.layout.tiles_x, chart.layout.tiles_y), (3, 1));
+        assert_eq!(chart.palette, [[20, 20, 20], [200, 40, 40], [255, 255, 255]]);
+        // Alpha 4 is still laid on the canvas as a faint colour.
+        let faint = Image { width: 2, height: 1, rgba: vec![0, 0, 0, 3, 0, 0, 0, 4] };
+        assert_eq!(sample_tiles(&faint, 2, 1, [255, 255, 255]), [[255, 255, 255], [251, 251, 251]]);
+    }
+
+    #[test]
+    fn pixel_art_is_fitted_to_the_bed_while_its_tiles_stay_useful() {
+        let suggest = |grid, bed| suggested_sizing(grid, bed, 0.8, 300);
+        // The fox: 22 pixels a side on a 256 mm bed make tiles of about 10.8 mm.
+        assert_eq!(suggest((22, 22), (256.0, 256.0)), Sizing::Bed);
+        // 128 pixels make 1.2 mm tiles: small, but still a tile per pixel.
+        assert_eq!(suggest((128, 64), (256.0, 256.0)), Sizing::Bed);
+        assert_eq!(suggest((140, 140), (256.0, 256.0)), Sizing::Bed);
+        assert_eq!(suggest((150, 100), (256.0, 256.0)), Sizing::Canvas);
+        // A smaller bed takes fewer pixels; a picture turned a quarter fits a long bed.
+        assert_eq!(suggest((100, 100), (180.0, 180.0)), Sizing::Bed);
+        assert_eq!(suggest((110, 110), (180.0, 180.0)), Sizing::Canvas);
+        assert_eq!(suggest((60, 140), (300.0, 120.0)), Sizing::Bed);
+        // Photos, and pictures past the tile limit.
+        assert_eq!(suggest((300, 300), (256.0, 256.0)), Sizing::Canvas);
+        assert_eq!(suggest((4000, 3000), (256.0, 256.0)), Sizing::Canvas);
     }
 
     fn four_paints() -> TileChart {

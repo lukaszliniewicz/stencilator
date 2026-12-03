@@ -143,7 +143,7 @@
         options={SIZINGS}
         value={s.sizing}
         stretch
-        onpick={set('sizing')}
+        onpick={bench.pickSizing}
       />
       {#if s.sizing === 'canvas'}
         <div class="pair">
@@ -193,6 +193,13 @@
           <p class="notice">{text.settings.noLines}</p>
         {:else if chart.lineMm < bench.minWebMm}
           <p class="notice">{text.settings.thinLines(bench.minWebMm)}</p>
+        {/if}
+        {#if chart.tileMm < bench.minTileMm}
+          <p class="notice">
+            {s.sizing === 'bed'
+              ? text.settings.smallFittedTiles(bench.minTileMm)
+              : text.settings.smallTiles(bench.minTileMm)}
+          </p>
         {/if}
       {/if}
     </SidebarSection>

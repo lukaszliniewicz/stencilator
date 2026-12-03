@@ -14,10 +14,13 @@ use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, bu
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit as CoreBedFit, bed_fit as fit};
+use stencilator_core::grid::{PixelGrid, read_grid};
 use stencilator_core::plate::BED_MM;
 use stencilator_core::quantise::ColourMode;
-use stencilator_core::source::{Image, decode, pixel_grid};
-use stencilator_core::stencil::{RECOMMENDED_MIN_WEB_MM, stencil_file, stencil_filename, stencil_files};
+use stencilator_core::source::{Image, decode};
+use stencilator_core::stencil::{
+    RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_file, stencil_filename, stencil_files,
+};
 use stencilator_core::zip::zip;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -33,6 +36,13 @@ pub fn version() -> String {
 #[must_use]
 pub fn recommended_min_web_mm() -> f64 {
     RECOMMENDED_MIN_WEB_MM
+}
+
+/// Smallest tile, in millimetres, worth painting through.
+#[wasm_bindgen(js_name = recommendedMinTileMm)]
+#[must_use]
+pub fn recommended_min_tile_mm() -> f64 {
+    RECOMMENDED_MIN_TILE_MM
 }
 
 /// The orientation needed for one part on the bed.
@@ -202,18 +212,18 @@ impl TryFrom<&Settings> for ChartSettings {
 #[wasm_bindgen]
 pub struct Source {
     image: Rc<Image>,
-    grid: (u32, u32),
+    grid: PixelGrid,
 }
 
 impl Source {
     pub(crate) fn from_image(image: Image) -> Source {
-        let grid = pixel_grid(&image);
+        let grid = read_grid(&image);
         Source { image: Rc::new(image), grid }
     }
 
     /// The chart at `settings`, on this picture's own pixel grid.
     pub(crate) fn build_chart(&self, settings: &ChartSettings) -> Result<TileChart, JsError> {
-        build_chart_on(&self.image, self.grid, settings).map_err(|e| error(&e))
+        build_chart_on(&self.image, &self.grid, settings).map_err(|e| error(&e))
     }
 }
 
@@ -257,19 +267,19 @@ impl Source {
         self.image.height
     }
 
-    /// Columns of the picture's own pixel grid: the width, or for pixel art scaled up by
-    /// a whole factor, the width it was drawn at.
+    /// Columns of the picture's own pixel grid: the width, or for pixel art that was
+    /// enlarged, even through a resampler or JPEG, the width it was drawn at.
     #[wasm_bindgen(getter, js_name = pixelsX)]
     #[must_use]
     pub fn pixels_x(&self) -> u32 {
-        self.grid.0
+        self.grid.cells.0
     }
 
     /// Rows of the picture's own pixel grid.
     #[wasm_bindgen(getter, js_name = pixelsY)]
     #[must_use]
     pub fn pixels_y(&self) -> u32 {
-        self.grid.1
+        self.grid.cells.1
     }
 
     /// Lays out the grid, reduces the colours, then merges paints: `merges` holds pairs

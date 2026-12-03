@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  bedTileMm,
   equalSettings,
   fromProjectSettings,
   guessSizing,
@@ -363,16 +364,31 @@ describe('settings', () => {
     });
   });
 
-  it('take a picture of few pixels for pixel art', () => {
+  it('take a picture for pixel art while Fit to bed keeps its tiles useful', () => {
     const picture = (pixelsX: number, pixelsY: number) => ({
       width: pixelsX * 20,
       height: pixelsY * 20,
       pixelsX,
       pixelsY
     });
-    expect(guessSizing(picture(22, 22))).toBe('bed');
-    expect(guessSizing(picture(128, 64))).toBe('bed');
-    expect(guessSizing(picture(129, 64))).toBe('canvas');
+    const bed = (bedWidthMm: number, bedDepthMm: number) => ({
+      ...defaults,
+      bedWidthMm,
+      bedDepthMm
+    });
+    // The same pictures and beds as the engine's test of its suggested sizing.
+    const guess = (x: number, y: number, w: number, d: number) =>
+      guessSizing(picture(x, y), bed(w, d));
+    expect(guess(22, 22, 256, 256)).toBe('bed');
+    expect(guess(128, 64, 256, 256)).toBe('bed');
+    expect(guess(140, 140, 256, 256)).toBe('bed');
+    expect(guess(150, 100, 256, 256)).toBe('canvas');
+    expect(guess(100, 100, 180, 180)).toBe('bed');
+    expect(guess(110, 110, 180, 180)).toBe('canvas');
+    expect(guess(60, 140, 300, 120)).toBe('bed');
+    expect(guess(300, 300, 256, 256)).toBe('canvas');
+    // The engine's own figures: 22 pixels on a 256 mm bed at 300 DPI.
+    expect(bedTileMm(picture(22, 22), bed(256, 256))).toBeCloseTo((128 / 300) * 25.4, 9);
   });
 
   it('leave the canvas colour without a stencil until it is ticked', () => {
