@@ -214,7 +214,7 @@ test('Fit to bed warns when a small bed leaves tiles too small to paint through'
   await expect(warning).toBeHidden();
   // 22 pixels on a 50 mm bed make tiles of about 1.4 mm.
   await changeBed(page, '50', '50');
-  await expect(warning).toContainText('Resample makes fewer, larger tiles.');
+  await expect(warning).toContainText('try Resample with tiles of 2 mm or more.');
   await settings(page).getByRole('button', { name: 'Resample', exact: true }).click();
   await expect(warning).toBeHidden();
 });
@@ -2143,32 +2143,51 @@ test('replacing a raster picture keeps settings-only undo', async ({ page }) => 
   await expect(page.getByText('fox.png', { exact: true })).toBeVisible();
 });
 
-test('a replacement picture gets a new sizing guess unless the sizing was chosen', async ({
+const sizingButton = (page: Page, name: string) =>
+  settings(page).getByRole('button', { name, exact: true });
+
+async function replacePicture(page: Page, file: string): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await openSection(artwork(page), 'Picture');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await (await chooser).setFiles(fileURLToPath(new URL(file, import.meta.url)));
+  await openSection(artwork(page), 'Picture');
+  await expect(page.getByText(file.split('/').at(-1) ?? '', { exact: true })).toBeVisible();
+  await openSection(settings(page), 'Tile sizing');
+}
+
+test('a replacement picture of another kind gets its own sizing unless the sizing was picked', async ({
   page
 }) => {
   await page.goto('/');
   await openFittedPicture(page);
   await openSection(settings(page), 'Tile sizing');
-  const sizing = (name: string) => settings(page).getByRole('button', { name, exact: true });
-  await expect(sizing('Fit to bed')).toHaveAttribute('aria-pressed', 'true');
-  const replace = async (file: string) => {
-    const chooser = page.waitForEvent('filechooser');
-    await openSection(artwork(page), 'Picture');
-    await page.getByRole('button', { name: 'Replace', exact: true }).click();
-    await (await chooser).setFiles(fileURLToPath(new URL(file, import.meta.url)));
-    await openSection(artwork(page), 'Picture');
-    await expect(page.getByText(file.split('/').at(-1) ?? '', { exact: true })).toBeVisible();
-  };
+  await expect(sizingButton(page, 'Fit to bed')).toHaveAttribute('aria-pressed', 'true');
+  // A pick that is undone is not a choice any more.
+  await sizingButton(page, 'Per pixel').click();
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await expect(sizingButton(page, 'Fit to bed')).toHaveAttribute('aria-pressed', 'true');
   // 240 by 160 pixels would make tiles of under a millimetre on the bed: a photo.
-  await replace('../../fixtures/reference/plates-photo.png');
-  await openSection(settings(page), 'Tile sizing');
-  await expect(sizing('Resample')).toHaveAttribute('aria-pressed', 'true');
+  await replacePicture(page, '../../fixtures/reference/plates-photo.png');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
   // A sizing the person picks stays with the next picture.
-  await sizing('Per pixel').click();
-  await replace('../../fixtures/pixel-art/fox.png');
+  await sizingButton(page, 'Per pixel').click();
+  await replacePicture(page, '../../fixtures/pixel-art/fox.png');
   await expect(page.getByRole('img', { name: 'The chart, 22 by 22 tiles' })).toBeVisible();
+  await expect(sizingButton(page, 'Per pixel')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a replacement picture of the same kind keeps the sizing of its preset', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Tile grid', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose artwork…' }).click();
+  await (await chooser).setFiles(IMAGE);
   await openSection(settings(page), 'Tile sizing');
-  await expect(sizing('Per pixel')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
+  // Both pictures are pixel art, so the sizing the preset gave stays.
+  await replacePicture(page, '../../fixtures/pixel-art/fox.png');
+  await expect(sizingButton(page, 'Resample')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a picture can switch modes and be saved with an unfinished setting in the other mode', async ({

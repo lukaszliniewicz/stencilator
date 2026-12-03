@@ -143,7 +143,7 @@
         options={SIZINGS}
         value={s.sizing}
         stretch
-        onpick={set('sizing')}
+        onpick={bench.pickSizing}
       />
       {#if s.sizing === 'canvas'}
         <div class="pair">

@@ -123,6 +123,7 @@ interface SavedHistory {
   record: Omit<SavedProject, 'file'>;
   history: History<Edit>;
   edit: Edit;
+  pickedSizing: Settings['sizing'] | undefined;
 }
 
 const message = (error: unknown): string =>
@@ -168,6 +169,8 @@ export class Workbench {
   #buildSerial = 0;
   #nextFontRevision = 0;
   #follow: string | undefined;
+  /** The sizing last picked in Tile sizing; it stays when the picture is replaced. */
+  #pickedSizing: Settings['sizing'] | undefined;
   #rememberedColour = $state<string | null>(null);
   #buildProblem = $state('');
   #actionProblem = $state('');
@@ -436,6 +439,11 @@ export class Workbench {
     this.#changing();
     this.settings[key] = value;
     if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
+  };
+
+  pickSizing = (sizing: Settings['sizing']): void => {
+    this.#pickedSizing = sizing;
+    this.change('sizing', sizing);
   };
 
   chooseMode = (mode: ProjectMode): void => {
@@ -900,7 +908,8 @@ export class Workbench {
         ...(origin ? { origin } : {})
       },
       history: this.#history.copy(),
-      edit: this.#snapshot()
+      edit: this.#snapshot(),
+      pickedSizing: this.#pickedSizing
     });
     // History is only for this session; cap how many inactive artwork/font sets it can hold.
     if (this.#histories.size > 12) {
@@ -962,7 +971,7 @@ export class Workbench {
       const { project, file, kind } = await load();
       const { source, pictureBytes, fonts } = project;
       const { resume, replace, preset } = options;
-      // What tile mode laid tiles on before a replacement, to tell a guessed sizing apart.
+      // What tile mode laid tiles on before a replacement, to see whether its kind changes.
       const previous = replace ? this.source : undefined;
       const cached = resume && this.#takeHistory(resume);
       const view = resume?.record.view ?? (replace ? this.projectView : undefined);
@@ -1028,8 +1037,13 @@ export class Workbench {
                 : guessSizing(info, this.settings);
           if (chosen) this.settings.projectMode = chosen === 'freeform' ? 'freeform' : 'tiles';
           else if (source.kind === 'svg') this.settings.projectMode = 'freeform';
-        } else if (previous && this.settings.sizing === guessSizing(previous, this.settings)) {
-          // A sizing guessed for the old picture follows the new one; a chosen one stays.
+        } else if (
+          previous &&
+          this.settings.sizing !== this.#pickedSizing &&
+          guessSizing(previous, this.settings) !== guessSizing(info, this.settings)
+        ) {
+          // Pixel art replaced by a photo, or the other way round, gets the sizing of its
+          // kind. A sizing picked in Tile sizing stays, and so does one for the same kind.
           this.settings.sizing = guessSizing(info, this.settings);
         }
         if (source.kind === 'text') {
@@ -1045,6 +1059,7 @@ export class Workbench {
       this.artworkVersion++;
       this.editVersion++;
       if (cached) this.settings = { ...cached.edit.settings };
+      if (!replace) this.#pickedSizing = cached?.pickedSizing;
       if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
       if (source.kind === 'picture' && this.settings.sizeMode === 'natural')
         this.settings.sizeMode = 'width';

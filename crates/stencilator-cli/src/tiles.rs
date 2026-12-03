@@ -250,7 +250,7 @@ impl<'a> Summary<'a> {
         }
         if g.tile_mm() < RECOMMENDED_MIN_TILE_MM {
             let fitted = if project.tiles.sizing == Sizing::Bed.into() {
-                "; the picture has too many pixels for the bed, and --canvas makes fewer, larger tiles"
+                "; the picture has too many pixels for the bed, so try --canvas with a --tile of that size or more"
             } else {
                 ""
             };
