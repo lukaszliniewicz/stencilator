@@ -534,7 +534,7 @@ impl Supports {
             supports.check_pieces(surface.base.len());
         }
         if spread && kind == SupportKind::Raised {
-            supports.widen_sole_supports(surface);
+            supports.widen_sole_supports(surface, edits);
         }
         if spec.raised.is_some_and(|r| r.chamfer_feet) {
             supports.chamfer_feet(surface);
@@ -542,8 +542,9 @@ impl Supports {
         supports
     }
 
-    /// Widen a suggested connector that is all that holds a piece, where the wider one fits.
-    fn widen_sole_supports(&mut self, surface: &Surface<'_>) {
+    /// Widen a raised connector that is all that holds a piece, unless its width was set by
+    /// hand, where the wider one fits.
+    fn widen_sole_supports(&mut self, surface: &Surface<'_>, edits: &[SupportEdit]) {
         let mut held = vec![0_usize; surface.base.len()];
         for p in &self.placed {
             for piece in p.pieces {
@@ -552,7 +553,9 @@ impl Supports {
         }
         for i in 0..self.placed.len() {
             let p = &self.placed[i];
-            let Some(raised) = p.raised.filter(|_| p.edit.is_none()) else { continue };
+            // A width set by hand is kept as it is.
+            let follows = p.edit.is_none_or(|i| edits[i].raised.is_none_or(|own| own.width_mm.is_none()));
+            let Some(raised) = p.raised.filter(|_| follows) else { continue };
             if !p.pieces.iter().any(|&piece| piece != 0 && held[piece] == 1) {
                 continue;
             }

@@ -1071,10 +1071,31 @@ mod tests {
 
         // Sloped roofs can't share a pillar, so the one support left is widened instead.
         let sloped = RaisedSettings { roof: RoofProfile::Triangular, ..raised };
-        let (report, supports) = build(&PlateSettings { raised_connectors: Some(sloped), ..spread });
+        let sloped = PlateSettings { raised_connectors: Some(sloped), ..spread };
+        let (report, supports) = build(&sloped);
         assert_eq!((report.count, report.single_support_islands.len()), (1, 1));
         assert_eq!(supports[0].raised.map(|raised| raised.width_mm), Some(2.0));
-        assert_eq!(supports[0].ends, [[7_800, 14_500], [15_100, 14_500]]);
+        let suggested = [[7_800, 14_500], [15_100, 14_500]];
+        assert_eq!(supports[0].ends, suggested);
+
+        // It stays widened when only its clearance is changed, and keeps a width set by hand.
+        let edited = |raised: RaisedOverrides| PlateSettings {
+            support_edits: vec![SupportEdit {
+                paint: Colour(INK),
+                kind: SupportKind::Raised,
+                original: Some(suggested),
+                ends: Some(suggested),
+                raised: Some(raised),
+            }],
+            ..sloped.clone()
+        };
+        let higher = RaisedOverrides { clearance_mm: Some(6.0), ..RaisedOverrides::default() };
+        let (_, supports) = build(&edited(higher));
+        let drawn = supports[0].raised.unwrap();
+        assert_eq!((supports[0].issue, drawn.width_mm, drawn.clearance_mm), (None, 2.0, 6.0));
+        let narrow = RaisedOverrides { width_mm: Some(1.2), ..higher };
+        let (_, supports) = build(&edited(narrow));
+        assert_eq!(supports[0].raised.map(|raised| raised.width_mm), Some(1.2));
     }
 
     #[test]

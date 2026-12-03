@@ -7,6 +7,8 @@ import {
   guessSizing,
   isSkipped,
   normaliseDefaults,
+  raisedDimensions,
+  resizedOverrides,
   sanitise,
   toProjectSettings,
   toggledStencil,
@@ -86,6 +88,25 @@ describe('settings', () => {
     expect(older.freeform.spread_supports).toBe(false);
     expect(fromProjectSettings(older).spreadSupports).toBe(false);
     expect(fromProjectSettings(toProjectSettings(defaults)).spreadSupports).toBe(true);
+  });
+
+  it('lets a widened bridge follow the project until its width is changed', () => {
+    const project = raisedDimensions(defaults);
+    const higher = { ...project, width_mm: 2, clearance_mm: 6 };
+    // Widened to 2 mm, only its clearance changed: the width still follows the project.
+    expect(resizedOverrides(higher, 2, undefined, project)).toEqual({ clearance_mm: 6 });
+    // Given the project's width, it keeps it, and later changes leave it there.
+    const narrow = { ...higher, width_mm: project.width_mm };
+    expect(resizedOverrides(narrow, 2, { clearance_mm: 6 }, project)).toEqual({
+      clearance_mm: 6,
+      width_mm: project.width_mm
+    });
+    const saved = { clearance_mm: 6, width_mm: project.width_mm };
+    expect(
+      resizedOverrides({ ...narrow, clearance_mm: 5.5 }, project.width_mm, saved, project)
+    ).toEqual({ clearance_mm: 5.5, width_mm: project.width_mm });
+    // A bridge that was not widened goes back to the project as before.
+    expect(resizedOverrides(project, 2, { width_mm: 2 }, project)).toBeUndefined();
   });
 
   it('keeps an older frame flush and round-trips custom frame dimensions', () => {

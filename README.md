@@ -51,9 +51,10 @@ stencil once you lift it off the print bed. Under **Bridges**, try
 **3D** view you can move, add or remove bridges. The suggestions hold each island
 from two sides where they can: a second bridge from another side, one to a
 neighbouring island, or, on an island too small for two feet, one beam on a
-single pillar reaching across to both sides. Raised feet stand about 1 mm back
-from the opening, so spray reaches the edge under the beam, and an island's only
-bridge is made wider where it fits. Raised bridges can have a flat, triangular
+single pillar reaching across to both sides. Raised feet stand up to 1 mm back
+from the opening, nearer where the landing is short, so spray reaches the edge
+under the beam. A raised bridge that is all that holds an island is made wider
+where it fits, unless you set its width. Raised bridges can have a flat, triangular
 or teardrop roof. Chamfered feet spread the join where there is room on the
 plate. For lettering, you can also try the built-in **Allerta Stencil** font,
 which has bridges drawn into the letters.

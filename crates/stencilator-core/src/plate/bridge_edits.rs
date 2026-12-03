@@ -65,6 +65,28 @@ impl RaisedDimensions {
         };
         (overrides != RaisedOverrides::default()).then_some(overrides)
     }
+
+    /// What to save for a connector drawn as `drawn`, with `saved` as its saved dimensions,
+    /// when it is given these dimensions. A width left as drawn keeps what the connector had,
+    /// so a bridge widened as an island's only support goes on following the project, while
+    /// a widened bridge given the project's width keeps that width.
+    #[allow(clippy::float_cmp, reason = "a width is left as drawn only when it is exactly the same number")]
+    pub fn resized(
+        self,
+        drawn: RaisedSettings,
+        saved: Option<RaisedOverrides>,
+        defaults: Self,
+    ) -> Option<RaisedOverrides> {
+        let mut overrides = self.overrides(defaults).unwrap_or_default();
+        let own = saved.and_then(|saved| saved.width_mm);
+        let widened = drawn.width_mm != own.unwrap_or(defaults.width_mm);
+        if self.width_mm == drawn.width_mm {
+            overrides.width_mm = own;
+        } else if widened && self.width_mm == defaults.width_mm {
+            overrides.width_mm = Some(self.width_mm);
+        }
+        (overrides != RaisedOverrides::default()).then_some(overrides)
+    }
 }
 
 /// One manual change to the supports of a plate. The drawings are those of the plate as it
@@ -183,13 +205,14 @@ where
         BridgeChange::Resize(support, dimensions) => {
             refuse_old_removal(support)?;
             let defaults = scope.defaults.ok_or(BridgeRefusal::NotRaised)?;
-            if support.raised.is_none() {
+            let Some(drawn) = support.raised else {
                 return Err(BridgeRefusal::NotRaised);
-            }
+            };
             if !dimensions.fit(scope.thickness_mm) {
                 return Err(BridgeRefusal::Dimensions);
             }
-            let local = dimensions.overrides(RaisedDimensions::of(defaults));
+            let saved = support.edit.and_then(|i| slots.get(i).copied().flatten()).and_then(|edit| edit.raised);
+            let local = dimensions.resized(drawn, saved, RaisedDimensions::of(defaults));
             ask(slots, check, support.ends, support.edit, local)?;
             store(slots, scope, Some(support), Some(support.ends), local)
         }
@@ -386,7 +409,8 @@ mod tests {
         let raised = RaisedOverrides { width_mm: Some(2.0), ..RaisedOverrides::default() };
         assert_eq!(stored, vec![SupportEdit { raised: Some(raised), ..edit(Some(A), Some(A)) }]);
         // Back to the project's dimensions: the edit disappears.
-        let resized = drawing(A, Some(0));
+        let mut resized = drawing(A, Some(0));
+        resized.raised = Some(RaisedSettings { width_mm: 2.0, ..RaisedSettings::default() });
         let plain = RaisedDimensions::of(RaisedSettings::default());
         assert_eq!(run(&stored, &[BridgeChange::Resize(&resized, plain)]), vec![]);
         let mut thin = plain;
@@ -397,6 +421,32 @@ mod tests {
         flat.raised = None;
         let refused = apply_bridge_changes(&[], &scope(), &[BridgeChange::Resize(&flat, wide)], accept);
         assert_eq!(refused, Err((0, BridgeRefusal::NotRaised)));
+    }
+
+    #[test]
+    fn a_widened_bridge_follows_the_project_until_its_width_is_changed() {
+        let mut widened = drawing(A, None);
+        widened.raised = Some(RaisedSettings { width_mm: 2.0, ..RaisedSettings::default() });
+        let mut higher = RaisedDimensions::of(widened.raised.unwrap());
+        higher.clearance_mm = 6.0;
+        let stored = run(&[], &[BridgeChange::Resize(&widened, higher)]);
+        let clearance = RaisedOverrides { clearance_mm: Some(6.0), ..RaisedOverrides::default() };
+        assert_eq!(stored, vec![SupportEdit { raised: Some(clearance), ..edit(Some(A), Some(A)) }]);
+
+        // Given the project's width, it keeps that width through later changes.
+        let mut narrow = higher;
+        narrow.width_mm = RaisedSettings::default().width_mm;
+        let mut edited = drawing(A, Some(0));
+        edited.raised = Some(RaisedSettings { width_mm: 2.0, clearance_mm: 6.0, ..RaisedSettings::default() });
+        let stored = run(&stored, &[BridgeChange::Resize(&edited, narrow)]);
+        let own = RaisedOverrides { width_mm: Some(1.2), ..clearance };
+        assert_eq!(stored, vec![SupportEdit { raised: Some(own), ..edit(Some(A), Some(A)) }]);
+        edited.raised = Some(RaisedSettings { width_mm: 1.2, clearance_mm: 6.0, ..RaisedSettings::default() });
+        let mut lower = narrow;
+        lower.clearance_mm = 5.5;
+        let stored = run(&stored, &[BridgeChange::Resize(&edited, lower)]);
+        let own = RaisedOverrides { clearance_mm: Some(5.5), ..own };
+        assert_eq!(stored, vec![SupportEdit { raised: Some(own), ..edit(Some(A), Some(A)) }]);
     }
 
     #[test]

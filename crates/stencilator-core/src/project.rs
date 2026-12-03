@@ -55,6 +55,8 @@ const SMOOTH_JOINS_FORMAT: u32 = 7;
 const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 const COAT_FORMAT: u32 = 9;
 const SPREAD_FORMAT: u32 = 10;
+/// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
+const EARLIER_CLEARANCE_MM: f64 = 4.0;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -912,10 +914,24 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, Error> {
     let (order_given, mark_given) =
         (value.pointer("/freeform/coat_order").is_some(), value.pointer("/freeform/finish/mark").is_some());
     let spread_given = value.pointer("/freeform/spread_supports").is_some();
+    let clearance_given =
+        ["/freeform/raised_connectors/clearance_mm", "/freeform/inactive_raised_connectors/clearance_mm"]
+            .map(|pointer| value.pointer(pointer).is_some());
     let mut project: Project = serde_json::from_value(value).map_err(damaged)?;
-    if project.stencilator < SPREAD_FORMAT && !spread_given {
-        // Made before spread supports: its suggestions, and the edits made to them, stay put.
-        project.freeform.spread_supports = false;
+    if project.stencilator < SPREAD_FORMAT {
+        if !spread_given {
+            // Made before spread supports: its suggestions, and the edits made to them, stay put.
+            project.freeform.spread_supports = false;
+        }
+        // Made when raised connectors stood 4 mm clear unless told otherwise.
+        let raised = [&mut project.freeform.raised_connectors, &mut project.freeform.inactive_raised_connectors];
+        for (settings, given) in raised.into_iter().zip(clearance_given) {
+            if let Some(settings) = settings.as_mut()
+                && !given
+            {
+                settings.clearance_mm = EARLIER_CLEARANCE_MM;
+            }
+        }
     }
     if project.stencilator < COAT_FORMAT {
         // Made before lightest-first coats and coat marks: what it leaves out stays as it was.
@@ -1328,6 +1344,7 @@ mod tests {
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
         assert_eq!(raised.roof, crate::plate::RoofProfile::Teardrop);
         assert!(!raised.normal_roof && !raised.chamfer_feet && !raised.smooth_joins);
+        assert!((raised.clearance_mm - 4.0).abs() < 1e-9, "an older project keeps the clearance it was made with");
         assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 5);
 
         let raised = project.freeform.raised_connectors.as_mut().unwrap();
@@ -1353,6 +1370,22 @@ mod tests {
                 .to_string()
                 .ends_with("needs format 7.")
         );
+    }
+
+    #[test]
+    fn raised_connectors_without_a_clearance_stand_as_clear_as_their_format_made_them() {
+        let project = |format: u32| {
+            let bytes = format!(
+                r##"{{"stencilator": {format},
+                    "source": {{"kind": "text", "text": "O", "font_mm": 30, "colour": "#000000"}},
+                    "freeform": {{"raised_connectors": {{"beam_mm": 1.0}},
+                                  "inactive_raised_connectors": {{"clearance_mm": 6.0}}}}}}"##
+            );
+            let opened = read_project(bytes.as_bytes()).unwrap().freeform;
+            (opened.raised_connectors.unwrap().clearance_mm, opened.inactive_raised_connectors.unwrap().clearance_mm)
+        };
+        assert_eq!(project(9), (4.0, 6.0));
+        assert_eq!(project(10), (5.0, 6.0));
     }
 
     #[test]

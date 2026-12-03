@@ -398,7 +398,7 @@ export function raisedDimensions(s: Settings): RaisedDimensions {
   };
 }
 
-export function raisedOverrides(
+function raisedOverrides(
   value: RaisedDimensions,
   defaults: RaisedDimensions
 ): RaisedOverrides | undefined {
@@ -410,6 +410,29 @@ export function raisedOverrides(
     ...(value.beam_mm !== defaults.beam_mm ? { beam_mm: entered(value.beam_mm) } : {}),
     ...(value.roof !== defaults.roof ? { roof: value.roof } : {})
   };
+  return Object.keys(overrides).length ? overrides : undefined;
+}
+
+/**
+ * What to save for a bridge drawn `drawnWidthMm` wide, with `saved` as its saved dimensions,
+ * when it is given `value`. A width left as drawn keeps what the bridge had, so one widened
+ * as an island's only support goes on following the project, while a widened bridge given
+ * the project's width keeps that width. The engine follows the same rule.
+ */
+export function resizedOverrides(
+  value: RaisedDimensions,
+  drawnWidthMm: number,
+  saved: RaisedOverrides | undefined,
+  defaults: RaisedDimensions
+): RaisedOverrides | undefined {
+  const overrides: RaisedOverrides = { ...raisedOverrides(value, defaults) };
+  const own = saved?.width_mm;
+  if (value.width_mm === drawnWidthMm) {
+    delete overrides.width_mm;
+    if (own !== undefined) overrides.width_mm = own;
+  } else if (drawnWidthMm !== (own ?? defaults.width_mm) && value.width_mm === defaults.width_mm) {
+    overrides.width_mm = value.width_mm;
+  }
   return Object.keys(overrides).length ? overrides : undefined;
 }
 

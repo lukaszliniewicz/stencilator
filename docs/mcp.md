@@ -206,7 +206,8 @@ bridges, `gap_mm` measures between the pillars and `foot_flares_mm` lists the
 extra landing at each end, in the same order as `ends_mm`; 0 means plain.
 A saved edit that no longer fits has an `issue` code instead of a
 `span_mm`. A bridge with its own dimensions has `raised` with the ones it uses:
-set by an edit, or widened because it is all that holds an island. Two
+set by an edit, or widened because it is all that holds an island and no edit
+sets its width. Two
 suggestions in line that meet on a small island share one pillar there, and so
 hold it from both sides. A design from a project saved before format 10 keeps
 the original placement; set `"freeform": {"spread_supports": true}` to spread it.

@@ -91,10 +91,12 @@ carries the sloped roof all the way to the outside of each pillar without a flat
 ledge. New raised connectors enable it; older projects keep their saved joins
 until you opt in. In the CLI, pass `--smooth-joins` to opt in or
 `--smooth-joins=false` to switch back. A foot that lacks room for the full bevel
-keeps its plain square base.
+keeps its plain square base. `clearance_mm` defaults to 5; a project saved before
+format 10 that leaves it out keeps the 4 mm it was made with.
 A placed raised support edit can also include a `raised` object with any of
 `width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
-project's raised connector settings. The CLI sets the project roof with
+project's raised connector settings, and a support whose `width_mm` is left out
+may be widened when it is all that holds an island. The CLI sets the project roof with
 `--connector-roof`.
 
 | Format | When it is needed                                                                               |
