@@ -23,12 +23,16 @@ const MARK_DEPTH_UM: i32 = 400;
 #[serde(rename_all = "lowercase")]
 pub enum Mark {
     /// Leave the margin plain.
-    #[default]
     None,
     /// The plate's number in the palette.
     Number,
     /// The four digits of its nearest RAL Classic match.
     Ral,
+    /// The plate's place in the coat order, large, then `P` and its number in the palette,
+    /// then its nearest RAL Classic code when matching is on. What does not fit is left
+    /// off, from the end; the coat number is cut small if it does not fit large.
+    #[default]
+    Coat,
 }
 
 /// Optional treatment of the openings and the plate margin.
@@ -47,8 +51,18 @@ pub struct FinishSettings {
 }
 
 impl FinishSettings {
+    /// No chamfer, overlap, mark or paint match: what projects saved before coat marks
+    /// took when they said nothing about finishing.
+    pub const BARE: FinishSettings =
+        FinishSettings { chamfer_mm: 0.0, overlap_mm: 0.0, mark: Mark::None, match_ral: false };
+
     pub(crate) fn is_plain(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether the plate is left as traced, with nothing cut into it or matched.
+    pub(crate) fn is_bare(&self) -> bool {
+        *self == Self::BARE
     }
 
     pub(super) fn check(&self) -> Result<(), Error> {
@@ -185,16 +199,19 @@ impl Plate {
             if depth > 0 { self.chamfer_levels(body, outline, depth, gap, unbridged, bridges)? } else { Vec::new() };
         self.finish.top_openings = levels.last().map(|(_, top)| top.clone());
         let top = self.finish.top_openings.as_ref().unwrap_or(&self.openings);
-        let mark = match options.mark {
-            Mark::None => None,
-            Mark::Number => Some((self.paint + 1).to_string()),
-            Mark::Ral => self.finish.ral.map(|matched| matched.code.to_string()),
-        };
-        if let Some(text) = mark {
+        let choices = self.mark_choices(options);
+        if let Some(wanted) = choices.first() {
             let thickness = um(settings.thickness_mm);
             let margin = um(settings.margin_mm);
+            let mut text = label_text(wanted);
             if thickness >= MARK_DEPTH_UM + STEP_UM {
-                self.finish.engraving = engraving(&text, body.0, margin, gap, top);
+                for choice in &choices {
+                    self.finish.engraving = engraving(choice, body.0, margin, gap, top);
+                    if !self.finish.engraving.is_empty() {
+                        text = label_text(choice);
+                        break;
+                    }
+                }
             }
             let applied = !self.finish.engraving.is_empty();
             self.finish.mark = Some(MarkReport { text, applied });
@@ -218,6 +235,29 @@ impl Plate {
             })
             .collect();
         Ok(())
+    }
+
+    /// The marks to try, the one asked for first, then shorter or smaller ones.
+    fn mark_choices(&self, options: FinishSettings) -> Vec<Vec<Label>> {
+        let plate = format!("P{}", self.paint + 1);
+        let ral = self.finish.ral.map(|matched| matched.code.to_string());
+        match options.mark {
+            Mark::None => Vec::new(),
+            Mark::Number => vec![vec![Label::small((self.paint + 1).to_string())]],
+            Mark::Ral => ral.map(|code| vec![vec![Label::small(code)]]).unwrap_or_default(),
+            Mark::Coat => {
+                let coat = self.coat.to_string();
+                let mut choices = Vec::new();
+                if let Some(code) = ral.filter(|_| options.match_ral) {
+                    choices.push(vec![Label::large(&coat), Label::small(plate.clone()), Label::small(code)]);
+                }
+                choices.push(vec![Label::large(&coat), Label::small(plate.clone())]);
+                choices.push(vec![Label::large(&coat)]);
+                choices.push(vec![Label::small(coat.clone()), Label::small(plate)]);
+                choices.push(vec![Label::small(coat)]);
+                choices
+            }
+        }
     }
 
     fn chamfer_levels(
@@ -263,33 +303,71 @@ impl Plate {
     }
 }
 
-fn engraving(text: &str, width: i32, margin: i32, gap: i32, openings: &Shapes) -> Shapes {
-    const DIGIT_WIDTH: i32 = 1_900;
-    const DIGIT_HEIGHT: i32 = 3_100;
-    const SPACE: i32 = 650;
-    let digits = i32::try_from(text.len()).unwrap_or_default();
-    let length = digits * (DIGIT_WIDTH + SPACE) - SPACE;
-    if length + 2 * gap > width || DIGIT_HEIGHT + gap > margin {
+/// Glyphs of the base size are 1.9 mm wide and 3.1 mm tall with 0.5 mm strokes.
+const GLYPH_WIDTH: i32 = 1_900;
+const GLYPH_HEIGHT: i32 = 3_100;
+/// Between glyphs of one label, at the base size.
+const GLYPH_SPACE: i32 = 650;
+/// Between labels.
+const LABEL_SPACE: i32 = 1_500;
+
+/// A run of glyphs cut at one size, a whole multiple of the base size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Label {
+    text: String,
+    scale: i32,
+}
+
+impl Label {
+    fn small(text: String) -> Self {
+        Label { text, scale: 1 }
+    }
+
+    /// Twice the base size: 6.2 mm tall, with 1 mm strokes.
+    fn large(text: &str) -> Self {
+        Label { text: text.to_owned(), scale: 2 }
+    }
+
+    fn length(&self) -> i32 {
+        let glyphs = i32::try_from(self.text.len()).unwrap_or(i32::MAX / (GLYPH_WIDTH + GLYPH_SPACE));
+        (glyphs * (GLYPH_WIDTH + GLYPH_SPACE) - GLYPH_SPACE) * self.scale
+    }
+}
+
+fn label_text(labels: &[Label]) -> String {
+    labels.iter().map(|label| label.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+fn engraving(labels: &[Label], width: i32, margin: i32, gap: i32, openings: &Shapes) -> Shapes {
+    let gaps = i32::try_from(labels.len().saturating_sub(1)).unwrap_or_default();
+    let length = labels.iter().map(Label::length).sum::<i32>() + gaps * LABEL_SPACE;
+    let height = labels.iter().map(|label| GLYPH_HEIGHT * label.scale).max().unwrap_or_default();
+    if length + 2 * gap > width || height + gap > margin {
         return Vec::new();
     }
-    // Reserve clearance all round the digits. The mark always reads correctly
+    // Reserve clearance all round the glyphs. The mark always reads correctly
     // with the artwork upright, on the edge nearest the person using the plate.
-    let reserved = vec![vec![rectangle(0, 0, length + 2 * gap, DIGIT_HEIGHT + 2 * gap)]];
+    let reserved = vec![vec![rectangle(0, 0, length + 2 * gap, height + 2 * gap)]];
     let right = width - length - 2 * gap;
     let anchor =
         [0, right / 2, right].into_iter().find(|&x| intersection(&translate(&reserved, x, 0), openings).is_empty());
     let Some(anchor) = anchor else { return Vec::new() };
     let mut shapes = Vec::new();
-    for (i, byte) in (0..).zip(text.bytes()) {
-        let x = anchor + gap + i * (DIGIT_WIDTH + SPACE);
-        shapes.extend(translate(&digit(byte), x, gap));
+    let mut x = anchor + gap;
+    for label in labels {
+        for (i, byte) in (0..).zip(label.text.bytes()) {
+            let left = x + i * (GLYPH_WIDTH + GLYPH_SPACE) * label.scale;
+            shapes.extend(translate(&glyph(byte, label.scale), left, gap));
+        }
+        x += label.length() + LABEL_SPACE;
     }
     clean(&shapes)
 }
 
-fn digit(value: u8) -> Shapes {
+/// A digit or `P` as seven segments, `scale` times the base size.
+fn glyph(value: u8, scale: i32) -> Shapes {
     // Seven segments, deliberately overlapped where they meet so a cut never
-    // contacts another cut at a single point. Strokes are 0.5 mm wide.
+    // contacts another cut at a single point. Strokes are 0.5 mm wide at the base size.
     let segments = [
         (0, 2600, 1900, 3100),
         (1400, 1400, 1900, 3100),
@@ -303,12 +381,12 @@ fn digit(value: u8) -> Shapes {
         0b011_1111, 0b000_0110, 0b101_1011, 0b100_1111, 0b110_0110, 0b110_1101, 0b111_1101, 0b000_0111, 0b111_1111,
         0b110_1111,
     ];
-    let selected = bits[usize::from(value - b'0')];
+    let selected = if value == b'P' { 0b111_0011 } else { bits[usize::from(value - b'0')] };
     segments
         .into_iter()
         .enumerate()
         .filter(|(i, _)| selected & (1 << i) != 0)
-        .map(|(_, (x0, y0, x1, y1))| vec![rectangle(x0, y0, x1, y1)])
+        .map(|(_, (x0, y0, x1, y1))| vec![rectangle(x0 * scale, y0 * scale, x1 * scale, y1 * scale)])
         .collect()
 }
 

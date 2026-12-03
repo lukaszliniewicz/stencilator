@@ -556,6 +556,14 @@ export class Workbench {
     );
   };
 
+  /** Every coat lightest first, the order that covers best, in one step. */
+  resetCoats = (): void => {
+    if (!this.settings.paintOrder.length && this.settings.coatOrder === 'lightest') return;
+    this.#changing();
+    this.settings.paintOrder = [];
+    this.settings.coatOrder = 'lightest';
+  };
+
   selectSupport = (support: SupportDrawing): void => {
     if (!this.ready || this.supportDraft || this.checkingSupport) return;
     this.screen = 'bench';

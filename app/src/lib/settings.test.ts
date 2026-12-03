@@ -52,7 +52,8 @@ describe('settings', () => {
       registrationRimMm: 5,
       registrationExtraHeightMm: null,
       paintOrder: [],
-      mark: 'none',
+      coatOrder: 'lightest',
+      mark: 'coat',
       chamferMm: 0,
       overlapMm: 0,
       matchRal: false,
@@ -63,6 +64,19 @@ describe('settings', () => {
       skipped: [],
       stencilCanvasColour: false
     });
+  });
+
+  it('marks coats lightest first, and keeps an older project darkest first and unmarked', () => {
+    expect(toProjectSettings(defaults).freeform).not.toHaveProperty('coat_order');
+    expect(toProjectSettings(defaults).freeform).not.toHaveProperty('finish');
+    const older = toProjectSettings({ ...defaults, coatOrder: 'darkest', mark: 'none' });
+    expect(older.freeform.coat_order).toBe('darkest');
+    expect(older.freeform.finish?.mark).toBe('none');
+    expect(fromProjectSettings(older)).toMatchObject({ coatOrder: 'darkest', mark: 'none' });
+    // Settings remembered before coat marks had no mark only because it was the default.
+    expect(sanitise({ mark: 'none' })).toMatchObject({ coatOrder: 'lightest', mark: 'coat' });
+    expect(sanitise({ mark: 'none', coatOrder: 'lightest' }).mark).toBe('none');
+    expect(sanitise({ mark: 'ral' }).mark).toBe('ral');
   });
 
   it('keeps an older frame flush and round-trips custom frame dimensions', () => {

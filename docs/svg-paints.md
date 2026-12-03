@@ -20,11 +20,13 @@ Group IDs and titles help you label the layers in your drawing program. The
 visible SVG fills and strokes determine the paints, so two groups with the
 same hex code share a plate. An element hidden behind another contributes no
 visible area there. The SVG stack decides what is visible; the project's
-**Paint order** sets the sequence for applying the coats.
+**Spray order** sets the sequence for applying the coats, lightest first
+unless you change it.
 
 - Set the SVG's width and height in `mm` for its default physical size.
 - Leave unpainted areas transparent. They take the project's canvas colour,
-  which by default has no stencil.
+  which by default has no stencil. A fill within 8 levels of the canvas colour
+  in every channel, such as `#fdfdfe` on white, counts as the canvas too.
 - Use Colour mode and a paint limit at least as high as the number of paints
   including the canvas where it shows. Gradients, opacity, masks and embedded
   pictures can mix colours, so Stencilator reduces them to a palette.

@@ -207,8 +207,14 @@ fn a_drawing_that_is_not_pixel_art_is_refused_by_tiles_and_cut_by_freeform() {
     assert_eq!(summary["size_mm"], serde_json::json!([70.0, 70.0]));
     let stencils: Vec<&str> =
         summary["plates"].as_array().unwrap().iter().map(|p| p["stencil"].as_str().unwrap()).collect();
-    assert_eq!(stencils, ["plate-01-1d2f5c.stl", "plate-02-ef7d2d.stl"]);
-    assert_eq!(names(&dir.join("plates")), stencils);
+    // Listed in coat order, lightest first; the files keep their palette numbers.
+    assert_eq!(stencils, ["plate-02-ef7d2d.stl", "plate-01-1d2f5c.stl"]);
+    let coats: Vec<_> = summary["plates"].as_array().unwrap().iter().map(|p| p["coat"].as_u64().unwrap()).collect();
+    assert_eq!(coats, [1, 2]);
+    assert_eq!(names(&dir.join("plates")), ["plate-01-1d2f5c.stl", "plate-02-ef7d2d.stl"]);
+    let darkest = report(&dir, &["freeform", badge, "--coat-order", "darkest"]);
+    let first = &darkest["plates"][0];
+    assert_eq!((first["stencil"].as_str(), first["coat"].as_u64()), (Some("plate-01-1d2f5c.stl"), Some(1)));
     assert!(fs::read(dir.join("badge.3mf")).unwrap().starts_with(b"PK\x03\x04"));
     // The canvas colour is a paint, but has no plate.
     assert_eq!(summary["palette"][2]["colour"], "#ffffff");
@@ -257,7 +263,7 @@ fn flat_bridges_survive_project_save_and_can_be_turned_off() {
     assert_eq!(plate["flat_bridges"]["count"], 2);
     assert!(bridged["warnings"].as_array().unwrap().iter().all(|w| !w.as_str().unwrap().contains("could be traced")));
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("bridged.stencilator")).unwrap()).unwrap();
-    assert_eq!(saved["stencilator"], 2);
+    assert_eq!(saved["stencilator"], 9);
     assert_eq!(saved["freeform"]["bridge_width_mm"], 1.2);
     let again = report(&dir, &["freeform", "bridged.stencilator", "--3mf", "reopened.3mf"]);
     let print = |name| fs::read(dir.join(name)).unwrap();
@@ -270,7 +276,7 @@ fn flat_bridges_survive_project_save_and_can_be_turned_off() {
         &["freeform", "bridged.stencilator", "--flat-bridges=0", "--3mf", "plain.3mf", "--save", "plain.stencilator"],
     );
     let saved: serde_json::Value = serde_json::from_slice(&print("plain.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 1);
+    assert_eq!(saved["stencilator"], 9);
     assert_eq!(plain["plates"], original["plates"]);
     assert_eq!(print("plain.3mf"), print("original.3mf"));
     fs::remove_dir_all(&dir).unwrap();
@@ -350,7 +356,7 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
     let file = |name| fs::read(dir.join(name)).unwrap();
     assert_eq!(file("frame.stl"), file("plates/registration-frame.stl"));
     let saved: serde_json::Value = serde_json::from_slice(&file("keyed.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 3);
+    assert_eq!(saved["stencilator"], 9);
     assert_eq!(saved["freeform"]["registration_clearance_mm"], 0.3);
     let again = report(&dir, &["freeform", "keyed.stencilator", "--3mf", "again.3mf"]);
     assert_eq!(again["frame"], keyed["frame"]);
@@ -371,7 +377,7 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
     assert_eq!(disabled["plates"], plain["plates"]);
     assert_eq!(file("disabled.3mf"), file("plain.3mf"));
     let saved: serde_json::Value = serde_json::from_slice(&file("disabled.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 2);
+    assert_eq!(saved["stencilator"], 9);
 
     let frame = file("frame.stl");
     let absolute = dir.join("new/registration-frame.stl");

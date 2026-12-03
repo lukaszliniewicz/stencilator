@@ -50,6 +50,9 @@
     ...bench.colours.map((_, i) => i).filter((i) => !plateByPaint.has(i))
   ]);
   const coatPosition = $derived(plateByPaint.get(picked)?.i ?? -1);
+  const coatOrder = $derived(
+    bench.settings.paintOrder.length ? 'custom' : bench.settings.coatOrder
+  );
   const palettes = (['source', 'ral'] as const).map((value) => ({
     value,
     label: text.finishing.palettes[value]
@@ -108,7 +111,7 @@
   {#if paints}
     <SidebarSection title={text.paints.heading} bind:open={paintsOpen}>
       {#snippet summary()}
-        {freeform ? text.coating.heading : text.paints.order(paints.counts.length)}
+        {freeform ? text.coating.orders[coatOrder] : text.paints.order(paints.counts.length)}
       {/snippet}
       <ul class="paints">
         {#each rows as i (i)}
@@ -189,18 +192,18 @@
             >
               {text.coating.later}
             </button>
-            {#if bench.settings.paintOrder.length}
+            {#if coatOrder !== 'lightest'}
               <button
                 type="button"
                 class="button"
-                onclick={() => {
-                  bench.change('paintOrder', []);
-                }}
+                disabled={!bench.ready}
+                onclick={bench.resetCoats}
               >
                 {text.coating.reset}
               </button>
             {/if}
           </div>
+          <p class="note">{text.coating.orderNotes[coatOrder]}</p>
         {/if}
         <Segmented
           label={text.finishing.palette}

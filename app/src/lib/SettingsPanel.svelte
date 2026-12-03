@@ -38,7 +38,7 @@
   const result = $derived(bench.isFreeform ? bench.freeform : chart);
   const source = $derived(bench.source);
   const free = text.freeform;
-  const marks = (['none', 'number', 'ral'] as const).map((value) => ({
+  const marks = (['none', 'coat', 'number', 'ral'] as const).map((value) => ({
     value,
     label: text.finishing.marks[value]
   }));

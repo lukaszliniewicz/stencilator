@@ -22,7 +22,8 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    Choose **Per pixel** to set the tile size yourself or **Resample** to fit a
    new grid to a canvas. In Free-form, set the artwork size or fit it to the
    bed, leaving room for the margins and keyed frame. Untick paints that need
-   no stencil, such as the colour of the surface itself.
+   no stencil, such as the colour of the surface itself. An off-white
+   background within a few levels of the canvas colour counts as the canvas.
 3. **Check the print bed.** Use **Change bed…** to pick a printer profile or
    enter the usable width and depth from your slicer. Check which parts need
    a quarter-turn. Use the view widget in the canvas to switch between **3D** and
@@ -61,12 +62,14 @@ a wider rim makes the artwork smaller to keep the frame inside the bed. Keep
 the frame still on the work and seat each plate against the same corner. The
 frame comes with the plates in the 3MF or STL ZIP.
 
-Set the coat order in the paint list and check **Spray preview** for the
-shapes the coats will cover, including gaps from flat bridges. This preview
-uses the openings against the work; it doesn't simulate spray angle or bleed.
-Under **Detail & finishing**, you can widen the spray side of the openings,
-overlap neighbouring coats, or mark a plate with its number or an approximate
-RAL paint code.
+Coats go on lightest first, so each darker coat covers the edges of the
+lighter ones; change the order in the paint list and check **Spray preview**
+for the shapes the coats will cover, including gaps from flat bridges. This
+preview uses the openings against the work; it doesn't simulate spray angle or
+bleed. Each plate's margin carries its coat number, large, then `P` and its
+plate number. Under **Detail & finishing**, you can widen the spray side of the
+openings, overlap neighbouring coats so lighter paint tucks under darker, add
+an approximate RAL paint code to the mark, or change the mark.
 
 The raised connector dimensions and frame clearance are starting points.
 Print and spray a small sample to check strength, fit and coverage before

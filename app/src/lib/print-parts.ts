@@ -20,7 +20,7 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
     if (!build) return [];
     const parts = build.plates.map((plate): PrintPart => ({
       id: plate.paint,
-      name: text.freeform.plateFor(plate.paint, plate.colour),
+      name: text.freeform.coatFor(plate.coat, plate.paint, plate.colour),
       width: plate.width_mm,
       depth: plate.height_mm,
       height: plate.height_with_supports_mm ?? build.thicknessMm,

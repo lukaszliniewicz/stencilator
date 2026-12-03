@@ -12,7 +12,7 @@
 
 use std::ops::RangeInclusive;
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 mod bridge_edits;
 mod finishing;
@@ -31,7 +31,7 @@ pub use supports::{
 use crate::Error;
 use crate::artwork::LabelMap;
 use crate::chart::COLOURS;
-use crate::colour::{Rgb, hex};
+use crate::colour::{Rgb, hex, lightness};
 use crate::geometry::{
     BedFit, Corners, Point, Shape, Shapes, UM_PER_MM, area_mm2, bed_fit, bounds, difference, mm, offset, rectangle,
     svg_path, translate, um, union,
@@ -98,8 +98,10 @@ pub struct PlateSettings {
     pub registration_rim_mm: Option<f64>,
     /// Height added to the plate thickness, or `None` for a flush frame.
     pub registration_extra_height_mm: Option<f64>,
-    /// The order in which coats go on. Paints left out follow in palette order.
+    /// The order in which coats go on. Paints left out follow in the [`CoatOrder`].
     pub paint_order: Vec<Rgb>,
+    /// The order of the coats [`PlateSettings::paint_order`] leaves out.
+    pub coat_order: CoatOrder,
     /// Spray-side chamfer, overlap and identifying marks.
     pub finish: FinishSettings,
 }
@@ -119,9 +121,24 @@ impl Default for PlateSettings {
             registration_rim_mm: None,
             registration_extra_height_mm: None,
             paint_order: Vec::new(),
+            coat_order: CoatOrder::default(),
             finish: FinishSettings::default(),
         }
     }
+}
+
+/// The order of coats no one has placed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum CoatOrder {
+    /// Lightest first, by CIELAB lightness. A darker coat covers a lighter one well, so
+    /// each later coat hides the edges of those before it, and paint overlap tucks the
+    /// lighter paints under the darker ones.
+    #[default]
+    Lightest,
+    /// Palette order, darkest first: what projects saved before lightest-first coats used.
+    Darkest,
 }
 
 impl PlateSettings {
@@ -188,6 +205,8 @@ impl PlateSettings {
 pub struct Plate {
     /// The paint's place in the label map's palette, from 0.
     pub paint: usize,
+    /// The plate's place in the coat order, from 1: which to spray first.
+    pub coat: usize,
     /// How many paints the palette has, which sets the width of the number in file names.
     pub paints: usize,
     /// The paint's colour.
@@ -263,6 +282,8 @@ pub struct RaisedReport {
 pub struct PlateReport {
     /// The paint's place in the palette, from 0.
     pub paint: usize,
+    /// The plate's place in the coat order, from 1: which to spray first.
+    pub coat: usize,
     /// The paint's colour.
     #[serde(serialize_with = "hex")]
     pub colour: Rgb,
@@ -398,10 +419,17 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
 
     let mut order: Vec<usize> =
         map.palette.iter().enumerate().filter(|(_, colour)| !skip.contains(colour)).map(|(paint, _)| paint).collect();
+    if settings.coat_order == CoatOrder::Lightest {
+        order.sort_by(|&a, &b| lightness(map.palette[b]).total_cmp(&lightness(map.palette[a])).then_with(|| b.cmp(&a)));
+    }
     let requested = &settings.paint_order;
     order.sort_by_key(|&paint| {
         requested.iter().position(|&colour| colour == map.palette[paint]).unwrap_or(requested.len())
     });
+    let mut coats = vec![0; map.palette.len()];
+    for (coat, &paint) in (1..).zip(&order) {
+        coats[paint] = coat;
+    }
     let overlap = um(settings.finish.overlap_mm);
     // Working backwards keeps overlap inside the openings the later coats will
     // really use, including the parts already taken out by their flat bridges.
@@ -424,6 +452,7 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
         let solid = plate_solid(&outline, &openings);
         let mut plate = Plate {
             paint,
+            coat: coats[paint],
             paints: map.palette.len(),
             colour: map.palette[paint],
             size_um,
@@ -461,7 +490,7 @@ fn plate_solid(outline: &Shapes, openings: &Shapes) -> Shapes {
 
 impl Plate {
     fn shape(&mut self, settings: &PlateSettings, body: (i32, i32), outline: &Shapes) -> Result<(), Error> {
-        let unbridged = (!settings.finish.is_plain()).then(|| self.openings.clone());
+        let unbridged = (!settings.finish.is_bare()).then(|| self.openings.clone());
         let bridges = settings.bridge_width_mm.map_or_else(Vec::new, |width| {
             self.supports = Supports::build(
                 Spec { width: um(width), raised: None },
@@ -697,6 +726,7 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
     let fit = bed_fit((width_mm, height_mm), settings.bed_mm);
     let report = PlateReport {
         paint: plate.paint,
+        coat: plate.coat,
         colour: plate.colour,
         width_mm,
         height_mm,
@@ -846,6 +876,12 @@ fn narrow_parts(shapes: &Shapes, width_um: i32) -> Result<Shapes, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The defaults with a bare margin and darkest-first coats: what these plates were
+    /// checked against before coat marks.
+    fn plain() -> PlateSettings {
+        PlateSettings { finish: FinishSettings::BARE, coat_order: CoatOrder::Darkest, ..PlateSettings::default() }
+    }
     use crate::mesh::inspect;
     use crate::project::Colour;
 
@@ -866,12 +902,12 @@ mod tests {
     #[test]
     fn a_ring_leaves_an_island() {
         let map = map(200, 120, ring);
-        let plates = build_plates(&map, &PlateSettings::default(), &[PAPER]).unwrap();
+        let plates = build_plates(&map, &plain(), &[PAPER]).unwrap();
         assert_eq!(plates.len(), 1);
         let plate = &plates[0];
         assert_eq!((plate.paint, plate.size_um), (0, (40_000, 32_000)));
         assert_eq!(plate.file_name(), "plate-01-141414.stl");
-        let report = check_plate(plate, &PlateSettings::default()).unwrap();
+        let report = check_plate(plate, &plain()).unwrap();
         assert_eq!((report.width_mm, report.height_mm, report.openings), (40.0, 32.0, 1));
         // The disc inside the ring, 6 mm across, centred on the artwork's centre.
         assert_eq!(report.islands.len(), 1);
@@ -884,7 +920,7 @@ mod tests {
         assert!(report.fits_bed);
 
         // The shapes behind the report, and the plate as a page draws it.
-        let (_, problems) = inspect_plate(plate, &PlateSettings::default()).unwrap();
+        let (_, problems) = inspect_plate(plate, &plain()).unwrap();
         assert_eq!((problems.islands.len(), problems.thin_webs.len()), (1, 0));
         let drawing = plate_drawing(plate, &problems);
         assert_eq!((drawing.width_mm, drawing.height_mm), (40.0, 32.0));
@@ -909,7 +945,7 @@ mod tests {
     #[test]
     fn the_mesh_is_the_plate_less_its_openings() {
         let map = map(200, 120, ring);
-        let plates = build_plates(&map, &PlateSettings::default(), &[]).unwrap();
+        let plates = build_plates(&map, &plain(), &[]).unwrap();
         assert_eq!(plates.len(), 2);
         for plate in &plates {
             let report = inspect(&plate.mesh(1.2).unwrap());
@@ -940,7 +976,7 @@ mod tests {
             let r = x.abs_diff(149).max(y.abs_diff(119));
             (15..35).contains(&r) || (60..100).contains(&r)
         });
-        let settings = PlateSettings::default();
+        let settings = plain();
         let original = &build_plates(&nested, &settings, &[PAPER]).unwrap()[0];
         assert_eq!(original.solid.len(), 3);
         let settings = PlateSettings { bridge_width_mm: Some(1.2), ..settings };
@@ -962,8 +998,7 @@ mod tests {
         let area = report.width_mm * report.height_mm - report.opening_mm2;
         assert!((mesh.volume_mm3 - area * settings.thickness_mm).abs() < 1e-6, "{mesh:?}");
 
-        let finished =
-            PlateSettings { finish: FinishSettings { chamfer_mm: 1.0, ..FinishSettings::default() }, ..settings };
+        let finished = PlateSettings { finish: FinishSettings { chamfer_mm: 1.0, ..FinishSettings::BARE }, ..settings };
         let chamfered = &build_plates(&nested, &finished, &[PAPER]).unwrap()[0];
         assert_eq!(chamfered.openings, plate.openings);
         assert!(area_mm2(chamfered.finish.top_openings.as_ref().unwrap()) > area_mm2(&plate.openings));
@@ -977,12 +1012,11 @@ mod tests {
     #[test]
     fn raised_feet_rest_on_the_finished_spray_face() {
         let art = map(200, 120, ring);
-        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..PlateSettings::default() };
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..plain() };
         let plain = &build_plates(&art, &raised, &[PAPER]).unwrap()[0];
         let (_, problems) = inspect_plate(plain, &raised).unwrap();
         assert_eq!(plate_drawing(plain, &problems).landing, None, "the plate itself");
-        let chamfered =
-            PlateSettings { finish: FinishSettings { chamfer_mm: 1.0, ..FinishSettings::default() }, ..raised };
+        let chamfered = PlateSettings { finish: FinishSettings { chamfer_mm: 1.0, ..FinishSettings::BARE }, ..raised };
         let plate = &build_plates(&art, &chamfered, &[PAPER]).unwrap()[0];
         let (_, problems) = inspect_plate(plate, &chamfered).unwrap();
         let top = plate.finish.top_solid(&plate.solid);
@@ -994,7 +1028,7 @@ mod tests {
         let tiny = map(200, 120, |x, y| {
             (20..180).contains(&x) && (20..100).contains(&y) && !((98..102).contains(&x) && (58..62).contains(&y))
         });
-        let settings = PlateSettings { bridge_width_mm: Some(1.2), ..PlateSettings::default() };
+        let settings = PlateSettings { bridge_width_mm: Some(1.2), ..plain() };
         let plate = &build_plates(&tiny, &settings, &[PAPER]).unwrap()[0];
         let report = check_plate(plate, &settings).unwrap();
         assert_eq!(report.flat_bridges.unwrap().count, 0);
@@ -1004,7 +1038,7 @@ mod tests {
     #[test]
     fn raised_supports_hold_the_ring_without_blocking_the_work_face() {
         let art = map(200, 120, ring);
-        let plain = PlateSettings::default();
+        let plain = plain();
         let original = &build_plates(&art, &plain, &[PAPER]).unwrap()[0];
         let mut settings = PlateSettings {
             raised_connectors: Some(RaisedSettings { warn_mm: 1.0, ..RaisedSettings::default() }),
@@ -1086,7 +1120,7 @@ mod tests {
                 ends: Some([[12_000, 15_000], [69_900, 15_000]]),
                 raised: None,
             }],
-            ..PlateSettings::default()
+            ..plain()
         };
         let plate = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
         let (report, problems) = inspect_plate(plate, &settings).unwrap();
@@ -1107,8 +1141,7 @@ mod tests {
             (10..110).contains(&x) && (10..110).contains(&y) && !((40..80).contains(&x) && (40..80).contains(&y))
         });
         let ends = [[8_000, 13_500], [15_000, 15_000]];
-        let mut settings =
-            PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..PlateSettings::default() };
+        let mut settings = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..plain() };
         let plain = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
         let openings = plain.openings.clone();
         let mut previous_height = 0.0;
@@ -1149,10 +1182,10 @@ mod tests {
     fn a_chamfer_and_mark_shape_the_spray_face_while_the_bottom_stays_clear() {
         let art = map(200, 120, ring);
         let mut settings = PlateSettings {
-            finish: FinishSettings { chamfer_mm: 0.35, mark: Mark::Ral, ..FinishSettings::default() },
-            ..PlateSettings::default()
+            finish: FinishSettings { chamfer_mm: 0.35, mark: Mark::Ral, ..FinishSettings::BARE },
+            ..plain()
         };
-        let original = &build_plates(&art, &PlateSettings::default(), &[PAPER]).unwrap()[0];
+        let original = &build_plates(&art, &plain(), &[PAPER]).unwrap()[0];
         let plate = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
         assert_eq!(plate.openings, original.openings);
         assert!(area_mm2(plate.finish.top_openings.as_ref().unwrap()) > area_mm2(&plate.openings));
@@ -1186,11 +1219,8 @@ mod tests {
         let drawing = text_drawing("Stencilator", &fonts, 10.0, [0; 3]).unwrap();
         let art =
             label_drawing(&drawing, &ArtworkSettings { size: Size::Natural, ..ArtworkSettings::default() }).unwrap();
-        let original = &build_plates(&art, &PlateSettings::default(), &[[255; 3]]).unwrap()[0];
-        let settings = PlateSettings {
-            finish: FinishSettings { chamfer_mm: 0.7, ..FinishSettings::default() },
-            ..PlateSettings::default()
-        };
+        let original = &build_plates(&art, &plain(), &[[255; 3]]).unwrap()[0];
+        let settings = PlateSettings { finish: FinishSettings { chamfer_mm: 0.7, ..FinishSettings::BARE }, ..plain() };
         let plate = &build_plates(&art, &settings, &[[255; 3]]).unwrap()[0];
         assert_eq!(plate.openings, original.openings);
         assert!(check_plate(plate, &settings).unwrap().chamfer_limited);
@@ -1202,11 +1232,11 @@ mod tests {
     #[test]
     fn overlap_follows_coat_order_without_renumbering_or_painting_a_skipped_colour() {
         let art = map(80, 60, |x, _| x < 40);
-        let settings = PlateSettings::default();
+        let settings = plain();
         let base = build_plates(&art, &settings, &[]).unwrap();
         let settings = PlateSettings {
             paint_order: vec![PAPER, INK],
-            finish: FinishSettings { overlap_mm: 0.5, ..FinishSettings::default() },
+            finish: FinishSettings { overlap_mm: 0.5, ..FinishSettings::BARE },
             ..settings
         };
         let ordered = build_plates(&art, &settings, &[]).unwrap();
@@ -1227,14 +1257,78 @@ mod tests {
     }
 
     #[test]
+    fn coats_go_on_lightest_first_and_overlap_tucks_light_paint_under_dark() {
+        let art = map(80, 60, |x, _| x < 40);
+        let lightest = PlateSettings { finish: FinishSettings::BARE, ..PlateSettings::default() };
+        let plates = build_plates(&art, &lightest, &[]).unwrap();
+        // The palette stays darkest first, so the plates keep their numbers and names.
+        let named: Vec<_> = plates.iter().map(|plate| (plate.coat, plate.file_name())).collect();
+        assert_eq!(named, [(1, "plate-02-fafafa.stl".to_owned()), (2, "plate-01-141414.stl".to_owned())]);
+        assert_eq!(check_plate(&plates[0], &lightest).unwrap().coat, 1);
+        // As made before, darkest first.
+        let darkest = build_plates(&art, &plain(), &[]).unwrap();
+        assert_eq!(darkest.iter().map(|plate| (plate.paint, plate.coat)).collect::<Vec<_>>(), [(0, 1), (1, 2)]);
+        // A placed paint comes first, and the rest follow lightest first.
+        let three = LabelMap { palette: vec![INK, [128; 3], PAPER], ..map(90, 30, |_, _| false) };
+        let three = LabelMap { labels: (0..90 * 30).map(|i| u8::try_from(i % 90 / 30).unwrap()).collect(), ..three };
+        let placed = PlateSettings { paint_order: vec![INK], ..lightest.clone() };
+        let coats: Vec<_> = build_plates(&three, &placed, &[]).unwrap().iter().map(|plate| plate.paint).collect();
+        assert_eq!(coats, [0, 2, 1]);
+        // Overlap reaches from the lighter, earlier coat under the darker one.
+        let overlapping =
+            PlateSettings { finish: FinishSettings { overlap_mm: 0.5, ..FinishSettings::BARE }, ..lightest };
+        let [light, dark] = build_plates(&art, &overlapping, &[]).unwrap().try_into().unwrap();
+        assert_eq!(dark.openings, darkest[0].openings);
+        assert!(area_mm2(&difference(&light.openings, &darkest[1].openings)) > 1.0);
+    }
+
+    #[test]
+    fn a_coat_mark_is_large_with_the_plate_number_and_shrinks_to_fit() {
+        let art = map(400, 120, ring);
+        let marked = |margin_mm, match_ral| {
+            let settings = PlateSettings {
+                margin_mm,
+                finish: FinishSettings { match_ral, ..FinishSettings::default() },
+                ..PlateSettings::default()
+            };
+            let plate = build_plates(&art, &settings, &[PAPER]).unwrap().remove(0);
+            let mark = check_plate(&plate, &settings).unwrap().mark.unwrap();
+            let height = bounds(&plate.finish.engraving).map_or(0, |(lo, hi)| hi.y - lo.y);
+            (mark.text, mark.applied, height)
+        };
+        // A 6.2 mm coat number with 3.1 mm digits beside it, and the RAL code when matched.
+        assert_eq!(marked(10.0, false), ("1 P1".to_owned(), true, 6_200));
+        assert_eq!(marked(10.0, true), ("1 P1 9005".to_owned(), true, 6_200));
+        // A narrower margin takes the small size, then nothing.
+        assert_eq!(marked(5.0, false), ("1 P1".to_owned(), true, 3_100));
+        assert_eq!(marked(2.0, false), ("1 P1".to_owned(), false, 0));
+        // A plate 21 mm wide drops the RAL code, which would need 22 mm.
+        let narrow = map(10, 120, |x, y| x > 2 && x < 8 && y > 10 && y < 110);
+        let settings = PlateSettings {
+            finish: FinishSettings { match_ral: true, ..FinishSettings::default() },
+            ..PlateSettings::default()
+        };
+        let plate = build_plates(&narrow, &settings, &[PAPER]).unwrap().remove(0);
+        let mark = check_plate(&plate, &settings).unwrap().mark.unwrap();
+        assert_eq!((mark.text.as_str(), mark.applied), ("1 P1", true));
+        assert!(inspect(&plate.mesh(settings.thickness_mm).unwrap()).is_closed());
+        // The plate number alone, as made before, is unchanged.
+        let numbered =
+            PlateSettings { finish: FinishSettings { mark: Mark::Number, ..FinishSettings::BARE }, ..plain() };
+        let plate = build_plates(&art, &numbered, &[PAPER]).unwrap().remove(0);
+        assert_eq!(check_plate(&plate, &numbered).unwrap().mark.unwrap().text, "1");
+        assert_eq!(bounds(&plate.finish.engraving).map(|(lo, hi)| hi.y - lo.y), Some(3_100));
+    }
+
+    #[test]
     fn thin_webs_and_narrow_openings_are_found_and_corners_are_not() {
         // Two square openings 0.3 mm apart, two 0.8 mm apart, and a slit 0.3 mm wide.
         let ink = |x: u32, y: u32| {
             let square = |x0: u32| (x0..x0 + 40).contains(&x) && (20..60).contains(&y);
             square(10) || square(53) || square(101) || ((150..190).contains(&x) && (38..41).contains(&y))
         };
-        let plate = &build_plates(&map(200, 80, ink), &PlateSettings::default(), &[PAPER]).unwrap()[0];
-        let report = check_plate(plate, &PlateSettings::default()).unwrap();
+        let plate = &build_plates(&map(200, 80, ink), &plain(), &[PAPER]).unwrap()[0];
+        let report = check_plate(plate, &plain()).unwrap();
         assert_eq!(report.thin_webs.len(), 1, "{report:?}");
         let web = report.thin_webs[0];
         // Between x = 5 and 5.3 mm on the artwork, 10 mm in from the plate's edge.
@@ -1243,7 +1337,7 @@ mod tests {
         assert_eq!(report.narrow_openings.len(), 1, "{report:?}");
         assert!((report.narrow_openings[0].width_mm - 4.0).abs() < 0.2, "{report:?}");
         // The shapes are the narrow parts themselves: the web is 0.3 mm wide, not a box.
-        let (_, problems) = inspect_plate(plate, &PlateSettings::default()).unwrap();
+        let (_, problems) = inspect_plate(plate, &plain()).unwrap();
         assert_eq!((problems.thin_webs.len(), problems.narrow_openings.len()), (1, 1));
         let web_area = area_mm2(&problems.thin_webs);
         assert!(web_area > 0.5 && web_area < 1.5, "{web_area}");
@@ -1252,13 +1346,13 @@ mod tests {
             let square = |x0: u32, y0: u32| (x0..x0 + 40).contains(&x) && (y0..y0 + 40).contains(&y);
             square(10, 10) || square(50, 50) || square(90, 10)
         };
-        let touching = &build_plates(&map(140, 100, corners), &PlateSettings::default(), &[]).unwrap();
+        let touching = &build_plates(&map(140, 100, corners), &plain(), &[]).unwrap();
         for plate in touching {
-            let report = check_plate(plate, &PlateSettings::default()).unwrap();
+            let report = check_plate(plate, &plain()).unwrap();
             assert!(report.thin_webs.is_empty() && report.narrow_openings.is_empty(), "{report:?}");
         }
         // With lower limits nothing is reported.
-        let lenient = PlateSettings { min_web_mm: 0.2, min_opening_mm: 0.2, ..PlateSettings::default() };
+        let lenient = PlateSettings { min_web_mm: 0.2, min_opening_mm: 0.2, ..plain() };
         let report = check_plate(plate, &lenient).unwrap();
         assert!(report.thin_webs.is_empty() && report.narrow_openings.is_empty(), "{report:?}");
     }
@@ -1266,7 +1360,7 @@ mod tests {
     #[test]
     fn large_plates_do_not_fit_the_bed() {
         let map = LabelMap { width: 2400, height: 1000, cell_um: 100, palette: vec![INK], labels: vec![0; 2_400_000] };
-        let settings = PlateSettings::default();
+        let settings = plain();
         let plate = &build_plates(&map, &settings, &[]).unwrap()[0];
         // 260 by 120 mm with the margins.
         let report = check_plate(plate, &settings).unwrap();
@@ -1282,12 +1376,12 @@ mod tests {
     #[test]
     fn mistakes_are_explained() {
         let map = map(10, 10, |x, _| x < 5);
-        assert_eq!(build_plates(&map, &PlateSettings::default(), &[INK, PAPER]).unwrap(), Vec::<Plate>::new());
+        assert_eq!(build_plates(&map, &plain(), &[INK, PAPER]).unwrap(), Vec::<Plate>::new());
         let message =
             |settings: PlateSettings, skip: &[Rgb]| build_plates(&map, &settings, skip).unwrap_err().to_string();
-        let narrow = PlateSettings { margin_mm: 1.0, ..PlateSettings::default() };
+        let narrow = PlateSettings { margin_mm: 1.0, ..plain() };
         assert_eq!(message(narrow, &[INK, PAPER]), "The margin must be between 2 and 100 mm.");
-        let thin = PlateSettings { thickness_mm: 0.1, ..PlateSettings::default() };
+        let thin = PlateSettings { thickness_mm: 0.1, ..plain() };
         assert_eq!(message(thin, &[]), "The stencil thickness must be between 0.2 and 20 mm.");
     }
 }

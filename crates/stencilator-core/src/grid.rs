@@ -50,7 +50,8 @@ const MIN_PITCH: f64 = 2.0;
 /// Share of a cell that must be inside the picture for a cut cell to count.
 const KEEP_SHARE: f64 = 0.45;
 /// In a noisy picture, colours of cells closer than this in every channel are one colour.
-const NOISE: u8 = 8;
+/// Free-form artwork uses it too: a paint this close to the canvas colour is the canvas.
+pub(crate) const NOISE: u8 = 8;
 /// Most candidate cell sides suggested by the gaps between edges.
 const SEEDS: usize = 3;
 

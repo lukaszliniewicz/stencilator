@@ -198,8 +198,9 @@ impl ServerHandler for Server {
                  needlessly long. Spread independent supports around an island where practical. Check gap_mm \
                  and foot_flares_mm; zero free span is not zero gap. A clean report does not prove print or spray \
                  performance. Use edit_bridges to trial changes without a path, or save to a new project and \
-                 reopen it before export. Plates are numbered from 1, \
-                 as in the web app; bridge ends are mm from the plate's bottom-left corner, y up. All tool \
+                 reopen it before export. Plates are numbered from 1 by their paint, as in the web app; \
+                 each report's coat is the order to spray in, lightest first unless paint_order or \
+                 coat_order says otherwise. Bridge ends are mm from the plate's bottom-left corner, y up. All tool \
                  paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
                  takes pictures and pixel-art SVGs (filled squares on one grid); free-form also takes any SVG \
                  and text. describe_settings lists every setting.",
@@ -418,7 +419,8 @@ fn compact(mut report: Value) -> Value {
         let total = bridges.len();
         if let Some(plates) = report.get_mut("plates").and_then(Value::as_array_mut) {
             for plate in plates {
-                *plate = serde_json::json!({ "paint": plate["paint"], "colour": plate["colour"] });
+                *plate =
+                    serde_json::json!({ "paint": plate["paint"], "coat": plate["coat"], "colour": plate["colour"] });
             }
             report["plate_count"] = Value::from(total);
         }

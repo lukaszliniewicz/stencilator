@@ -1,6 +1,7 @@
 /** What the person sets, as the interface keeps it, remembers it and undoes it. */
 import type {
   ArtworkSize,
+  CoatOrder,
   Mark,
   Mode,
   ProjectMode,
@@ -53,6 +54,8 @@ export interface Settings {
   registrationRimMm: number;
   registrationExtraHeightMm: number | null;
   paintOrder: string[];
+  /** The order of coats `paintOrder` leaves out: lightest first, or darkest first as made before. */
+  coatOrder: CoatOrder;
   mark: Mark;
   chamferMm: number;
   overlapMm: number;
@@ -104,7 +107,8 @@ const DEFAULTS: Readonly<Settings> = {
   registrationRimMm: 5,
   registrationExtraHeightMm: null,
   paintOrder: [],
-  mark: 'none',
+  coatOrder: 'lightest',
+  mark: 'coat',
   chamferMm: 0,
   overlapMm: 0,
   matchRal: false,
@@ -206,7 +210,15 @@ export function sanitise(value: unknown): Settings {
     registrationRimMm: DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: null,
     paintOrder: [],
-    mark: stored.mark === 'number' || stored.mark === 'ral' ? stored.mark : 'none',
+    coatOrder: stored.coatOrder === 'darkest' ? 'darkest' : DEFAULTS.coatOrder,
+    // Settings remembered before coat marks had no mark by default, not by choice.
+    mark:
+      stored.mark === 'number' ||
+      stored.mark === 'ral' ||
+      stored.mark === 'coat' ||
+      (stored.mark === 'none' && stored.coatOrder !== undefined)
+        ? stored.mark
+        : DEFAULTS.mark,
     chamferMm: number('chamferMm'),
     overlapMm: number('overlapMm'),
     matchRal: stored.matchRal === true,
@@ -489,7 +501,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
       ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
-      ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== 'none' || s.matchRal
+      ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
+      ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== DEFAULTS.mark || s.matchRal
         ? {
             finish: {
               chamfer_mm: entered(s.chamferMm),
@@ -549,6 +562,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
     paintOrder: f.paint_order ?? [],
+    coatOrder: f.coat_order ?? DEFAULTS.coatOrder,
     mark: f.finish?.mark ?? DEFAULTS.mark,
     chamferMm: f.finish?.chamfer_mm ?? DEFAULTS.chamferMm,
     overlapMm: f.finish?.overlap_mm ?? DEFAULTS.overlapMm,

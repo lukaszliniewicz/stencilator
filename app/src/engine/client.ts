@@ -37,6 +37,7 @@ export type {
   ChartFormat,
   ChartSummary,
   Coat,
+  CoatOrder,
   Ends,
   FileKind,
   FontSelection,

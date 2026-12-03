@@ -514,6 +514,8 @@ export const text = {
     plate: 'Plate',
     plates: 'Plates',
     plateFor: (i: number, colour: string) => `Plate ${num(i + 1)} · ${hex(colour)}`,
+    coatFor: (coat: number, i: number, colour: string) =>
+      `Coat ${num(coat)} · Plate ${num(i + 1)} · ${hex(colour)}`,
     plateCheck: 'Plate check',
     noWarnings: 'No printability warnings.',
     nothingSelected: 'This paint is unticked, so it has no plate.',
@@ -659,11 +661,11 @@ export const text = {
 
   finishing: {
     heading: 'Plate finishing',
-    marks: { none: 'None', number: 'Plate no.', ral: 'RAL code' },
+    marks: { none: 'None', coat: 'Coat + plate', number: 'Plate no.', ral: 'RAL code' },
     mark: 'Debossed mark',
     chamfer: 'Chamfer (mm)',
     overlap: 'Overlap (mm)',
-    note: 'Marks go in the margin. Chamfers widen openings on the spray side. Overlap tucks earlier coats under later ones.',
+    note: 'Marks go in the margin, the coat number largest. Chamfers widen openings on the spray side. Overlap tucks earlier coats under later ones.',
     markSkipped: (mark: string) => `No room to deboss ${mark} in the solid margin.`,
     chamferLimited: 'Chamfer limited to keep the stencil intact.',
     overlapLimited: 'Paint overlap limited to keep the stencil intact.',
@@ -674,11 +676,17 @@ export const text = {
   },
 
   coating: {
-    heading: 'Paint order',
+    heading: 'Spray order',
     number: (n: number) => `Coat ${num(n)}`,
     earlier: 'Move coat earlier',
     later: 'Move coat later',
-    reset: 'Use palette order',
+    reset: 'Lightest first',
+    orders: { lightest: 'Lightest first', darkest: 'Darkest first', custom: 'Your order' },
+    orderNotes: {
+      lightest: 'Lightest first: each darker coat covers the edges of the lighter ones.',
+      darkest: 'Darkest first, as this project was made. Lightest first usually covers better.',
+      custom: 'Coats in your order. Lightest first usually covers best.'
+    },
     options: 'Coats shown',
     all: 'All coats',
     alongside: 'Show spray preview alongside',

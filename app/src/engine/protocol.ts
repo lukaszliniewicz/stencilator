@@ -8,7 +8,9 @@ export type ProjectMode = 'tiles' | 'freeform';
 export type BedFit = 'as-drawn' | 'quarter-turn' | 'too-large';
 export type BedSize = [widthMm: number, depthMm: number];
 export type SupportKind = 'flat' | 'raised';
-export type Mark = 'none' | 'number' | 'ral';
+export type Mark = 'coat' | 'none' | 'number' | 'ral';
+/** The order of coats the paint order leaves out. */
+export type CoatOrder = 'lightest' | 'darkest';
 export type SupportIssue = 'landings' | 'span' | 'conflict' | 'clearance' | 'suggestion';
 export type Point = [number, number];
 /** Whole micrometres from the plate's bottom-left. */
@@ -76,6 +78,7 @@ export interface ProjectSettings {
     registration_extra_height_mm?: number;
     support_edits?: SupportEdit[];
     paint_order?: string[];
+    coat_order?: CoatOrder;
     finish?: { chamfer_mm: number; overlap_mm: number; mark: Mark; match_ral: boolean };
   };
   stencils: {
@@ -198,6 +201,8 @@ export interface PlateReport {
   unmatched_suggestions?: number;
   mark?: { text: string; applied: boolean };
   ral?: { code: number; colour: string };
+  /** The plate's place in the coat order, from 1: which to spray first. */
+  coat: number;
   chamfer_limited?: boolean;
   overlap_limited?: boolean;
   stencil: string;

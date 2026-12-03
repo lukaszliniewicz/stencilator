@@ -113,14 +113,14 @@ fn an_edit_reply_is_trimmed_inside_and_keeps_its_bridges() {
     let report = json!({
         "palette": vec![json!({"colour": "#000000"}); 20],
         "warnings": vec![json!("x".repeat(2_000)); 20],
-        "plates": [{"paint": 0, "colour": "#000000", "problems": "x".repeat(1_000), "bridges": bridges}],
+        "plates": [{"paint": 0, "coat": 1, "colour": "#000000", "problems": "x".repeat(1_000), "bridges": bridges}],
     });
     let reply = super::compact(json!({"applied": true, "changes": [], "report": report, "written": []}));
     let report = &reply["report"];
     assert_eq!(report["report_truncated"], true);
     assert_eq!(report["warnings"].as_array().unwrap().len(), 12);
     assert_eq!(report["warning_count"], 20);
-    assert_eq!(report["plates"], json!([{"paint": 0, "colour": "#000000", "bridges": bridges}]));
+    assert_eq!(report["plates"], json!([{"paint": 0, "coat": 1, "colour": "#000000", "bridges": bridges}]));
     assert_eq!(reply["applied"], true);
     assert!(reply.get("report_truncated").is_none(), "{reply}");
 }

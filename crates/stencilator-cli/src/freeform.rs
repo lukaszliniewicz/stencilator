@@ -10,8 +10,8 @@ use stencilator_core::colour::Rgb;
 use stencilator_core::drawing::{parse_svg, text_drawing};
 use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
-    Mark, Plate, PlateProblems, PlateReport, RaisedSettings, RoofProfile, Spot, SupportEdit, SupportKind, build_plates,
-    inspect_plate, plate_files, plates_3mf, registration_frame, reports_json,
+    CoatOrder, Mark, Plate, PlateProblems, PlateReport, RaisedSettings, RoofProfile, Spot, SupportEdit, SupportKind,
+    build_plates, inspect_plate, plate_files, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
 use stencilator_core::registration::{Frame, FrameReport};
@@ -169,18 +169,25 @@ struct FinishingArgs {
     /// Tuck earlier coats under later ones wherever their openings meet [default: 0]
     #[arg(long, value_name = "MM", help_heading = "Finishing")]
     overlap: Option<f64>,
-    /// Deboss the margin [possible values: none, number, ral]
-    #[arg(long, value_name = "MARK", value_parser = ["none", "number", "ral"], help_heading = "Finishing")]
+    /// Deboss the margin: coat puts the coat number large, then P and the plate number, then
+    /// the RAL code with --match-ral, as room allows [default: coat] [possible values: coat,
+    /// number, ral, none]
+    #[arg(long, value_name = "MARK", value_parser = ["coat", "number", "ral", "none"], help_heading = "Finishing")]
     mark: Option<String>,
     /// Show approximate RAL Classic paint matches. Pass =false to turn these off.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Finishing")]
     match_ral: Option<bool>,
-    /// Apply these paints first, in this order; others follow in palette order.
+    /// Apply these paints first, in this order; the others follow --coat-order.
     #[arg(long, value_name = "RRGGBB,...", value_delimiter = ',', value_parser = parse_colour, help_heading = "Finishing")]
     paint_order: Vec<Rgb>,
-    /// Clear the paint order in a saved project.
+    /// Clear the paint order in a saved project, so every coat follows --coat-order.
     #[arg(long, conflicts_with = "paint_order", help_heading = "Finishing")]
     palette_order: bool,
+    /// The order of coats not in --paint-order. Lightest first lets darker coats cover the
+    /// edges of lighter ones [default: lightest; darkest in projects saved by earlier versions]
+    /// [possible values: lightest, darkest]
+    #[arg(long, value_name = "ORDER", value_parser = ["lightest", "darkest"], help_heading = "Finishing")]
+    coat_order: Option<String>,
 }
 
 impl FinishingArgs {
@@ -190,10 +197,16 @@ impl FinishingArgs {
         finish.overlap_mm = self.overlap.unwrap_or(finish.overlap_mm);
         finish.match_ral = self.match_ral.unwrap_or(finish.match_ral);
         finish.mark = match self.mark.as_deref() {
+            Some("coat") => Mark::Coat,
             Some("number") => Mark::Number,
             Some("ral") => Mark::Ral,
             Some("none") => Mark::None,
             _ => finish.mark,
+        };
+        freeform.coat_order = match self.coat_order.as_deref() {
+            Some("lightest") => CoatOrder::Lightest,
+            Some("darkest") => CoatOrder::Darkest,
+            _ => freeform.coat_order,
         };
         if self.palette_order || !self.paint_order.is_empty() {
             freeform.paint_order = self.paint_order.iter().copied().map(Colour).collect();
@@ -812,7 +825,7 @@ impl Report<'_> {
         }
         if let Some(first) = self.reports.first() {
             println!(
-                "plates   {:.1} x {:.1} mm, {} mm thick",
+                "plates   {:.1} x {:.1} mm, {} mm thick, in the order to spray them",
                 first.width_mm, first.height_mm, self.project.stencils.thickness_mm
             );
         } else {
@@ -828,7 +841,8 @@ impl Report<'_> {
             let matched =
                 r.ral.map_or_else(String::new, |ral| format!(", RAL {} (approx. {})", ral.code, hex(ral.colour)));
             println!(
-                "  {:>2}  {}  {}, {}, {}, {}{supports}{matched}",
+                "  coat {}, plate {}  {}  {}, {}, {}, {}{supports}{matched}",
+                r.coat,
                 r.paint + 1,
                 hex(r.colour),
                 count(r.openings, "opening", "openings"),

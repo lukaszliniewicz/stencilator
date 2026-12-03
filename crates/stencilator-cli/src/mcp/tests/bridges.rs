@@ -159,7 +159,10 @@ async fn a_summary_keeps_counts_and_the_largest_and_full_keeps_every_spot() {
         let summary = client.call("check_stencil", json!({"design": design})).await["structuredContent"].clone();
         let full = client.call("check_stencil", json!({"design": design, "detail": "full"})).await["structuredContent"]
             .clone();
-        let (short, long) = (&summary["plates"][0], &full["plates"][0]);
+        // The navy plate, palette paint 0, is the second coat: lightest first.
+        let navy = |report: &Value| report["plates"].as_array().unwrap().iter().position(|p| p["paint"] == 0);
+        assert_eq!((navy(&summary), navy(&full)), (Some(1), Some(1)));
+        let (short, long) = (&summary["plates"][1], &full["plates"][1]);
         assert!(short.get("stencil").is_none() && long["stencil"].is_string());
         for kind in ["islands", "thin_webs", "narrow_openings"] {
             assert_eq!(short[kind]["count"], long[kind].as_array().unwrap().len(), "{kind}");
