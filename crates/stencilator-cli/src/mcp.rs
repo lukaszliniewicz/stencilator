@@ -419,7 +419,8 @@ fn compact(mut report: Value) -> Value {
         let total = bridges.len();
         if let Some(plates) = report.get_mut("plates").and_then(Value::as_array_mut) {
             for plate in plates {
-                *plate = serde_json::json!({ "paint": plate["paint"], "colour": plate["colour"] });
+                *plate =
+                    serde_json::json!({ "paint": plate["paint"], "coat": plate["coat"], "colour": plate["colour"] });
             }
             report["plate_count"] = Value::from(total);
         }

@@ -344,12 +344,13 @@ fn fit_paints(image: &Image, settings: &ArtworkSettings) -> Result<Fit, Error> {
 }
 
 /// Paints closer to the canvas colour than [`NOISE`] in every channel take the canvas
-/// colour: nobody paints a background that is all but the canvas already.
+/// colour: nobody paints a background that is all but the canvas already. They keep the
+/// colours they were fitted to, so no neighbouring paint takes those over.
 fn take_the_canvas(fit: &mut Fit, canvas: Rgb) {
     for i in 0..fit.len() {
         let colour = fit.colours[i];
         if colour != canvas && colour.iter().zip(canvas).all(|(a, b)| a.abs_diff(b) <= NOISE) {
-            fit.set_colour(i, canvas);
+            fit.repaint(i, canvas);
         }
     }
 }
@@ -669,6 +670,19 @@ mod tests {
         let dark = ArtworkSettings { background: [10, 10, 10], ..settings };
         let ground = label_picture(&drawing(80, [4, 6, 12, 255]), &dark).unwrap();
         assert_eq!(ground.palette, [[10; 3], BLUE, RED]);
+
+        // A paint that becomes the canvas keeps the colours it was fitted to, so a
+        // neighbour one level darker doesn't take them over.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10">
+            <rect width="10" height="10" fill="#f7f7f7"/><rect x="10" width="10" height="10" fill="#f6f6f6"/></svg>"##;
+        let drawn = label_drawing(&crate::drawing::parse_svg(svg, &[]).unwrap(), &settings).unwrap();
+        assert_eq!(drawn.palette, [[246; 3], WHITE]);
+        assert_eq!(drawn.cell_counts()[0], drawn.cell_counts()[1]);
+        // In black and white on an off-white canvas, the lighter of two greys stays apart.
+        let greys = Image { width: 2, height: 1, rgba: vec![100, 100, 100, 255, 110, 110, 110, 255] };
+        let two_tone = ArtworkSettings { mode: ColourMode::BlackWhite, background: [250; 3], ..settings };
+        let map = label_picture(&greys, &two_tone).unwrap();
+        assert_eq!(map.palette, [[0; 3], [250; 3]]);
     }
 
     #[test]

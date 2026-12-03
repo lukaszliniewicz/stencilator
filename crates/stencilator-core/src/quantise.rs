@@ -239,6 +239,12 @@ impl Fit {
         self.centres[index] = features(self.mode, colour);
     }
 
+    /// Paints `index` in another colour, leaving its centre, and so which colours it
+    /// takes, where it was.
+    pub(crate) fn repaint(&mut self, index: usize, colour: Rgb) {
+        self.colours[index] = colour;
+    }
+
     /// How many paints there are.
     pub(crate) fn len(&self) -> usize {
         self.colours.len()
