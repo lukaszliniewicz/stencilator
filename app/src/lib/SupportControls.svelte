@@ -42,6 +42,17 @@
 />
 {#if kind !== 'none'}
   <p class="note">{words.note}</p>
+  <label class="connector-option">
+    <input
+      type="checkbox"
+      checked={bench.settings.spreadSupports}
+      onchange={(event) => {
+        bench.change('spreadSupports', event.currentTarget.checked);
+      }}
+    />
+    {words.spread}
+  </label>
+  {#if !bench.settings.spreadSupports}<p class="note">{words.legacySpreadNote}</p>{/if}
   {#if raised}
     <details>
       <summary>{words.beamSettings}</summary>

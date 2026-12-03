@@ -79,6 +79,7 @@ export interface ProjectSettings {
     support_edits?: SupportEdit[];
     paint_order?: string[];
     coat_order?: CoatOrder;
+    spread_supports?: boolean;
     finish?: { chamfer_mm: number; overlap_mm: number; mark: Mark; match_ral: boolean };
   };
   stencils: {

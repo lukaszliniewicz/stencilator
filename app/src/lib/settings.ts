@@ -49,6 +49,8 @@ export interface Settings {
   normalRoof: boolean;
   chamferFeet: boolean;
   smoothJoins: boolean;
+  /** Spread suggested bridges round each island; off keeps an older project's placement. */
+  spreadSupports: boolean;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   registrationRimMm: number;
@@ -95,13 +97,14 @@ const DEFAULTS: Readonly<Settings> = {
   supportKind: 'none',
   bridgeWidthMm: 1.2,
   connectorWidthMm: 1.2,
-  connectorClearanceMm: 4,
+  connectorClearanceMm: 5,
   beamMm: 1,
   warnSpanMm: 40,
   connectorRoof: 'flat',
   normalRoof: true,
   chamferFeet: true,
   smoothJoins: true,
+  spreadSupports: true,
   supportEdits: [],
   registrationClearanceMm: null,
   registrationRimMm: 5,
@@ -205,6 +208,7 @@ export function sanitise(value: unknown): Settings {
     normalRoof: stored.normalRoof !== false,
     chamferFeet: stored.chamferFeet !== false,
     smoothJoins: stored.smoothJoins !== false,
+    spreadSupports: stored.spreadSupports !== false,
     supportEdits: [],
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
@@ -502,6 +506,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
+      ...(s.spreadSupports ? {} : { spread_supports: false }),
       ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== DEFAULTS.mark || s.matchRal
         ? {
             finish: {
@@ -557,6 +562,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
+    spreadSupports: f.spread_supports ?? DEFAULTS.spreadSupports,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,

@@ -17,9 +17,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use stencilator_core::Error;
 use stencilator_core::plate::{
-    BridgeChange, BridgeRefusal, BridgeScope, Ends, MeshPreviewOptions, Plate, PreviewLayers, PreviewOptions,
-    RaisedDimensions, RoofProfile, SupportDrawing, SupportEdit, SupportIssue, SupportKind, apply_bridge_changes,
-    mesh_preview_png, plate_preview_png,
+    BridgeChange, BridgeRefusal, BridgeScope, Ends, MeshPreviewOptions, Plate, PlateSettings, PreviewLayers,
+    PreviewOptions, RaisedDimensions, RoofProfile, SupportDrawing, SupportEdit, SupportIssue, SupportKind,
+    apply_bridge_changes, mesh_preview_png, plate_preview_png,
 };
 use stencilator_core::project::{Colour, Project};
 
@@ -216,8 +216,7 @@ pub(super) fn preview(
     let (project, built) = super::build_freeform(workspace, request.design, context)?;
     let index = locate(&built, request.plate)?;
     active(context)?;
-    let edits = &project.plate_settings().support_edits;
-    let blocks = picture(&built, index, request.plate, edits, options)?;
+    let blocks = picture(&built, index, request.plate, &project.plate_settings(), options)?;
     Ok(Reply::Content(blocks))
 }
 
@@ -263,7 +262,7 @@ fn preview_3d(
         "elevation_deg": options.elevation_deg,
         "focused_bridge": request.bridge,
         "origin": "bottom-left, y up",
-        "bridges": bridges_json(plate, &project.plate_settings().support_edits),
+        "bridges": bridges_json(plate, &project.plate_settings()),
     });
     Ok(Reply::Content(vec![
         ContentBlock::image(STANDARD.encode(&preview.png), "image/png"),
@@ -276,7 +275,7 @@ fn picture(
     built: &freeform::Built,
     index: usize,
     number: u32,
-    edits: &[SupportEdit],
+    settings: &PlateSettings,
     options: PreviewOptions,
 ) -> Result<Vec<ContentBlock>, String> {
     let plate = &built.plates[index];
@@ -289,7 +288,7 @@ fn picture(
         "height_mm": f64::from(plate.size_um.1) / 1000.0,
         "px_per_mm": (preview.px_per_mm * 10_000.0).round() / 10_000.0,
         "origin": "bottom-left, y up",
-        "bridges": bridges_json(plate, edits),
+        "bridges": bridges_json(plate, settings),
     });
     Ok(vec![ContentBlock::image(STANDARD.encode(&preview.png), "image/png"), ContentBlock::text(text.to_string())])
 }
@@ -607,7 +606,7 @@ pub(super) fn edit(
     let edited = locate(&built, request.plate)?;
     let mut blocks = vec![ContentBlock::text(compact(result).to_string())];
     blocks.extend(
-        picture(&built, edited, request.plate, &project.plate_settings().support_edits, PreviewOptions::default())?
+        picture(&built, edited, request.plate, &project.plate_settings(), PreviewOptions::default())?
             .into_iter()
             .take(1),
     );

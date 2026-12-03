@@ -189,7 +189,7 @@ Free-form plates with flat bridges or raised connectors list their bridges in
 the check report as `bridges`, in the order the web app numbers them:
 
 ```json
-{"id": 3, "ends_mm": [[8.7, 26.25], [18.4, 26.25]], "source": "suggested", "span_mm": 7.3}
+{"id": 3, "ends_mm": [[7.8, 26.25], [19.3, 26.25]], "source": "suggested", "span_mm": 9.1}
 ```
 
 Plates are numbered from 1 by their paint, as "Plate N" in the web app, and so
@@ -205,7 +205,11 @@ feet. Zero is not a guarantee of strength or spray coverage. For placed raised
 bridges, `gap_mm` measures between the pillars and `foot_flares_mm` lists the
 extra landing at each end, in the same order as `ends_mm`; 0 means plain.
 A saved edit that no longer fits has an `issue` code instead of a
-`span_mm`. A bridge with its own dimensions has `raised` with the ones it uses.
+`span_mm`. A bridge with its own dimensions has `raised` with the ones it uses:
+set by an edit, or widened because it is all that holds an island. Two
+suggestions in line that meet on a small island share one pillar there, and so
+hold it from both sides. A design from a project saved before format 10 keeps
+the original placement; set `"freeform": {"spread_supports": true}` to spread it.
 The spots in a report (islands, thin webs, narrow openings) are in the same
 frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's box, and the
 `warnings` name its centre.

@@ -69,7 +69,10 @@ before format 9 that leaves `coat_order` out keeps darkest first, as it was made
 and one that leaves out `finish.mark` keeps a plain margin. `finish.mark` is
 `"coat"` (the default: the coat number large, then `P` and the plate number, then
 the RAL code when `match_ral` is on, as room allows), `"number"`, `"ral"` or
-`"none"`. Manual support edits are
+`"none"`. `freeform.spread_supports`, on unless set to `false`, spreads the
+suggested supports round each island and sets raised feet back from the openings.
+A project saved before format 10 that leaves it out keeps the original placement,
+so its plates and the support edits saved with it stay as they were. Manual support edits are
 stored in `freeform.support_edits`: each names a `paint`, a `kind` (`"flat"` or
 `"raised"`) and the `original` and/or new `ends` of a support. Each pair of ends
 is `[[x1, y1], [x2, y2]]` in integer micrometres from the plate's bottom-left
@@ -105,6 +108,7 @@ project's raised connector settings. The CLI sets the project roof with
 | 7      | Continuous foot bevels and flush sloped-roof shoulders                                             |
 | 8      | Custom registration frame rim width or height                                                   |
 | 9      | Lightest-first coats or coat marks, the defaults for new projects                               |
+| 10     | Spread supports, the default for new projects                                                   |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

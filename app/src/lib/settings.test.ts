@@ -40,11 +40,12 @@ describe('settings', () => {
       supportKind: 'none',
       bridgeWidthMm: 1.2,
       connectorWidthMm: 1.2,
-      connectorClearanceMm: 4,
+      connectorClearanceMm: 5,
       connectorRoof: 'flat',
       normalRoof: true,
       chamferFeet: true,
       smoothJoins: true,
+      spreadSupports: true,
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
@@ -77,6 +78,14 @@ describe('settings', () => {
     expect(sanitise({ mark: 'none' })).toMatchObject({ coatOrder: 'lightest', mark: 'coat' });
     expect(sanitise({ mark: 'none', coatOrder: 'lightest' }).mark).toBe('none');
     expect(sanitise({ mark: 'ral' }).mark).toBe('ral');
+  });
+
+  it('spreads bridges, and keeps an older project placed as it was', () => {
+    expect(toProjectSettings(defaults).freeform).not.toHaveProperty('spread_supports');
+    const older = toProjectSettings({ ...defaults, spreadSupports: false });
+    expect(older.freeform.spread_supports).toBe(false);
+    expect(fromProjectSettings(older).spreadSupports).toBe(false);
+    expect(fromProjectSettings(toProjectSettings(defaults)).spreadSupports).toBe(true);
   });
 
   it('keeps an older frame flush and round-trips custom frame dimensions', () => {
@@ -227,7 +236,7 @@ describe('settings', () => {
       bedWidthMm: 256,
       marginMm: 10,
       thicknessMm: 1.2,
-      connectorClearanceMm: 4,
+      connectorClearanceMm: 5,
       chamferMm: 0
     });
     expect(normaliseDefaults(undefined)).toEqual(defaults);

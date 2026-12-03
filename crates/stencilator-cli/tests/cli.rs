@@ -250,6 +250,28 @@ fn typed_text_is_saved_as_a_project_that_opens_again() {
 }
 
 #[test]
+fn supports_are_spread_unless_the_project_keeps_the_original_placement() {
+    let dir = workspace("spread");
+    let stl = |folder: &str| fs::read(dir.join(folder).join("plate-01-000000.stl")).unwrap();
+    let raised = ["freeform", "--text", "O", "--raised-connectors"];
+    report(&dir, &[&raised[..], &["--stencils", "spread", "--save", "spread.stencilator"]].concat());
+    let original = ["--spread-supports=false", "--stencils", "original", "--save", "original.stencilator"];
+    report(&dir, &[&raised[..], &original[..]].concat());
+    let saved =
+        |name: &str| -> serde_json::Value { serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap() };
+    assert!(saved("spread.stencilator")["freeform"].get("spread_supports").is_none());
+    assert_eq!(saved("spread.stencilator")["stencilator"], 10);
+    assert_eq!(saved("original.stencilator")["freeform"]["spread_supports"], false);
+    assert_ne!(stl("spread"), stl("original"));
+    // Reopened, a project keeps its placement until told otherwise.
+    report(&dir, &["freeform", "original.stencilator", "--stencils", "again"]);
+    assert_eq!(stl("again"), stl("original"));
+    report(&dir, &["freeform", "original.stencilator", "--spread-supports", "--stencils", "opted-in"]);
+    assert_eq!(stl("opted-in"), stl("spread"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn flat_bridges_survive_project_save_and_can_be_turned_off() {
     let dir = workspace("flat-bridges");
     let original = report(&dir, &["freeform", "--text", "O", "--3mf", "original.3mf"]);
@@ -263,7 +285,7 @@ fn flat_bridges_survive_project_save_and_can_be_turned_off() {
     assert_eq!(plate["flat_bridges"]["count"], 2);
     assert!(bridged["warnings"].as_array().unwrap().iter().all(|w| !w.as_str().unwrap().contains("could be traced")));
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("bridged.stencilator")).unwrap()).unwrap();
-    assert_eq!(saved["stencilator"], 9);
+    assert_eq!(saved["stencilator"], 10);
     assert_eq!(saved["freeform"]["bridge_width_mm"], 1.2);
     let again = report(&dir, &["freeform", "bridged.stencilator", "--3mf", "reopened.3mf"]);
     let print = |name| fs::read(dir.join(name)).unwrap();
@@ -276,7 +298,7 @@ fn flat_bridges_survive_project_save_and_can_be_turned_off() {
         &["freeform", "bridged.stencilator", "--flat-bridges=0", "--3mf", "plain.3mf", "--save", "plain.stencilator"],
     );
     let saved: serde_json::Value = serde_json::from_slice(&print("plain.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 9);
+    assert_eq!(saved["stencilator"], 10);
     assert_eq!(plain["plates"], original["plates"]);
     assert_eq!(print("plain.3mf"), print("original.3mf"));
     fs::remove_dir_all(&dir).unwrap();
@@ -356,7 +378,7 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
     let file = |name| fs::read(dir.join(name)).unwrap();
     assert_eq!(file("frame.stl"), file("plates/registration-frame.stl"));
     let saved: serde_json::Value = serde_json::from_slice(&file("keyed.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 9);
+    assert_eq!(saved["stencilator"], 10);
     assert_eq!(saved["freeform"]["registration_clearance_mm"], 0.3);
     let again = report(&dir, &["freeform", "keyed.stencilator", "--3mf", "again.3mf"]);
     assert_eq!(again["frame"], keyed["frame"]);
@@ -377,7 +399,7 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
     assert_eq!(disabled["plates"], plain["plates"]);
     assert_eq!(file("disabled.3mf"), file("plain.3mf"));
     let saved: serde_json::Value = serde_json::from_slice(&file("disabled.stencilator")).unwrap();
-    assert_eq!(saved["stencilator"], 9);
+    assert_eq!(saved["stencilator"], 10);
 
     let frame = file("frame.stl");
     let absolute = dir.join("new/registration-frame.stl");
