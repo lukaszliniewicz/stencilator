@@ -439,7 +439,7 @@ export function createHandlers(
         return freeform(request.settings, request.edits, progress);
       case 'plateDrawing':
         return {
-          value: JSON.parse(builtPlates().drawing(request.index)) as PlateDrawing,
+          value: JSON.parse(builtPlates().drawing(request.index, request.fill)) as PlateDrawing,
           transfer: []
         };
       case 'supportIssue': {
@@ -454,7 +454,7 @@ export function createHandlers(
       case 'paintPaths':
         return { value: JSON.parse(plates?.paintPaths() ?? '[]') as Coat[], transfer: [] };
       case 'plateFile':
-        return file(builtPlates().stl(request.index, opened().project));
+        return file(builtPlates().stl(request.index, opened().project, request.fill));
       case 'frameFile':
         return file(builtPlates().frameStl(opened().project));
       case 'platesZip':

@@ -32,6 +32,7 @@ import { hexToNumber, rgbToHex } from './colour';
 import { save } from './download';
 import { History } from './history';
 import { latest } from './latest';
+import { fillPartId, fillPartPaint, type PartId } from './part-id';
 import {
   baseName,
   chartFileName,
@@ -164,6 +165,7 @@ export class Workbench {
     return { mode: settings.mode, summary };
   });
   readonly #draw = latest((index: number) => this.#engine.plateDrawing(index));
+  readonly #drawFill = latest((index: number) => this.#engine.plateDrawing(index, true));
   readonly #paths = latest<undefined, Coat[]>(() => this.#engine.paintPaths());
   #history: History<Edit>;
   readonly #histories = new SvelteMap<string, SavedHistory>();
@@ -180,6 +182,7 @@ export class Workbench {
     kind: Settings['supportKind'];
     drawing: PlateDrawing;
   }>();
+  #fillDrawn = $state.raw<{ forPlate: PlateReport; drawing: PlateDrawing }>();
   #paintedPaths = $state.raw<{ forBuild: FreeformSummary; coats: Coat[] }>();
 
   settings: Settings = $state(sanitise(readStored(SETTINGS_KEY)));
@@ -206,7 +209,8 @@ export class Workbench {
   highlights = $state({ islands: true, webs: true, openings: true });
   /** The plate seated in its frame, or lifted above it, in the 3D view. */
   assembly = $state<'seated' | 'exploded'>('seated');
-  bedPart = $state<'frame' | null>(null);
+  /** The frame, or the selected plate's fill plate, on the bed instead of the plate itself. */
+  bedPart = $state<'frame' | 'fill' | null>(null);
   screen: Screen = $state('bench');
   selected = $state(0);
   #support = $state.raw<SupportDrawing>();
@@ -264,6 +268,19 @@ export class Workbench {
   readonly drawing = $derived(
     this.#drawn?.forPlate === this.selectedPlate ? this.#drawn?.drawing : undefined
   );
+  readonly fillDrawing = $derived(
+    this.#fillDrawn && this.#fillDrawn.forPlate === this.selectedPlate?.fill
+      ? this.#fillDrawn.drawing
+      : undefined
+  );
+  /** The part on the bed: the frame, the selected plate's fill plate, or the selected plate. */
+  readonly bedPartId = $derived<PartId>(
+    this.bedPart === 'frame'
+      ? 'frame'
+      : this.bedPart === 'fill' && this.selectedPlate?.fill
+        ? fillPartId(this.selected)
+        : this.selected
+  );
   /** Keep the sidebar list in place while a new drawing for this paint and bridge kind is prepared. */
   readonly supportListDrawing = $derived(
     this.#drawn?.kind === this.settings.supportKind &&
@@ -282,6 +299,20 @@ export class Workbench {
   readonly selectedSupport = $derived(
     this.#support && this.drawing?.supports?.includes(this.#support) ? this.#support : undefined
   );
+
+  /** The drawing of a selected plate or of its fill plate, once the engine has drawn it. */
+  drawingFor(plate: PlateReport | undefined): PlateDrawing | undefined {
+    if (!plate) return;
+    if (plate === this.selectedPlate) return this.drawing;
+    return plate === this.selectedPlate?.fill ? this.fillDrawing : undefined;
+  }
+
+  /** Where a plate or fill plate is among the built plates. */
+  #locate(plate: PlateReport): { index: number; fill: boolean } | undefined {
+    const plates = this.freeform?.plates ?? [];
+    const index = plates.findIndex((built) => built === plate || built.fill === plate);
+    return index < 0 ? undefined : { index, fill: plates[index] !== plate };
+  }
 
   constructor() {
     this.#history = new History(this.#snapshot(), sameEdit);
@@ -408,6 +439,41 @@ export class Workbench {
         }
       );
     });
+
+    $effect(() => {
+      this.#drawFillPlate();
+    });
+  }
+
+  #drawFillPlate(): void {
+    const plate = this.selectedPlate;
+    const fill = plate?.fill;
+    if (
+      !plate ||
+      !fill ||
+      this.fillDrawing ||
+      this.bedPart !== 'fill' ||
+      this.view !== 'stencil' ||
+      this.screen !== 'bench' ||
+      this.opening ||
+      !this.current ||
+      !this.valid
+    )
+      return;
+    const index = this.freeform?.plates.indexOf(plate) ?? -1;
+    if (index < 0) return;
+    void this.#drawFill(index).then(
+      (outcome) => {
+        if (!outcome.superseded && this.selectedPlate?.fill === fill) {
+          this.#fillDrawn = { forPlate: fill, drawing: outcome.result };
+        }
+      },
+      (error: unknown) => {
+        if (this.current && this.valid && this.selectedPlate?.fill === fill && !this.opening) {
+          this.#actionProblem = message(error);
+        }
+      }
+    );
   }
 
   #snapshot(): Edit {
@@ -440,8 +506,16 @@ export class Workbench {
     if (Object.is(this.settings[key], value)) return;
     this.#changing();
     this.settings[key] = value;
-    if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
+    if (this.#bedPartGone()) this.bedPart = null;
   };
+
+  /** Whether the frame on the bed no longer exists. A fill plate falls back to its plate by itself. */
+  #bedPartGone(): boolean {
+    return (
+      this.bedPart === 'frame' &&
+      (!this.isFreeform || this.settings.registrationClearanceMm === null)
+    );
+  }
 
   pickSizing = (sizing: Settings['sizing']): void => {
     if (sizing === this.settings.sizing) return;
@@ -1078,7 +1152,7 @@ export class Workbench {
       this.editVersion++;
       if (cached) this.settings = { ...cached.edit.settings };
       if (!replace) this.#sizingPicked = cached?.edit.sizingPicked ?? false;
-      if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
+      if (this.#bedPartGone()) this.bedPart = null;
       if (source.kind === 'picture' && this.settings.sizeMode === 'natural')
         this.settings.sizeMode = 'width';
       this.typed = cached ? cached.edit.typed : source.kind === 'text' ? source.style : undefined;
@@ -1123,7 +1197,7 @@ export class Workbench {
       this.#changing();
       this.settings = { ...edit.settings };
       this.#sizingPicked = edit.sizingPicked;
-      if (!this.isFreeform || this.settings.registrationClearanceMm === null) this.bedPart = null;
+      if (this.#bedPartGone()) this.bedPart = null;
       if (this.settings.projectMode === 'tiles' && this.view === 'result') this.view = 'chart';
       this.typed = edit.typed;
       this.fonts = edit.fonts;
@@ -1179,11 +1253,13 @@ export class Workbench {
     );
   };
 
-  savePlate = (index: number): Promise<void> => {
-    const plate = this.freeform?.plates[index];
+  /** Saves a plate, or with `fill` its fill plate, as STL. */
+  savePlate = (index: number, fill = false): Promise<void> => {
+    const built = this.freeform?.plates[index];
+    const plate = fill ? built?.fill : built;
     if (!this.ready || !this.isFreeform || !plate) return Promise.resolve();
     return this.#save(stencilFileName(this.base, plate.stencil), 'model/stl', () =>
-      this.#engine.plateFile(index)
+      this.#engine.plateFile(index, fill)
     );
   };
 
@@ -1198,11 +1274,11 @@ export class Workbench {
   async printMeshes(plate: PlateReport): Promise<PrintMeshes | undefined> {
     const build = this.freeform;
     if (!this.ready || !build) return;
-    const index = build.plates.indexOf(plate);
-    if (index < 0) return;
+    const found = this.#locate(plate);
+    if (!found) return;
     const serial = this.#buildSerial;
     const [mesh, frame] = await Promise.all([
-      this.#engine.plateFile(index),
+      this.#engine.plateFile(found.index, found.fill),
       build.frame ? this.#engine.frameFile() : undefined
     ]);
     if (serial !== this.#buildSerial || this.opening) return;
@@ -1213,25 +1289,30 @@ export class Workbench {
     };
   }
 
-  showBedPart = (part: 'frame' | number): void => {
+  showBedPart = (part: PartId): void => {
     if (part === 'frame') {
       this.cancelSupport();
       this.bedPart = 'frame';
+    } else if (typeof part === 'string') {
+      // A fill plate has no bridges, so none of its plate's stays chosen.
+      this.cancelSupport();
+      this.select(fillPartPaint(part));
+      this.bedPart = 'fill';
     } else this.select(part);
   };
 
-  async bedMesh(part: 'frame' | number): Promise<Uint8Array | undefined> {
+  async bedMesh(part: PartId): Promise<Uint8Array | undefined> {
     if (!this.ready) return;
     const serial = this.#buildSerial;
-    const index = this.freeform?.plates.findIndex((plate) => plate.paint === part) ?? -1;
-    const mesh =
-      part === 'frame'
-        ? await this.#engine.frameFile()
-        : this.isFreeform
-          ? index < 0
-            ? undefined
-            : await this.#engine.plateFile(index)
-          : await this.#engine.stencil(part, this.settings.thicknessMm);
+    let mesh: Uint8Array | undefined;
+    if (part === 'frame') mesh = await this.#engine.frameFile();
+    else if (!this.isFreeform) {
+      mesh = await this.#engine.stencil(Number(part), this.settings.thicknessMm);
+    } else {
+      const paint = typeof part === 'string' ? fillPartPaint(part) : part;
+      const index = this.freeform?.plates.findIndex((plate) => plate.paint === paint) ?? -1;
+      if (index >= 0) mesh = await this.#engine.plateFile(index, typeof part === 'string');
+    }
     return !this.opening && serial === this.#buildSerial ? mesh : undefined;
   }
 

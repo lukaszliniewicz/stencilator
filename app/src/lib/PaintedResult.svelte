@@ -13,6 +13,12 @@
   let step = $state(-1);
   const currentStep = $derived(step < (coats?.length ?? 0) ? step : -1);
   const visible = $derived(currentStep < 0 ? coats : coats?.slice(0, currentStep));
+  /** Each entry's coat, from 1: a fill plate's windows belong to the coat before them. */
+  const numbers = $derived.by(() => {
+    let coat = 0;
+    return (coats ?? []).map((entry) => (entry.fill ? coat : ++coat));
+  });
+  const key = (coat: Coat): string => `${String(coat.paint)}${coat.fill ? '-fill' : ''}`;
 </script>
 
 <figure class="result" class:faded style:width="{width}px">
@@ -25,8 +31,10 @@
           value={currentStep}
           onchange={(event) => (step = Number(event.currentTarget.value))}
         >
-          {#each coats.slice(0, -1) as coat, i (coat.paint)}
-            <option value={i + 1}>{text.coating.number(i + 1)}</option>
+          {#each coats.slice(0, -1) as coat, i (key(coat))}
+            <option value={i + 1}>
+              {(coat.fill ? text.coating.fillNumber : text.coating.number)(numbers[i] ?? i + 1)}
+            </option>
           {/each}
           <option value={-1}>{text.coating.all}</option>
         </select>
@@ -39,8 +47,14 @@
       aria-label={text.coating.preview}
     >
       <rect width={summary.widthMm} height={summary.heightMm} fill={summary.background} />
-      {#each visible ?? [] as coat (coat.paint)}
-        <path d={coat.path} fill={coat.colour} fill-rule="evenodd" data-paint={coat.paint} />
+      {#each visible ?? [] as coat (key(coat))}
+        <path
+          d={coat.path}
+          fill={coat.colour}
+          fill-rule="evenodd"
+          data-paint={coat.paint}
+          data-fill={coat.fill ? '' : undefined}
+        />
       {/each}
     </svg>
     {#if !coats.length}<p class="note">{text.freeform.noneTicked}</p>{/if}

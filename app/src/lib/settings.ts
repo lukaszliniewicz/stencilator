@@ -51,6 +51,10 @@ export interface Settings {
   smoothJoins: boolean;
   /** Spread suggested bridges round each island; off keeps an older project's placement. */
   spreadSupports: boolean;
+  /** A fill plate after each plate with flat bridges, open only where its bridges lie. */
+  fillPlates: boolean;
+  /** How far each fill plate window reaches beyond its bridge. */
+  fillOverlapMm: number;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   registrationRimMm: number;
@@ -105,6 +109,8 @@ const DEFAULTS: Readonly<Settings> = {
   chamferFeet: true,
   smoothJoins: true,
   spreadSupports: true,
+  fillPlates: false,
+  fillOverlapMm: 1,
   supportEdits: [],
   registrationClearanceMm: null,
   registrationRimMm: 5,
@@ -209,6 +215,8 @@ export function sanitise(value: unknown): Settings {
     chamferFeet: stored.chamferFeet !== false,
     smoothJoins: stored.smoothJoins !== false,
     spreadSupports: stored.spreadSupports !== false,
+    fillPlates: stored.fillPlates === true,
+    fillOverlapMm: number('fillOverlapMm'),
     supportEdits: [],
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
@@ -251,6 +259,8 @@ const CONNECTOR_RANGES = {
 // Match the engine's frame ranges when retaining settings for a disabled frame.
 const FRAME_RIM_MM = [4, 20] as const;
 const FRAME_EXTRA_HEIGHT_MM = [0, 3] as const;
+// The engine checks a fill overlap even while flat bridges are off.
+const FILL_OVERLAP_MM = [0.1, 3] as const;
 
 /**
  * The engine's accepted settings ranges, which a saved default must meet in every mode.
@@ -278,6 +288,7 @@ const DEFAULT_RANGES: Partial<Record<NumberKey, NumberRange>> = {
   minWebMm: [0.1, 5],
   minOpeningMm: [0.1, 5],
   bridgeWidthMm: [0.6, 5],
+  fillOverlapMm: FILL_OVERLAP_MM,
   ...CONNECTOR_RANGES,
   warnSpanMm: [1, 200],
   thicknessMm: THICKNESS_MM,
@@ -499,6 +510,11 @@ export function toProjectSettings(s: Settings): ProjectSettings {
   const keepHeight =
     frameHeight !== null &&
     (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
+  // A hidden fill overlap falls back to the default rather than block other bridges.
+  const fillOverlap =
+    s.supportKind === 'flat' || inRange(s.fillOverlapMm, FILL_OVERLAP_MM)
+      ? entered(s.fillOverlapMm)
+      : DEFAULTS.fillOverlapMm;
   return {
     mode: s.projectMode,
     colours: { mode: s.mode, count: whole(s.colours), background: s.background },
@@ -519,6 +535,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       min_opening_mm: entered(s.minOpeningMm),
       ...(s.supportKind === 'flat' ? { bridge_width_mm: entered(s.bridgeWidthMm) } : {}),
       ...(s.supportKind === 'raised' ? { raised_connectors: raised } : {}),
+      ...(s.fillPlates ? { fill_overlap_mm: fillOverlap } : {}),
       ...(s.supportKind !== 'flat' && customFlat
         ? { inactive_bridge_width_mm: s.bridgeWidthMm }
         : {}),
@@ -586,6 +603,8 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
     spreadSupports: f.spread_supports ?? DEFAULTS.spreadSupports,
+    fillPlates: f.fill_overlap_mm !== undefined,
+    fillOverlapMm: f.fill_overlap_mm ?? DEFAULTS.fillOverlapMm,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,

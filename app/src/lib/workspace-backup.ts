@@ -292,7 +292,10 @@ function decodeView(value: unknown): SavedProject['view'] {
   if (selectedColour === undefined || (selectedColour !== null && !HEX.test(selectedColour))) {
     throw new WorkspaceError('invalid');
   }
-  if ((obj.bedPart !== null && obj.bedPart !== 'frame') || typeof obj.comparePaint !== 'boolean')
+  if (
+    (obj.bedPart !== null && obj.bedPart !== 'frame' && obj.bedPart !== 'fill') ||
+    typeof obj.comparePaint !== 'boolean'
+  )
     throw new WorkspaceError('invalid');
   return {
     view: obj.view as SavedProject['view']['view'],

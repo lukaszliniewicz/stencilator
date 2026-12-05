@@ -72,10 +72,14 @@ Coats go on lightest first, so each darker coat covers the edges of the
 lighter ones; change the order in the paint list and check **Spray preview**
 for the shapes the coats will cover, including gaps from flat bridges. This
 preview uses the openings against the work; it doesn't simulate spray angle or
-bleed. Each plate's margin carries its coat number, large, then `P` and its
-plate number. Under **Detail & finishing**, you can widen the spray side of the
-openings, overlap neighbouring coats so lighter paint tucks under darker, add
-an approximate RAL paint code to the mark, or change the mark.
+bleed. To cover those lines, tick **Add a fill plate for the gaps** under
+**Bridges** (`--fill-plates` on the command line). Each plate with flat bridges
+then gets a fill plate, solid except for windows over the strips its bridges
+cross, to spray straight after it. Each plate's margin carries its coat number,
+large, then `P` and its plate number; a fill plate's adds `F`. Under **Detail &
+finishing**, you can widen the spray side of the openings, overlap neighbouring
+coats so lighter paint tucks under darker, add an approximate RAL paint code to
+the mark, or change the mark.
 
 The raised connector dimensions and frame clearance are starting points.
 Print and spray a small sample to check strength, fit and coverage before
@@ -90,7 +94,7 @@ folder. In Windows PowerShell, use `.\stencilator.exe` in place of `./stencilato
 Make an 80 mm-wide stencil from text, with flat bridges to hold the centres:
 
 ```sh
-./stencilator freeform --text "HELLO" --width 80 --flat-bridges --3mf hello.3mf --save hello.stencilator
+./stencilator freeform --text "HELLO" --width 80 --flat-bridges --fill-plates --3mf hello.3mf --save hello.stencilator
 ```
 
 Make a chart with up to six paints and a ZIP of stencils from your own picture:

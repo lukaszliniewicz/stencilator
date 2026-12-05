@@ -2,7 +2,11 @@
   import type { PlateReport } from '../engine/client';
   import { text } from './text';
 
-  let { plate, includeFit = true }: { plate: PlateReport; includeFit?: boolean } = $props();
+  let {
+    plate,
+    includeFit = true,
+    fill = false
+  }: { plate: PlateReport; includeFit?: boolean; fill?: boolean } = $props();
   const words = text.freeform;
   const flat = $derived(plate.flat_bridges);
   const raised = $derived(plate.raised_connectors);
@@ -19,13 +23,15 @@
     ...(plate.narrow_openings.length ? [words.narrowOpenings(plate.narrow_openings.length)] : []),
     ...(plate.mark && !plate.mark.applied ? [text.finishing.markSkipped(plate.mark.text)] : []),
     ...(plate.chamfer_limited ? [text.finishing.chamferLimited] : []),
-    ...(plate.overlap_limited ? [text.finishing.overlapLimited] : []),
+    ...(plate.overlap_limited ? [fill ? words.fillLimited : text.finishing.overlapLimited] : []),
     ...(includeFit && plate.bed_fit !== 'as-drawn' ? [text.bed.fit[plate.bed_fit]] : [])
   ]);
 </script>
 
 {#if flat?.count}
-  <p class="note">{words.flatBridgesAdded(flat.count, flat.covered_mm2)}</p>
+  <p class="note">
+    {(plate.fill ? words.flatBridgesFilled : words.flatBridgesAdded)(flat.count, flat.covered_mm2)}
+  </p>
 {/if}
 {#if raised?.count}
   <p class="note">{text.supports.count(raised.count)}</p>

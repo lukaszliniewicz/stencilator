@@ -14,6 +14,7 @@
 //! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
 //! Lightest-first coats and coat marks need format 9: a project of an earlier format that
 //! says nothing of them keeps darkest-first coats and plain margins, as it was made.
+//! Spread supports need format 10, and fill plates format 11.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -42,7 +43,7 @@ use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = SPREAD_FORMAT;
+pub const FORMAT: u32 = FILL_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -55,6 +56,7 @@ const SMOOTH_JOINS_FORMAT: u32 = 7;
 const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 const COAT_FORMAT: u32 = 9;
 const SPREAD_FORMAT: u32 = 10;
+const FILL_FORMAT: u32 = 11;
 /// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
 const EARLIER_CLEARANCE_MM: f64 = 4.0;
 
@@ -371,6 +373,11 @@ pub struct Freeform {
     /// Trial raised connectors, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_connectors: Option<RaisedSettings>,
+    /// Adds a fill plate after each plate with flat bridges, solid except for windows over
+    /// the strips those bridges cover: how far, in millimetres, each window reaches beyond
+    /// its bridge (0.1 to 3, default 1). Kept while bridges are raised or off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_overlap_mm: Option<f64>,
     /// A custom flat bridge width to use the next time flat bridges are enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inactive_bridge_width_mm: Option<f64>,
@@ -411,6 +418,7 @@ impl Default for Freeform {
             registration_rim_mm: plates.registration_rim_mm,
             registration_extra_height_mm: plates.registration_extra_height_mm,
             raised_connectors: plates.raised_connectors,
+            fill_overlap_mm: plates.fill_overlap_mm,
             inactive_bridge_width_mm: None,
             inactive_raised_connectors: None,
             support_edits: plates.support_edits,
@@ -669,6 +677,7 @@ impl Project {
             registration_rim_mm: f.registration_rim_mm,
             registration_extra_height_mm: f.registration_extra_height_mm,
             raised_connectors: f.raised_connectors,
+            fill_overlap_mm: f.fill_overlap_mm,
             support_edits: f.support_edits.clone(),
             paint_order: f.paint_order.iter().map(|colour| colour.0).collect(),
             coat_order: f.coat_order,
@@ -689,6 +698,7 @@ impl Project {
         self.freeform.registration_rim_mm = settings.registration_rim_mm;
         self.freeform.registration_extra_height_mm = settings.registration_extra_height_mm;
         self.freeform.raised_connectors = settings.raised_connectors;
+        self.freeform.fill_overlap_mm = settings.fill_overlap_mm;
         self.freeform.support_edits.clone_from(&settings.support_edits);
         self.freeform.paint_order = settings.paint_order.iter().copied().map(Colour).collect();
         self.freeform.coat_order = settings.coat_order;
@@ -843,7 +853,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.spread_supports {
+        if freeform.fill_overlap_mm.is_some() {
+            (FILL_FORMAT, "fill plates")
+        } else if freeform.spread_supports {
             (SPREAD_FORMAT, "spread supports")
         } else if freeform.coat_order == CoatOrder::Lightest || freeform.finish.mark == Mark::Coat {
             (COAT_FORMAT, "lightest-first coats or coat marks")
@@ -1183,8 +1195,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 11}"#),
-            "This project was saved by a newer version of Stencilator (format 11); this one opens up to format 10. \
+            message(r#"{"stencilator": 12}"#),
+            "This project was saved by a newer version of Stencilator (format 12); this one opens up to format 11. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1313,6 +1325,25 @@ mod tests {
         older["freeform"]["spread_supports"] = true.into();
         let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
         assert_eq!(refused, "A project with spread supports needs format 10.");
+    }
+
+    #[test]
+    fn fill_plates_need_format_eleven_and_wait_for_flat_bridges() {
+        let mut filled = Project::new(Source::text("Hi"));
+        filled.freeform.fill_overlap_mm = Some(1.5);
+        filled.freeform.raised_connectors = Some(RaisedSettings::default());
+        let bytes = filled.to_json();
+        let opened = read_project(&bytes).unwrap();
+        assert_eq!((opened.stencilator, opened.plate_settings().fill_overlap_mm), (11, Some(1.5)));
+        assert_eq!(opened.to_json(), bytes);
+        let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        older["stencilator"] = 10.into();
+        let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+        assert_eq!(refused, "A project with fill plates needs format 11.");
+        let mut wide: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        wide["freeform"]["fill_overlap_mm"] = 4.into();
+        let refused = read_project(&serde_json::to_vec(&wide).unwrap()).unwrap_err().to_string();
+        assert_eq!(refused, "The fill plate overlap must be between 0.1 and 3 mm.");
     }
 
     #[test]

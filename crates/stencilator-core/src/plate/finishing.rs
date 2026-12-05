@@ -17,7 +17,8 @@ use super::{Plate, PlateSettings, plate_solid};
 const STEP_UM: i32 = 200;
 const MARK_DEPTH_UM: i32 = 400;
 
-/// The mark cut into the top of a plate's margin.
+/// The mark cut into the top of a plate's margin. A fill plate's mark adds `F` to its
+/// first label, as in `2F P1`, so that it is not taken for the plate before it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
@@ -240,13 +241,14 @@ impl Plate {
     /// The marks to try, the one asked for first, then shorter or smaller ones.
     fn mark_choices(&self, options: FinishSettings) -> Vec<Vec<Label>> {
         let plate = format!("P{}", self.paint + 1);
+        let fill = if self.is_fill { "F" } else { "" };
         let ral = self.finish.ral.map(|matched| matched.code.to_string());
         match options.mark {
             Mark::None => Vec::new(),
-            Mark::Number => vec![vec![Label::small((self.paint + 1).to_string())]],
-            Mark::Ral => ral.map(|code| vec![vec![Label::small(code)]]).unwrap_or_default(),
+            Mark::Number => vec![vec![Label::small(format!("{}{fill}", self.paint + 1))]],
+            Mark::Ral => ral.map(|code| vec![vec![Label::small(format!("{code}{fill}"))]]).unwrap_or_default(),
             Mark::Coat => {
-                let coat = self.coat.to_string();
+                let coat = format!("{}{fill}", self.coat);
                 let mut choices = Vec::new();
                 if let Some(code) = ral.filter(|_| options.match_ral) {
                     choices.push(vec![Label::large(&coat), Label::small(plate.clone()), Label::small(code)]);
@@ -364,7 +366,7 @@ fn engraving(labels: &[Label], width: i32, margin: i32, gap: i32, openings: &Sha
     clean(&shapes)
 }
 
-/// A digit or `P` as seven segments, `scale` times the base size.
+/// A digit, `P` or `F` as seven segments, `scale` times the base size.
 fn glyph(value: u8, scale: i32) -> Shapes {
     // Seven segments, deliberately overlapped where they meet so a cut never
     // contacts another cut at a single point. Strokes are 0.5 mm wide at the base size.
@@ -381,7 +383,11 @@ fn glyph(value: u8, scale: i32) -> Shapes {
         0b011_1111, 0b000_0110, 0b101_1011, 0b100_1111, 0b110_0110, 0b110_1101, 0b111_1101, 0b000_0111, 0b111_1111,
         0b110_1111,
     ];
-    let selected = if value == b'P' { 0b111_0011 } else { bits[usize::from(value - b'0')] };
+    let selected = match value {
+        b'P' => 0b111_0011,
+        b'F' => 0b111_0001,
+        digit => bits[usize::from(digit - b'0')],
+    };
     segments
         .into_iter()
         .enumerate()

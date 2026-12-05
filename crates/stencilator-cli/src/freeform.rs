@@ -11,7 +11,7 @@ use stencilator_core::drawing::{parse_svg, text_drawing};
 use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
     CoatOrder, Mark, Plate, PlateProblems, PlateReport, PlateSettings, RaisedSettings, RoofProfile, Spot, SupportKind,
-    build_plates, inspect_plate, plate_files, plates_3mf, registration_frame, reports_json,
+    build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
 use stencilator_core::registration::{Frame, FrameReport};
@@ -101,6 +101,18 @@ pub(crate) struct FreeformArgs {
         help_heading = "Plates"
     )]
     flat_bridges: Option<Option<f64>>,
+    /// Add a fill plate after each plate with flat bridges, open only where its bridges
+    /// cover the opening, so the two leave no unpainted lines. Its windows reach 1 mm
+    /// beyond each bridge; pass =MM to change that, or =0 for no fill plates.
+    #[arg(
+        long,
+        value_name = "MM",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "1",
+        help_heading = "Plates"
+    )]
+    fill_plates: Option<f64>,
     /// Trial: hold islands above the openings (saved width, or 1.2 mm). Pass =MM
     /// to change the width, or =0 to turn them off.
     #[allow(clippy::option_option, reason = "Clap distinguishes an absent flag, a bare flag and an explicit width")]
@@ -147,8 +159,8 @@ pub(crate) struct FreeformArgs {
     #[command(flatten)]
     stencil_settings: StencilArgs,
 
-    /// Write one STL plate per paint and any registration frame into this folder,
-    /// or into one zip if the name ends in .zip.
+    /// Write one STL per plate, fill plate and any registration frame into this
+    /// folder, or into one zip if the name ends in .zip.
     #[arg(long, value_name = "DIR|ZIP", help_heading = "Output")]
     stencils: Option<PathBuf>,
     /// Write the plates and any registration frame side by side in one 3MF file.
@@ -293,6 +305,9 @@ impl FreeformArgs {
                 f.bridge_width_mm = width.or(f.bridge_width_mm).or(saved).or(Some(FLAT_WIDTH));
             }
         }
+        if let Some(value) = self.fill_plates {
+            f.fill_overlap_mm = (value != 0.0).then_some(value);
+        }
         if let Some(width) = self.raised_connectors {
             if width == Some(0.0) {
                 if let Some(old) = f.raised_connectors.take() {
@@ -326,6 +341,9 @@ impl FreeformArgs {
                 };
             }
         }
+        if self.fill_plates.is_some_and(|value| value != 0.0) && f.bridge_width_mm.is_none() {
+            return Err("Fill plates need flat bridges: add --flat-bridges.".to_owned());
+        }
         Ok(())
     }
 }
@@ -356,7 +374,7 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
         }
     }
     if let Some(target) = &args.stencils {
-        let names: Vec<(String, Rgb)> = plates.iter().map(|p| (p.file_name(), p.colour)).collect();
+        let names: Vec<(String, Rgb)> = plate_parts(plates).map(|p| (p.file_name(), p.colour)).collect();
         destinations.extend(stencil_destinations(target, &names));
         if let Some(report) = built.frame_report.filter(|_| !is_zip(target)) {
             destinations.push(("the registration frame".to_owned(), target.join(report.file)));
@@ -518,6 +536,17 @@ fn spots_summary(spots: &[Spot]) -> Value {
     json!({ "count": spots.len(), "largest": largest })
 }
 
+/// A plate's report in a summary: its spots as counts and the largest few, and no file
+/// name, which the full report has.
+fn summarise(entry: &mut Value, report: &PlateReport) {
+    if let Some(entry) = entry.as_object_mut() {
+        entry.remove("stencil");
+    }
+    entry["islands"] = spots_summary(&report.islands);
+    entry["thin_webs"] = spots_summary(&report.thin_webs);
+    entry["narrow_openings"] = spots_summary(&report.narrow_openings);
+}
+
 /// A plate's bridges, numbered from 1 as the web app numbers them, with where each came
 /// from. A raised bridge lists its dimensions when they are its own: set by an edit, or
 /// widened as the only support of an island.
@@ -593,55 +622,10 @@ impl Report<'_> {
         let mut warnings = Vec::new();
         for report in self.reports {
             let name = Self::plate_name(report);
-            if !report.islands.is_empty() {
-                let islands = report.islands.len();
-                let largest = report.islands.iter().max_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2));
-                let largest = largest.map_or(String::new(), |s| {
-                    format!("; the largest, {:.1} x {:.1} mm, is at {}", s.width_mm, s.height_mm, place(s))
-                });
-                let falls = if islands == 1 {
-                    "1 island falls out unless something holds it".to_owned()
-                } else {
-                    format!("{islands} islands fall out unless something holds them")
-                };
-                warnings.push(format!("{name}: {falls}{largest}"));
-            }
-            if !report.thin_webs.is_empty() {
-                warnings.push(format!(
-                    "{name}: {} thinner than {} mm may break, {}",
-                    count(report.thin_webs.len(), "web", "webs"),
-                    settings.min_web_mm,
-                    places(&report.thin_webs, detail)
-                ));
-            }
-            if !report.narrow_openings.is_empty() {
-                warnings.push(format!(
-                    "{name}: {} narrower than {} mm may close up in printing, {}",
-                    count(report.narrow_openings.len(), "opening", "openings"),
-                    settings.min_opening_mm,
-                    places(&report.narrow_openings, detail)
-                ));
-            }
-            let mut traced_mm2 = report.opening_mm2;
-            if let Some(bridges) = &report.flat_bridges {
-                traced_mm2 += bridges.covered_mm2;
-                let single = &bridges.single_bridge_islands;
-                if !single.is_empty() {
-                    warnings.push(format!(
-                        "{name}: {} only one flat bridge towards the rim, {}",
-                        count(single.len(), "island has", "islands have"),
-                        places(single, detail)
-                    ));
-                }
-            }
-            traced_mm2 = report.traced_mm2.unwrap_or(traced_mm2);
-            warnings.extend(Self::shaping_warnings(report, &name, detail));
-            if report.paint_mm2 > 0.0 && traced_mm2 < TRACED_ENOUGH * report.paint_mm2 {
-                warnings.push(format!(
-                    "{name}: only {:.0} % of the paint's area could be traced; detail finer than the {} mm cells is lost",
-                    100.0 * traced_mm2 / report.paint_mm2,
-                    f64::from(self.map.cell_um) / 1000.0
-                ));
+            warnings.extend(Self::report_warnings(report, &name, &settings, self.map.cell_um, detail, false));
+            if let Some(fill) = &report.fill {
+                let name = format!("plate {} fill ({})", report.paint + 1, hex(fill.colour));
+                warnings.extend(Self::report_warnings(fill, &name, &settings, self.map.cell_um, detail, true));
             }
         }
         let kind = if settings.raised_connectors.is_some() {
@@ -688,7 +672,71 @@ impl Report<'_> {
         warnings
     }
 
-    fn shaping_warnings(report: &PlateReport, name: &str, detail: Detail) -> Vec<String> {
+    /// The warnings for one plate's report, under `name`. A fill plate opens only over
+    /// its plate's bridges, so the share of the paint traced is not asked of it.
+    fn report_warnings(
+        report: &PlateReport,
+        name: &str,
+        settings: &PlateSettings,
+        cell_um: u32,
+        detail: Detail,
+        is_fill: bool,
+    ) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if !report.islands.is_empty() {
+            let islands = report.islands.len();
+            let largest = report.islands.iter().max_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2));
+            let largest = largest.map_or(String::new(), |s| {
+                format!("; the largest, {:.1} x {:.1} mm, is at {}", s.width_mm, s.height_mm, place(s))
+            });
+            let falls = if islands == 1 {
+                "1 island falls out unless something holds it".to_owned()
+            } else {
+                format!("{islands} islands fall out unless something holds them")
+            };
+            warnings.push(format!("{name}: {falls}{largest}"));
+        }
+        if !report.thin_webs.is_empty() {
+            warnings.push(format!(
+                "{name}: {} thinner than {} mm may break, {}",
+                count(report.thin_webs.len(), "web", "webs"),
+                settings.min_web_mm,
+                places(&report.thin_webs, detail)
+            ));
+        }
+        if !report.narrow_openings.is_empty() {
+            warnings.push(format!(
+                "{name}: {} narrower than {} mm may close up in printing, {}",
+                count(report.narrow_openings.len(), "opening", "openings"),
+                settings.min_opening_mm,
+                places(&report.narrow_openings, detail)
+            ));
+        }
+        let mut traced_mm2 = report.opening_mm2;
+        if let Some(bridges) = &report.flat_bridges {
+            traced_mm2 += bridges.covered_mm2;
+            let single = &bridges.single_bridge_islands;
+            if !single.is_empty() {
+                warnings.push(format!(
+                    "{name}: {} only one flat bridge towards the rim, {}",
+                    count(single.len(), "island has", "islands have"),
+                    places(single, detail)
+                ));
+            }
+        }
+        traced_mm2 = report.traced_mm2.unwrap_or(traced_mm2);
+        warnings.extend(Self::shaping_warnings(report, name, detail, is_fill));
+        if !is_fill && report.paint_mm2 > 0.0 && traced_mm2 < TRACED_ENOUGH * report.paint_mm2 {
+            warnings.push(format!(
+                "{name}: only {:.0} % of the paint's area could be traced; detail finer than the {} mm cells is lost",
+                100.0 * traced_mm2 / report.paint_mm2,
+                f64::from(cell_um) / 1000.0
+            ));
+        }
+        warnings
+    }
+
+    fn shaping_warnings(report: &PlateReport, name: &str, detail: Detail, is_fill: bool) -> Vec<String> {
         let mut warnings = Vec::new();
         if let Some(raised) = &report.raised_connectors {
             let single = &raised.single_support_islands;
@@ -731,7 +779,13 @@ impl Report<'_> {
             warnings.push(format!("{name}: the chamfer is limited to keep the stencil intact."));
         }
         if report.overlap_limited {
-            warnings.push(format!("{name}: paint overlap is limited to keep the stencil intact."));
+            if is_fill {
+                warnings.push(format!(
+                    "{name}: some windows keep to their bridge's width so as not to cut material loose."
+                ));
+            } else {
+                warnings.push(format!("{name}: paint overlap is limited to keep the stencil intact."));
+            }
         }
         warnings
     }
@@ -797,12 +851,12 @@ impl Report<'_> {
                 entry["bridges"] = bridges_json(plate, &settings);
             }
             if detail == Detail::Summary {
-                if let Some(entry) = entry.as_object_mut() {
-                    entry.remove("stencil");
+                summarise(entry, report);
+                if let Some(fill_entry) = entry.get_mut("fill")
+                    && let Some(fill) = &report.fill
+                {
+                    summarise(fill_entry, fill);
                 }
-                entry["islands"] = spots_summary(&report.islands);
-                entry["thin_webs"] = spots_summary(&report.thin_webs);
-                entry["narrow_openings"] = spots_summary(&report.narrow_openings);
                 if let Some(flat) = &report.flat_bridges {
                     entry["flat_bridges"]["single_bridge_islands"] = spots_summary(&flat.single_bridge_islands);
                 }
@@ -844,7 +898,12 @@ impl Report<'_> {
         }
         for r in self.reports {
             let supports = r.flat_bridges.as_ref().map_or_else(String::new, |flat| {
-                format!(", {} covering {:.1} mm²", count(flat.count, "flat bridge", "flat bridges"), flat.covered_mm2)
+                let filled = if r.fill.is_some() { ", filled by the next plate" } else { "" };
+                format!(
+                    ", {} covering {:.1} mm²{filled}",
+                    count(flat.count, "flat bridge", "flat bridges"),
+                    flat.covered_mm2
+                )
             });
             let supports = r.raised_connectors.as_ref().map_or(supports, |raised| {
                 format!(", {}", count(raised.count, "trial raised connector", "trial raised connectors"))
@@ -861,6 +920,18 @@ impl Report<'_> {
                 count(r.thin_webs.len(), "thin web", "thin webs"),
                 count(r.narrow_openings.len(), "narrow opening", "narrow openings"),
             );
+            if let Some(fill) = &r.fill {
+                println!(
+                    "  coat {} fill, plate {}  {}  {}, {}, {}, {}",
+                    r.coat,
+                    r.paint + 1,
+                    hex(fill.colour),
+                    count(fill.openings, "window", "windows"),
+                    count(fill.islands.len(), "island", "islands"),
+                    count(fill.thin_webs.len(), "thin web", "thin webs"),
+                    count(fill.narrow_openings.len(), "narrow opening", "narrow openings"),
+                );
+            }
         }
         if let Some(frame) = self.frame {
             println!(
