@@ -288,6 +288,12 @@
               )}
             </p>
             <PlateIssues {plate} />
+            {#if plate.fill}
+              <p class="note">
+                {text.freeform.fillPlate} · {text.freeform.windows(plate.fill.openings)}
+              </p>
+              <PlateIssues plate={plate.fill} fill includeFit={false} />
+            {/if}
           </div>
         {:else if bench.unstencilled.includes(pickedColour)}
           <p class="note">{text.freeform.nothingSelected}</p>

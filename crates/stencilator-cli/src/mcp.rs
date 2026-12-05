@@ -123,7 +123,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Picture one free-form plate as a PNG, with its bridge list as text. View 'top' (default) marks problems and numbered bridges on a mm grid. View '3d' shows the actual export mesh from an angle; optionally zoom in on a numbered bridge. Bridge positions: mm from the plate's bottom-left corner, y up.",
+        description = "Picture one free-form plate as a PNG, with its bridge list as text. View 'top' (default) marks problems and numbered bridges on a mm grid. View '3d' shows the actual export mesh from an angle; optionally zoom in on a numbered bridge. With flat bridges and fill_overlap_mm, fill: true shows the plate's fill plate instead. Bridge positions: mm from the plate's bottom-left corner, y up.",
         annotations(title = "Picture a plate", read_only_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
     async fn preview_plate(
@@ -200,7 +200,9 @@ impl ServerHandler for Server {
                  performance. Use edit_bridges to trial changes without a path, or save to a new project and \
                  reopen it before export. Plates are numbered from 1 by their paint, as in the web app; \
                  each report's coat is the order to spray in, lightest first unless paint_order or \
-                 coat_order says otherwise. Bridge ends are mm from the plate's bottom-left corner, y up. All tool \
+                 coat_order says otherwise. Bridge ends are mm from the plate's bottom-left corner, y up. With flat \
+                 bridges, fill_overlap_mm adds a fill plate after each bridged plate (its report is under fill), open \
+                 only where the bridges cover the opening; spray it straight after its plate. All tool \
                  paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
                  takes pictures and pixel-art SVGs (filled squares on one grid); free-form also takes any SVG \
                  and text. describe_settings lists every setting.",
@@ -419,8 +421,12 @@ fn compact(mut report: Value) -> Value {
         let total = bridges.len();
         if let Some(plates) = report.get_mut("plates").and_then(Value::as_array_mut) {
             for plate in plates {
+                let filled = plate.get("fill").is_some();
                 *plate =
                     serde_json::json!({ "paint": plate["paint"], "coat": plate["coat"], "colour": plate["colour"] });
+                if filled {
+                    plate["fill"] = Value::Bool(true);
+                }
             }
             report["plate_count"] = Value::from(total);
         }

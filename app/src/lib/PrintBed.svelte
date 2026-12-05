@@ -5,6 +5,7 @@
   import PaintedResult from './PaintedResult.svelte';
   import PlateIssues from './PlateIssues.svelte';
   import PlateTop from './PlateTop.svelte';
+  import { parsePartId } from './part-id';
   import { footprint, printParts } from './print-parts';
   import Segmented from './Segmented.svelte';
   import { THICKNESS_MM } from './settings';
@@ -54,14 +55,18 @@
   const shownFrame = $derived(fromAbove ? topFrame : perspectiveFrame);
   const parts = $derived(printParts(bench, true));
   const part = $derived(
-    parts?.find(({ id }) => id === bench.bedPart) ??
+    parts?.find(({ id }) => id === bench.bedPartId) ??
       parts?.find(({ id }) => id === bench.selected) ??
       parts?.[0]
   );
   const registration = $derived(parts?.find(({ id }) => id === 'frame'));
+  /** A fill plate follows its plate's bridges, which are edited on that plate. */
+  const fillOf = $derived(
+    typeof part?.id === 'string' && part.id !== 'frame' ? part.plate?.paint : undefined
+  );
   const assembled = $derived(!!registration && !!part?.plate);
   const footprintPart = $derived(assembled ? registration : part);
-  const drawing = $derived(part?.plate === bench.selectedPlate ? bench.drawing : undefined);
+  const drawing = $derived(bench.drawingFor(part?.plate));
   const hasBridges = $derived(bench.supportKind !== 'none' && !!drawing?.supports?.length);
   const tray = $derived(bench.comparePaint && !!part?.plate ? bench.freeform : undefined);
   const previewWidth = $derived(Math.max(0, (room?.width ?? 0) * (tray ? 0.64 : 1)));
@@ -212,8 +217,7 @@
         aria-label={words.partSelect}
         value={String(part.id)}
         onchange={(event) => {
-          const value = event.currentTarget.value;
-          bench.showBedPart(value === 'frame' ? value : Number(value));
+          bench.showBedPart(parsePartId(event.currentTarget.value));
         }}
       >
         {#each parts as item (item.id)}
@@ -275,6 +279,9 @@
           <dd>{words.size(bedW, bedD)}</dd>
         </div>
       </dl>
+      {#if fillOf !== undefined}
+        <p class="note fill-note">{text.freeform.fillShown(fillOf)}</p>
+      {/if}
       <div class="button-row">
         {#if over && bench.isFreeform && bench.settings.sizeMode !== 'bed' && bench.ready}
           <button
@@ -490,7 +497,7 @@
       {:else if fallback}<p class="note">{text.printPreview.unavailable}</p>{/if}
       <p class="note">{words.fitNote}</p>
       {#if part.plate}
-        <PlateIssues plate={part.plate} includeFit={false} />
+        <PlateIssues plate={part.plate} includeFit={false} fill={fillOf !== undefined} />
         {#if part.plate.raised_connectors?.count}<p class="note">{text.supports.trial}</p>{/if}
       {:else if !bench.isFreeform && bench.chart}
         {#if bench.chart.lineMm < bench.minWebMm}
@@ -582,6 +589,10 @@
   }
   .verdict {
     flex: 1 1 180px;
+  }
+  .fill-note {
+    flex: 1 1 100%;
+    order: 1;
   }
   .result {
     font-weight: 700;

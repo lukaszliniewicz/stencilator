@@ -338,6 +338,45 @@ fn custom_support_dimensions_survive_switching_off_and_back_on() {
 }
 
 #[test]
+fn fill_plates_follow_flat_bridges_and_keep_their_overlap() {
+    let dir = workspace("fill-plates");
+    let filled = report(
+        &dir,
+        &[
+            "freeform",
+            "--text",
+            "O",
+            "--flat-bridges",
+            "--fill-plates",
+            "--stencils",
+            "plates",
+            "--save",
+            "filled.stencilator",
+        ],
+    );
+    let plate = &filled["plates"][0];
+    assert_eq!(plate["stencil"], "plate-01-000000.stl");
+    assert_eq!(plate["fill"]["stencil"], "plate-01-000000-fill.stl");
+    assert!(plate["fill"]["openings"].as_u64().unwrap() > 0);
+    assert_eq!(names(&dir.join("plates")), ["plate-01-000000-fill.stl", "plate-01-000000.stl"]);
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("filled.stencilator")).unwrap()).unwrap();
+    assert_eq!(saved["stencilator"], 11);
+    assert_eq!(saved["freeform"]["fill_overlap_mm"], 1.0);
+    let again = report(&dir, &["freeform", "filled.stencilator", "--stencils", "again"]);
+    assert_eq!(again["plates"], filled["plates"]);
+    assert_eq!(names(&dir.join("again")), names(&dir.join("plates")));
+
+    let (ok, stdout, stderr) = run(&dir, &["freeform", "--text", "O", "--flat-bridges", "--fill-plates"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("filled by the next plate") && stdout.contains("fill, plate 1"), "{stdout}");
+
+    let (ok, _, stderr) = run(&dir, &["freeform", "--text", "O", "--fill-plates"]);
+    assert!(!ok && stderr.contains("Fill plates need flat bridges: add --flat-bridges."), "{stderr}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn keyed_plates_and_their_frame_export_and_reopen_together() {
     let dir = workspace("registration");
     let badge = fixture("svg/badge.svg");

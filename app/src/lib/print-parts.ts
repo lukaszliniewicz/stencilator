@@ -1,9 +1,10 @@
 import type { BedFit, PlateReport } from '../engine/client';
+import { fillPartId, type PartId } from './part-id';
 import { text } from './text';
 import type { Workbench } from './workbench.svelte';
 
 export interface PrintPart {
-  id: number | 'frame';
+  id: PartId;
   name: string;
   width: number;
   depth: number;
@@ -18,15 +19,31 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
   if (bench.isFreeform) {
     const build = bench.freeform;
     if (!build) return [];
-    const parts = build.plates.map((plate): PrintPart => ({
-      id: plate.paint,
-      name: text.freeform.coatFor(plate.coat, plate.paint, plate.colour),
-      width: plate.width_mm,
-      depth: plate.height_mm,
-      height: plate.height_with_supports_mm ?? build.thicknessMm,
-      fit: plate.bed_fit,
-      plate
-    }));
+    const parts = build.plates.flatMap((plate): PrintPart[] => {
+      const part = {
+        id: plate.paint,
+        name: text.freeform.coatFor(plate.coat, plate.paint, plate.colour),
+        width: plate.width_mm,
+        depth: plate.height_mm,
+        height: plate.height_with_supports_mm ?? build.thicknessMm,
+        fit: plate.bed_fit,
+        plate
+      };
+      const fill = plate.fill;
+      if (!fill) return [part];
+      return [
+        part,
+        {
+          id: fillPartId(plate.paint),
+          name: text.freeform.fillFor(fill.coat, fill.paint, fill.colour),
+          width: fill.width_mm,
+          depth: fill.height_mm,
+          height: build.thicknessMm,
+          fit: fill.bed_fit,
+          plate: fill
+        }
+      ];
+    });
     const frame = build.frame;
     if (frame) {
       parts.push({

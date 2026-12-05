@@ -56,6 +56,9 @@ pub(super) struct PreviewRequest {
     /// For 3D only: zoom in on a placed bridge by its current number.
     #[schemars(range(min = 1))]
     bridge: Option<u32>,
+    /// true to show the plate's fill plate, which opens only where its flat bridges
+    /// cover the opening.
+    fill: Option<bool>,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
@@ -200,6 +203,10 @@ pub(super) fn preview(
     if matches!(request.view, View::ThreeD) {
         return preview_3d(workspace, request, context);
     }
+    let fill = request.fill == Some(true);
+    if fill && request.bridge.is_some() {
+        return Err(NO_FILL_BRIDGES.to_owned());
+    }
     if request.azimuth_deg.is_some() || request.elevation_deg.is_some() || request.bridge.is_some() {
         return Err("Use view “3d” to change the camera or zoom in on a bridge.".to_owned());
     }
@@ -216,7 +223,7 @@ pub(super) fn preview(
     let (project, built) = super::build_freeform(workspace, request.design, context)?;
     let index = locate(&built, request.plate)?;
     active(context)?;
-    let blocks = picture(&built, index, request.plate, &project.plate_settings(), options)?;
+    let blocks = picture(&built, index, request.plate, &project.plate_settings(), options, fill)?;
     Ok(Reply::Content(blocks))
 }
 
@@ -233,8 +240,13 @@ fn preview_3d(
     options.azimuth_deg = request.azimuth_deg.unwrap_or(options.azimuth_deg);
     options.elevation_deg = request.elevation_deg.unwrap_or(options.elevation_deg);
     options.check().map_err(|error| error.to_string())?;
+    let fill = request.fill == Some(true);
+    if fill && request.bridge.is_some() {
+        return Err(NO_FILL_BRIDGES.to_owned());
+    }
     let (project, built) = super::build_freeform(workspace, request.design, context)?;
-    let plate = &built.plates[locate(&built, request.plate)?];
+    let index = locate(&built, request.plate)?;
+    let plate = if fill { fill_of(&built, index, request.plate)? } else { &built.plates[index] };
     if let Some(id) = request.bridge {
         let index = id.checked_sub(1).and_then(|value| usize::try_from(value).ok());
         let bridge = index
@@ -270,6 +282,15 @@ fn preview_3d(
     ]))
 }
 
+const NO_FILL_BRIDGES: &str = "A fill plate has no bridges; preview its plate to see them.";
+
+/// The plate's fill plate, or why it has none.
+fn fill_of(built: &freeform::Built, index: usize, number: u32) -> Result<&Plate, String> {
+    built.plates[index]
+        .fill()
+        .ok_or_else(|| format!("Plate {number} has no fill plate. Fill plates need flat bridges and fill_overlap_mm."))
+}
+
 /// A PNG of one plate, then a line of JSON saying what it shows.
 fn picture(
     built: &freeform::Built,
@@ -277,11 +298,20 @@ fn picture(
     number: u32,
     settings: &PlateSettings,
     options: PreviewOptions,
+    fill: bool,
 ) -> Result<Vec<ContentBlock>, String> {
-    let plate = &built.plates[index];
-    let preview =
-        plate_preview_png(plate, &built.problems[index], &options, label_font()).map_err(|error| error.to_string())?;
-    let text = json!({
+    let (plate, problems) = if fill {
+        let plate = fill_of(built, index, number)?;
+        let problems = built.problems[index]
+            .fill
+            .as_deref()
+            .ok_or_else(|| format!("Plate {number}'s fill plate could not be checked."))?;
+        (plate, problems)
+    } else {
+        (&built.plates[index], &built.problems[index])
+    };
+    let preview = plate_preview_png(plate, problems, &options, label_font()).map_err(|error| error.to_string())?;
+    let mut text = json!({
         "plate": number,
         "colour": hex(plate.colour),
         "width_mm": f64::from(plate.size_um.0) / 1000.0,
@@ -290,6 +320,9 @@ fn picture(
         "origin": "bottom-left, y up",
         "bridges": bridges_json(plate, settings),
     });
+    if fill {
+        text["fill"] = Value::Bool(true);
+    }
     Ok(vec![ContentBlock::image(STANDARD.encode(&preview.png), "image/png"), ContentBlock::text(text.to_string())])
 }
 
@@ -606,7 +639,7 @@ pub(super) fn edit(
     let edited = locate(&built, request.plate)?;
     let mut blocks = vec![ContentBlock::text(compact(result).to_string())];
     blocks.extend(
-        picture(&built, edited, request.plate, &project.plate_settings(), PreviewOptions::default())?
+        picture(&built, edited, request.plate, &project.plate_settings(), PreviewOptions::default(), false)?
             .into_iter()
             .take(1),
     );
