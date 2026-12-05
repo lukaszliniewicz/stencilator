@@ -1294,6 +1294,8 @@ export class Workbench {
       this.cancelSupport();
       this.bedPart = 'frame';
     } else if (typeof part === 'string') {
+      // A fill plate has no bridges, so none of its plate's stays chosen.
+      this.cancelSupport();
       this.select(fillPartPaint(part));
       this.bedPart = 'fill';
     } else this.select(part);

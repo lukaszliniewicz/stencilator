@@ -497,7 +497,7 @@
       {:else if fallback}<p class="note">{text.printPreview.unavailable}</p>{/if}
       <p class="note">{words.fitNote}</p>
       {#if part.plate}
-        <PlateIssues plate={part.plate} includeFit={false} />
+        <PlateIssues plate={part.plate} includeFit={false} fill={fillOf !== undefined} />
         {#if part.plate.raised_connectors?.count}<p class="note">{text.supports.trial}</p>{/if}
       {:else if !bench.isFreeform && bench.chart}
         {#if bench.chart.lineMm < bench.minWebMm}

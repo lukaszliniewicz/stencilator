@@ -113,6 +113,15 @@ describe('settings', () => {
     expect(toProjectSettings(unticked).freeform).not.toHaveProperty('fill_overlap_mm');
     expect(sanitise(unticked)).toMatchObject({ fillPlates: false, fillOverlapMm: 1.5 });
     expect(normaliseDefaults({ ...filled, fillOverlapMm: 9 }).fillOverlapMm).toBe(1);
+    // A cleared overlap is reported while it shows, and gives way once bridges are raised.
+    const cleared = { ...filled, fillOverlapMm: Number.NaN };
+    expect(toProjectSettings(cleared).freeform.fill_overlap_mm).toBe(-1);
+    for (const supportKind of ['raised', 'none'] as const) {
+      expect(toProjectSettings({ ...cleared, supportKind }).freeform.fill_overlap_mm).toBe(1);
+      expect(
+        toProjectSettings({ ...filled, supportKind, fillOverlapMm: 4 }).freeform.fill_overlap_mm
+      ).toBe(1);
+    }
   });
 
   it('lets a widened bridge follow the project until its width is changed', () => {
