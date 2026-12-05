@@ -172,6 +172,12 @@ const freeform = [
     args: [badge, "--flat-bridges", "--registration=0.35"],
   },
   {
+    name: "badge with fill plates",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: { freeform: { bridge_width_mm: 1.2, fill_overlap_mm: 1.5, finish: { chamfer_mm: 0.4, overlap_mm: 0.4 } } },
+    args: [badge, "--flat-bridges", "--fill-plates=1.5", "--chamfer", "0.4", "--overlap", "0.4"],
+  },
+  {
     name: "raised O with finishing",
     project: () => engine.Project.text("O"),
     settings: {
@@ -342,6 +348,9 @@ for (const [n, fixture] of freeform.entries()) {
       [`plates/${names[0]}`]: plates.stl(0, project),
       [`plates/${names.at(-1)}`]: plates.stl(names.length - 1, project),
     });
+  }
+  for (const [i, plate] of JSON.parse(plates.report()).entries()) {
+    if (plate.fill) browser[`plates/${plate.fill.stencil}`] = plates.stl(i, project, true);
   }
   if (frame) {
     browser[frame.file] = plates.frameStl(project);

@@ -197,6 +197,39 @@ fn discovers_and_calls_a_tool_without_a_legacy_handshake() {
 }
 
 #[test]
+fn preview_plate_can_show_the_fill_plate() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut session = Session::start(temp.path());
+    let filled = json!({
+        "source": {"kind": "text", "text": "O"},
+        "settings": {"freeform": {"bridge_width_mm": 1.2, "fill_overlap_mm": 1.0}}
+    });
+    let preview = session.call("preview_plate", &json!({"design": filled.clone(), "plate": 1, "fill": true}));
+    assert_eq!(preview["isError"], false, "{preview}");
+    assert_eq!(preview["content"][0]["type"], "image");
+    assert_eq!(preview["content"][0]["mimeType"], "image/png");
+
+    let summary = session.call("check_stencil", &json!({"design": filled.clone(), "detail": "summary"}));
+    assert_eq!(summary["isError"], false, "{summary}");
+    let fill = &summary["structuredContent"]["plates"][0]["fill"];
+    assert!(fill.get("stencil").is_none());
+    assert!(fill["islands"]["count"].is_number() && fill["thin_webs"]["count"].is_number());
+
+    let bridged = session.call("preview_plate", &json!({"design": filled, "plate": 1, "fill": true, "bridge": 1}));
+    assert_eq!(bridged["isError"], true);
+    assert_eq!(bridged["content"][0]["text"], "A fill plate has no bridges; preview its plate to see them.");
+
+    let plain = json!({"source": {"kind": "text", "text": "O"}});
+    let missing = session.call("preview_plate", &json!({"design": plain, "plate": 1, "fill": true}));
+    assert_eq!(missing["isError"], true);
+    assert_eq!(
+        missing["content"][0]["text"],
+        "Plate 1 has no fill plate. Fill plates need flat bridges and fill_overlap_mm."
+    );
+    session.finish();
+}
+
+#[test]
 fn closing_input_drains_pending_replies_and_exits_cleanly() {
     let protocols: [fn(&Path) -> Session; 2] = [Session::start, |workspace| Session::discover(workspace).0];
     for start in protocols {

@@ -512,6 +512,16 @@ impl Plates {
     fn plate(&self, index: u32) -> Result<&Plate, JsError> {
         self.built.get(index as usize).ok_or_else(|| JsError::new("There is no such plate."))
     }
+
+    /// The plate at `index`, or its fill plate when `fill` is true.
+    fn part(&self, index: u32, fill: Option<bool>) -> Result<&Plate, JsError> {
+        let plate = self.plate(index)?;
+        if fill.unwrap_or_default() {
+            plate.fill().ok_or_else(|| JsError::new("This plate has no fill plate."))
+        } else {
+            Ok(plate)
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -523,7 +533,8 @@ impl Plates {
         u32::try_from(self.built.len()).unwrap_or(u32::MAX)
     }
 
-    /// Each plate's STL file name.
+    /// Each plate's STL file name, in the order of the plates' indexes. A fill plate's
+    /// name is in its plate's report.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
         self.built.iter().map(Plate::file_name).collect()
@@ -578,27 +589,28 @@ impl Plates {
         Some(frame.report(project.project.stencils.bed_mm.into(), project.project.stencils.thickness_mm).to_json())
     }
 
-    /// One plate as a page draws it, as JSON: its size, and SVG path data in millimetres,
-    /// y down, for its material, islands, thin webs and narrow openings.
+    /// One plate, or with `fill` its fill plate, as a page draws it, as JSON: its size, and
+    /// SVG path data in millimetres, y down, for its material, islands, thin webs and
+    /// narrow openings.
     ///
     /// # Errors
     ///
-    /// When there is no such plate.
-    pub fn drawing(&self, index: u32) -> Result<String, JsError> {
-        let i = usize::try_from(index).map_err(|_| JsError::new("There is no such plate."))?;
-        let (Some(plate), Some(problems)) = (self.built.get(i), self.problems.get(i)) else {
-            return Err(JsError::new("There is no such plate."));
-        };
+    /// When there is no such plate, or it has no fill plate.
+    pub fn drawing(&self, index: u32, fill: Option<bool>) -> Result<String, JsError> {
+        let plate = self.part(index, fill)?;
+        let problems = self.problems.get(index as usize).ok_or_else(|| JsError::new("There is no such plate."))?;
+        let problems = if plate.is_fill() { problems.fill.as_deref() } else { Some(problems) };
+        let problems = problems.ok_or_else(|| JsError::new("This plate has no fill plate."))?;
         Ok(plate_drawing(plate, problems).to_json())
     }
 
-    /// One plate as binary STL, at the project's thickness.
+    /// One plate, or with `fill` its fill plate, as binary STL, at the project's thickness.
     ///
     /// # Errors
     ///
-    /// When there is no such plate or the thickness is out of range.
-    pub fn stl(&self, index: u32, project: &Project) -> Result<Vec<u8>, JsError> {
-        self.plate(index)?.stl(project.project.stencils.thickness_mm).map_err(|e| error(&e))
+    /// When there is no such plate, it has no fill plate, or the thickness is out of range.
+    pub fn stl(&self, index: u32, project: &Project, fill: Option<bool>) -> Result<Vec<u8>, JsError> {
+        self.part(index, fill)?.stl(project.project.stencils.thickness_mm).map_err(|e| error(&e))
     }
 
     /// The plates and any registration frame as STL files in one zip.

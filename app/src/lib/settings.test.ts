@@ -48,6 +48,8 @@ describe('settings', () => {
       chamferFeet: true,
       smoothJoins: true,
       spreadSupports: true,
+      fillPlates: false,
+      fillOverlapMm: 1,
       beamMm: 1,
       warnSpanMm: 40,
       supportEdits: [],
@@ -88,6 +90,29 @@ describe('settings', () => {
     expect(older.freeform.spread_supports).toBe(false);
     expect(fromProjectSettings(older).spreadSupports).toBe(false);
     expect(fromProjectSettings(toProjectSettings(defaults)).spreadSupports).toBe(true);
+  });
+
+  it('adds fill plates only when asked, and keeps their overlap while bridges change', () => {
+    expect(toProjectSettings(defaults).freeform).not.toHaveProperty('fill_overlap_mm');
+    const filled = {
+      ...defaults,
+      supportKind: 'flat' as const,
+      fillPlates: true,
+      fillOverlapMm: 1.5
+    };
+    expect(toProjectSettings(filled).freeform.fill_overlap_mm).toBe(1.5);
+    expect(fromProjectSettings(toProjectSettings(filled))).toMatchObject({
+      fillPlates: true,
+      fillOverlapMm: 1.5
+    });
+    // The engine keeps them waiting while bridges are raised, so switching back finds them.
+    const raised = toProjectSettings({ ...filled, supportKind: 'raised' });
+    expect(raised.freeform.fill_overlap_mm).toBe(1.5);
+    // Unticked, the overlap stays in the settings for the next time.
+    const unticked = { ...filled, fillPlates: false };
+    expect(toProjectSettings(unticked).freeform).not.toHaveProperty('fill_overlap_mm');
+    expect(sanitise(unticked)).toMatchObject({ fillPlates: false, fillOverlapMm: 1.5 });
+    expect(normaliseDefaults({ ...filled, fillOverlapMm: 9 }).fillOverlapMm).toBe(1);
   });
 
   it('lets a widened bridge follow the project until its width is changed', () => {

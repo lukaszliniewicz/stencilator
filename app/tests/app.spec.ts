@@ -942,6 +942,61 @@ test('flat bridges hold a text island and stay with the saved project', async ({
   expect(problems).toEqual([]);
 });
 
+test('a fill plate covers the flat bridges, exports with its plate and stays with the project', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await openText(page);
+  await page.getByRole('textbox', { name: 'Text', exact: true }).fill('O');
+  await artworkPaints(page);
+  await openSection(settings(page), 'Bridges');
+  const region = page.getByRole('region', { name: 'Bridges' });
+  await page
+    .getByRole('group', { name: 'Bridges' })
+    .getByRole('button', { name: 'Flat', exact: true })
+    .click();
+  await expect(page.getByText(/^2 flat bridges ·/)).toBeVisible();
+  const fill = region.getByRole('checkbox', { name: 'Add a fill plate for the gaps' });
+  const overlap = region.getByLabel('Fill overlap (mm)');
+  await expect(overlap).toHaveCount(0);
+  await fill.check();
+  await expect(overlap).toHaveValue('1');
+  await expect(page.getByText(/^2 flat bridges · [\d.]+ mm² for the fill plate$/)).toBeVisible();
+  await overlap.fill('1.5');
+
+  await exportButton(page).click();
+  expect(
+    await zipEntries(page, () => page.getByRole('button', { name: 'Save STL zip' }).click())
+  ).toBe(2);
+  expect(
+    await savedName(page, () =>
+      page.getByRole('button', { name: /^Save the fill plate for plate 1, #/ }).click()
+    )
+  ).toMatch(/plate-01-[0-9a-f]{6}-fill\.stl$/);
+  await backToWorkbench(page).click();
+
+  const design = await downloadProject(page);
+  const project = JSON.parse((await readFile(await design.path())).toString('utf8')) as {
+    stencilator: number;
+    freeform: { fill_overlap_mm?: number };
+  };
+  expect(project.stencilator).toBe(11);
+  expect(project.freeform.fill_overlap_mm).toBe(1.5);
+  await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
+    name: 'Restored fill plates.stencilator',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(project))
+  });
+  await expect(projectTitle(page, 'Restored fill plates')).toBeVisible();
+  await openSection(settings(page), 'Bridges');
+  await expect(fill).toBeChecked();
+  await expect(overlap).toHaveValue('1.5');
+  await fill.uncheck();
+  await expect(page.getByText(/^2 flat bridges · [\d.]+ mm² masked$/)).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test('an imported keyed project keeps its frame in the print files and when saved', async ({
   page
 }) => {

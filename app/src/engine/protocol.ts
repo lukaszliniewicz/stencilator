@@ -71,6 +71,8 @@ export interface ProjectSettings {
     min_opening_mm: number;
     bridge_width_mm?: number;
     raised_connectors?: RaisedSettings;
+    /** Fill plates for plates with flat bridges: how far each window reaches beyond its bridge. */
+    fill_overlap_mm?: number;
     inactive_bridge_width_mm?: number;
     inactive_raised_connectors?: RaisedSettings;
     registration_clearance_mm?: number;
@@ -205,8 +207,11 @@ export interface PlateReport {
   /** The plate's place in the coat order, from 1: which to spray first. */
   coat: number;
   chamfer_limited?: boolean;
+  /** On a fill plate: some windows keep to their bridge's width so as not to cut material loose. */
   overlap_limited?: boolean;
   stencil: string;
+  /** The plate that fills the strips this plate's flat bridges cover, sprayed straight after it. */
+  fill?: PlateReport;
 }
 
 export interface PlateDrawing {
@@ -236,6 +241,8 @@ export interface SupportDrawing {
 
 export interface Coat {
   paint: number;
+  /** A fill plate's windows, sprayed straight after its plate. */
+  fill?: boolean;
   colour: string;
   path: string;
 }
@@ -276,7 +283,7 @@ export type Request =
   | { kind: 'stencil'; index: number; thicknessMm: number }
   | { kind: 'stencilsZip'; thicknessMm: number; skip: number[] }
   | { kind: 'freeform'; settings: ProjectSettings; edits: ArtworkEdits }
-  | { kind: 'plateDrawing'; index: number }
+  | { kind: 'plateDrawing'; index: number; fill?: boolean }
   | {
       kind: 'supportIssue';
       index: number;
@@ -285,7 +292,7 @@ export type Request =
       raised?: RaisedOverrides;
     }
   | { kind: 'paintPaths' }
-  | { kind: 'plateFile'; index: number }
+  | { kind: 'plateFile'; index: number; fill?: boolean }
   | { kind: 'frameFile' }
   | { kind: 'platesZip' }
   | { kind: 'threeMf' }

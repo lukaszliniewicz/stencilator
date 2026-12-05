@@ -29,7 +29,7 @@ export interface ProjectView {
   view: 'picture' | 'chart' | 'both' | 'stencil' | 'result' | 'bed';
   plateView: 'top' | '3d';
   selectedColour: string | null;
-  bedPart: 'frame' | null;
+  bedPart: 'frame' | 'fill' | null;
   comparePaint: boolean;
 }
 

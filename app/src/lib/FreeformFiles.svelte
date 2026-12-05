@@ -8,6 +8,7 @@
   let { bench, shared }: { bench: Workbench; shared: Snippet } = $props();
   const words = text.freeform;
   const plates = $derived(bench.freeform?.plates ?? []);
+  const parts = $derived(plates.length + plates.filter((plate) => plate.fill).length);
   const frame = $derived(bench.freeform?.frame);
   const thickness = $derived(bench.freeform?.thicknessMm ?? 0);
   const FORMATS = [
@@ -19,7 +20,7 @@
 <div class="files quiet-scroll">
   <header class="top">
     <h1>{text.files.heading}</h1>
-    <p class="note">{bench.fileName || words.typed} · {words.allPlates(plates.length)}</p>
+    <p class="note">{bench.fileName || words.typed} · {words.allPlates(parts)}</p>
     {#if frame}
       <p class="note">{words.includedFrame(frame.width_mm, frame.height_mm)}</p>
     {/if}
@@ -113,6 +114,31 @@
             >
               {bench.saving === name ? text.files.saving : text.files.saveStl}
             </button>
+            {#if plate.fill}
+              {@const fill = plate.fill}
+              {@const fillName = stencilFileName(bench.base, fill.stencil)}
+              <div class="fill">
+                <span class="label">{text.coating.fillNumber(i + 1)}</span>
+                <p class="title">
+                  <span class="swatch" style:background={plate.colour} aria-hidden="true"></span>
+                  <strong>{words.fillPlate}</strong>
+                </p>
+                <p class="note">
+                  {words.partSize(fill.width_mm, fill.height_mm, thickness)}
+                  · {words.windows(fill.openings)}
+                </p>
+                <PlateIssues plate={fill} fill includeFit={false} />
+                <button
+                  type="button"
+                  class="button small"
+                  disabled={!bench.ready}
+                  aria-label={words.saveFillPlate(plate.paint, plate.colour)}
+                  onclick={() => void bench.savePlate(i, true)}
+                >
+                  {bench.saving === fillName ? text.files.saving : text.files.saveStl}
+                </button>
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -244,6 +270,14 @@
     gap: 7px;
     padding: 12px;
     border: 1px solid var(--line);
+  }
+
+  .fill {
+    display: grid;
+    gap: 7px;
+    margin-top: 5px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
 
   .swatch {

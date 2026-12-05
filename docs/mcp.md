@@ -123,6 +123,11 @@ and a file whose installation is already underway may still appear. Closing
 the server's input lets it finish pending requests for up to five seconds
 before cancelling the remaining work.
 
+A plate with a fill plate carries its report under `fill`, with the same fields
+and its own `stencil` file name. The fill plate's `overlap_limited` means some
+windows kept to their bridge's width so as not to cut material loose. Fill
+plates need flat bridges and `fill_overlap_mm`.
+
 For example, these are the arguments to `check_stencil` for a 30 mm-wide ring
 of text with flat bridges and a keyed frame:
 
@@ -149,7 +154,7 @@ Use the same `design` with `export_stencil`, plus a new `"path"`, for example
 | --- | --- |
 | `.stencilator` | Editable project, with its artwork embedded, for the app or CLI |
 | `.json` | Full check report, including any locations omitted from the tool result |
-| `.zip` | One STL per paint, plus the registration frame if present |
+| `.zip` | One STL per plate and fill plate, plus the registration frame if present |
 | `.3mf` | Free-form print set with named, coloured plates and any frame |
 | `.pdf`, `.png`, `.jpg`, `.jpeg` | Tile-mode paint chart with grid lines |
 
@@ -223,6 +228,11 @@ narrow openings (blue) of the report, and the bridges (blue, with their numbers
 in white circles); a saved edit that could not be placed is a dashed amber line.
 `size_px` (256 to 1600, default 800) is the longest side of the picture and `show`
 picks what to mark.
+
+Pass `"fill": true` to picture the plate's fill plate instead, with its own
+windows and problems marked. It is solid except where the plate's flat bridges
+cover the opening. A fill plate has no bridges, so `bridge` cannot be used with
+it.
 
 Set `"view": "3d"` for an angled PNG of the same mesh used for STL and 3MF,
 without writing a file or needing a 3D app. Raised bridges are highlighted in blue.

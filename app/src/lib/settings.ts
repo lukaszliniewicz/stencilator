@@ -51,6 +51,10 @@ export interface Settings {
   smoothJoins: boolean;
   /** Spread suggested bridges round each island; off keeps an older project's placement. */
   spreadSupports: boolean;
+  /** A fill plate after each plate with flat bridges, open only where its bridges lie. */
+  fillPlates: boolean;
+  /** How far each fill plate window reaches beyond its bridge. */
+  fillOverlapMm: number;
   supportEdits: SupportEdit[];
   registrationClearanceMm: number | null;
   registrationRimMm: number;
@@ -105,6 +109,8 @@ const DEFAULTS: Readonly<Settings> = {
   chamferFeet: true,
   smoothJoins: true,
   spreadSupports: true,
+  fillPlates: false,
+  fillOverlapMm: 1,
   supportEdits: [],
   registrationClearanceMm: null,
   registrationRimMm: 5,
@@ -209,6 +215,8 @@ export function sanitise(value: unknown): Settings {
     chamferFeet: stored.chamferFeet !== false,
     smoothJoins: stored.smoothJoins !== false,
     spreadSupports: stored.spreadSupports !== false,
+    fillPlates: stored.fillPlates === true,
+    fillOverlapMm: number('fillOverlapMm'),
     supportEdits: [],
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
@@ -278,6 +286,7 @@ const DEFAULT_RANGES: Partial<Record<NumberKey, NumberRange>> = {
   minWebMm: [0.1, 5],
   minOpeningMm: [0.1, 5],
   bridgeWidthMm: [0.6, 5],
+  fillOverlapMm: [0.1, 3],
   ...CONNECTOR_RANGES,
   warnSpanMm: [1, 200],
   thicknessMm: THICKNESS_MM,
@@ -519,6 +528,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       min_opening_mm: entered(s.minOpeningMm),
       ...(s.supportKind === 'flat' ? { bridge_width_mm: entered(s.bridgeWidthMm) } : {}),
       ...(s.supportKind === 'raised' ? { raised_connectors: raised } : {}),
+      ...(s.fillPlates ? { fill_overlap_mm: entered(s.fillOverlapMm) } : {}),
       ...(s.supportKind !== 'flat' && customFlat
         ? { inactive_bridge_width_mm: s.bridgeWidthMm }
         : {}),
@@ -586,6 +596,8 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
     spreadSupports: f.spread_supports ?? DEFAULTS.spreadSupports,
+    fillPlates: f.fill_overlap_mm !== undefined,
+    fillOverlapMm: f.fill_overlap_mm ?? DEFAULTS.fillOverlapMm,
     supportEdits: f.support_edits ?? [],
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,

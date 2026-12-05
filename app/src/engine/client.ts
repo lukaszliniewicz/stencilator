@@ -154,8 +154,9 @@ export class Engine {
     return this.#call({ kind: 'freeform', settings, edits }, [], progress);
   }
 
-  plateDrawing(index: number): Promise<PlateDrawing> {
-    return this.#call({ kind: 'plateDrawing', index });
+  /** A plate as the page draws it, or with `fill` its fill plate. */
+  plateDrawing(index: number, fill = false): Promise<PlateDrawing> {
+    return this.#call({ kind: 'plateDrawing', index, ...(fill ? { fill } : {}) });
   }
 
   supportIssue(
@@ -171,8 +172,9 @@ export class Engine {
     return this.#call({ kind: 'paintPaths' });
   }
 
-  plateFile(index: number): Promise<Uint8Array> {
-    return this.#call({ kind: 'plateFile', index });
+  /** A plate as STL, or with `fill` its fill plate. */
+  plateFile(index: number, fill = false): Promise<Uint8Array> {
+    return this.#call({ kind: 'plateFile', index, ...(fill ? { fill } : {}) });
   }
 
   frameFile(): Promise<Uint8Array> {

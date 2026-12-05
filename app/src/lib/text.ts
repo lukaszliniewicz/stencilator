@@ -516,6 +516,15 @@ export const text = {
     plateFor: (i: number, colour: string) => `Plate ${num(i + 1)} · ${hex(colour)}`,
     coatFor: (coat: number, i: number, colour: string) =>
       `Coat ${num(coat)} · Plate ${num(i + 1)} · ${hex(colour)}`,
+    fillFor: (coat: number, i: number, colour: string) =>
+      `Coat ${num(coat)} fill · Plate ${num(i + 1)} · ${hex(colour)}`,
+    fillPlate: 'Fill plate',
+    fillShown: (i: number) =>
+      `Open only where plate ${num(i + 1)}’s bridges lie. Move them on plate ${num(i + 1)} and this plate follows.`,
+    windows: (n: number) => plural(n, 'window', 'windows'),
+    fillLimited: 'Some windows keep to their bridge’s width so no material comes loose.',
+    saveFillPlate: (i: number, colour: string) =>
+      `Save the fill plate for plate ${num(i + 1)}, ${hex(colour)}`,
     plateCheck: 'Plate check',
     noWarnings: 'No printability warnings.',
     nothingSelected: 'This paint is unticked, so it has no plate.',
@@ -557,6 +566,8 @@ export const text = {
       `${plural(n, 'island', 'islands')} with one bridge towards the rim`,
     flatBridgesAdded: (n: number, area: number) =>
       `${plural(n, 'flat bridge', 'flat bridges')} · ${num(area, 1)} mm² masked`,
+    flatBridgesFilled: (n: number, area: number) =>
+      `${plural(n, 'flat bridge', 'flat bridges')} · ${num(area, 1)} mm² for the fill plate`,
     thinWebs: (n: number) => plural(n, 'thin web', 'thin webs'),
     narrowOpenings: (n: number) => plural(n, 'narrow opening', 'narrow openings'),
     openings: (n: number) => plural(n, 'opening', 'openings'),
@@ -566,7 +577,7 @@ export const text = {
     threeMf: '3MF',
     threeMfBody: 'Every plate in one slicer project, named and coloured by paint.',
     zip: 'STL zip',
-    zipBody: 'One STL per ticked paint, in a single zip.',
+    zipBody: 'Every plate as its own STL, in a single zip.',
     savePlate: (i: number, colour: string) => `Save plate ${num(i + 1)}, ${hex(colour)}`,
     allPlates: (n: number) => `All ${plural(n, 'plate', 'plates')}`,
     parts: 'Individual parts',
@@ -583,7 +594,11 @@ export const text = {
   supports: {
     heading: 'Bridges',
     kinds: { none: 'None', flat: 'Flat', raised: 'Raised' },
-    note: 'Flat bridges leave unpainted lines. Raised bridges leave the work face open but can still cast a spray shadow.',
+    note: 'Flat bridges leave unpainted lines unless a fill plate covers them. Raised bridges leave the work face open but can still cast a spray shadow.',
+    fill: 'Add a fill plate for the gaps',
+    fillOverlap: 'Fill overlap (mm)',
+    fillNote:
+      'Each fill plate opens only where its plate’s bridges lie, reaching past them by the overlap. Spray it once the coat is dry, before the next coat. A registration frame keeps the two in line.',
     trial: 'Trial dimensions. Print and spray a sample to check strength and coverage.',
     spread: 'Spread bridges round each island',
     legacySpreadNote:
@@ -681,6 +696,7 @@ export const text = {
   coating: {
     heading: 'Spray order',
     number: (n: number) => `Coat ${num(n)}`,
+    fillNumber: (n: number) => `Coat ${num(n)} fill`,
     earlier: 'Move coat earlier',
     later: 'Move coat later',
     reset: 'Lightest first',

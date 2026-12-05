@@ -1,5 +1,6 @@
 //! Free-form plates: one per paint, each the artwork's rectangle with a margin around it,
-//! less the openings where that paint goes.
+//! less the openings where that paint goes. A plate with flat bridges can have a fill
+//! plate, open only where its bridges cover the opening, sprayed straight after it.
 //!
 //! Every plate has the same outline, optionally keyed to fit a registration frame. The
 //! openings are the paint's cells traced into smooth outlines ([`crate::trace`]). A plate
@@ -15,6 +16,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize, Serializer};
 
 mod bridge_edits;
+mod fill;
 mod finishing;
 mod preview;
 mod supports;
@@ -63,6 +65,13 @@ pub const BRIDGE_MM: RangeInclusive<f64> = RECOMMENDED_MIN_WEB_MM..=5.0;
 /// Accepted gaps between a keyed plate and the frame at each edge, in millimetres.
 pub const FRAME_CLEARANCE_MM: RangeInclusive<f64> = 0.1..=0.6;
 
+/// Accepted overlaps of a fill plate's windows beyond the bridges they fill, in millimetres.
+pub const FILL_OVERLAP_MM: RangeInclusive<f64> = 0.1..=3.0;
+
+/// The overlap of fill plate windows when nobody chooses another, in millimetres: more
+/// than a keyed plate can shift in its frame, with room for the spray's soft edge.
+pub const DEFAULT_FILL_OVERLAP_MM: f64 = 1.0;
+
 /// Space between plates laid out in a 3MF file, in micrometres.
 const LAYOUT_GAP_UM: i32 = 10_000;
 
@@ -90,6 +99,10 @@ pub struct PlateSettings {
     pub bridge_width_mm: Option<f64>,
     /// Trial raised connectors, with openings clear at the work face.
     pub raised_connectors: Option<RaisedSettings>,
+    /// Fill plates for the plates with flat bridges, their windows reaching this far
+    /// beyond each bridge in millimetres, or `None` for none. Without flat bridges there is
+    /// nothing to fill, and the setting waits until there is.
+    pub fill_overlap_mm: Option<f64>,
     /// Manual changes to the suggested supports.
     pub support_edits: Vec<SupportEdit>,
     /// Suggest supports spread round each island: a second support on another side,
@@ -120,6 +133,7 @@ impl Default for PlateSettings {
             bed_mm: (256.0, 256.0),
             bridge_width_mm: None,
             raised_connectors: None,
+            fill_overlap_mm: None,
             support_edits: Vec::new(),
             spread_supports: true,
             registration_clearance_mm: None,
@@ -180,6 +194,9 @@ impl PlateSettings {
         if let Some(width) = self.bridge_width_mm {
             mm("The flat bridge width", width, &BRIDGE_MM)?;
         }
+        if let Some(overlap) = self.fill_overlap_mm {
+            mm("The fill plate overlap", overlap, &FILL_OVERLAP_MM)?;
+        }
         if let Some(raised) = self.raised_connectors {
             if self.bridge_width_mm.is_some() {
                 return Err(Error::Settings(
@@ -205,7 +222,7 @@ impl PlateSettings {
     }
 }
 
-/// One paint's plate.
+/// One paint's plate, or the fill plate that follows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plate {
     /// The paint's place in the label map's palette, from 0.
@@ -234,6 +251,9 @@ pub struct Plate {
     flat_base: Option<Shapes>,
     traced_mm2: Option<f64>,
     overlap_limited: bool,
+    /// The plate that fills the strips this plate's flat bridges cover.
+    fill: Option<Box<Plate>>,
+    is_fill: bool,
 }
 
 /// A place on a plate: the rectangle around it, in millimetres from the plate's
@@ -346,9 +366,15 @@ pub struct PlateReport {
     /// Whether the spray-side chamfer was stopped short to keep the plate intact.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub chamfer_limited: bool,
-    /// Whether paint overlap was reduced or omitted to keep the plate intact.
+    /// Whether paint overlap was reduced or omitted to keep the plate intact. On a fill
+    /// plate: whether some windows keep to their bridges' strips so as not to cut
+    /// material loose.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overlap_limited: bool,
+    /// The report of the plate's fill plate, if it has one. [`reports_json`] gives it with
+    /// its file name.
+    #[serde(skip)]
+    pub fill: Option<Box<PlateReport>>,
 }
 
 /// A report with its plate's file name, as the command line prints it and the app reads it.
@@ -357,13 +383,23 @@ struct Summary<'a> {
     stencil: String,
     #[serde(flatten)]
     report: &'a PlateReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fill: Option<Box<Summary<'a>>>,
+}
+
+impl<'a> Summary<'a> {
+    fn of(plate: &Plate, report: &'a PlateReport) -> Self {
+        let fill = plate.fill().zip(report.fill.as_deref()).map(|(plate, report)| Box::new(Summary::of(plate, report)));
+        Summary { stencil: plate.file_name(), report, fill }
+    }
 }
 
 /// The reports of `plates` as a JSON array, each with its plate's file name under
-/// `stencil`: one form for the command line's `--json` and for the app.
+/// `stencil`, and any fill plate's report under `fill` in the same form: one form for the
+/// command line's `--json` and for the app.
 pub fn reports_json(plates: &[Plate], reports: &[PlateReport]) -> serde_json::Value {
     let summaries: Vec<Summary> =
-        plates.iter().zip(reports).map(|(plate, report)| Summary { stencil: plate.file_name(), report }).collect();
+        plates.iter().zip(reports).map(|(plate, report)| Summary::of(plate, report)).collect();
     serde_json::to_value(summaries).unwrap_or_default()
 }
 
@@ -471,10 +507,15 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
             flat_base: None,
             traced_mm2,
             overlap_limited,
+            fill: None,
+            is_fill: false,
         };
         plate.shape(settings, body, &outline)?;
         if overlap > 0 {
             later = union(&later, &plate.openings);
+            if let Some(fill) = plate.fill() {
+                later = union(&later, &fill.openings);
+            }
         }
         plates.push(plate);
     }
@@ -495,7 +536,8 @@ fn plate_solid(outline: &Shapes, openings: &Shapes) -> Shapes {
 
 impl Plate {
     fn shape(&mut self, settings: &PlateSettings, body: (i32, i32), outline: &Shapes) -> Result<(), Error> {
-        let unbridged = (!settings.finish.is_bare()).then(|| self.openings.clone());
+        let fill_overlap = settings.fill_overlap_mm.filter(|_| settings.bridge_width_mm.is_some()).map(um);
+        let unbridged = (!settings.finish.is_bare() || fill_overlap.is_some()).then(|| self.openings.clone());
         let bridges = settings.bridge_width_mm.map_or_else(Vec::new, |width| {
             self.supports = Supports::build(
                 Spec { width: um(width), raised: None },
@@ -508,8 +550,13 @@ impl Plate {
             );
             self.add_flat_bridges(outline)
         });
-        if let Some(unbridged) = unbridged {
-            self.finish(settings, body, outline, &unbridged, &bridges)?;
+        if let Some(unbridged) = &unbridged {
+            if !settings.finish.is_bare() {
+                self.finish(settings, body, outline, unbridged, &bridges)?;
+            }
+            if let Some(overlap) = fill_overlap {
+                self.fill = self.fill_plate(settings, body, outline, unbridged, &bridges, overlap)?.map(Box::new);
+            }
         }
         if let Some(raised) = settings.raised_connectors {
             self.supports = Supports::build(
@@ -572,11 +619,24 @@ impl Plate {
     }
 
     /// The name, such as `plate-03-c02f34`: the paint's number counted from 1, padded so
-    /// that the names sort in palette order, then its colour.
+    /// that the names sort in palette order, then its colour. A fill plate's name ends
+    /// in `-fill`.
     pub fn name(&self) -> String {
         let [r, g, b] = self.colour;
         let width = self.paints.to_string().len().max(2);
-        format!("plate-{:0width$}-{r:02x}{g:02x}{b:02x}", self.paint + 1)
+        let fill = if self.is_fill { "-fill" } else { "" };
+        format!("plate-{:0width$}-{r:02x}{g:02x}{b:02x}{fill}", self.paint + 1)
+    }
+
+    /// The plate that fills the strips this plate's flat bridges cover, sprayed straight
+    /// after it in the same paint, when fill plates were requested.
+    pub fn fill(&self) -> Option<&Plate> {
+        self.fill.as_deref()
+    }
+
+    /// Whether this is a fill plate.
+    pub fn is_fill(&self) -> bool {
+        self.is_fill
     }
 
     /// The STL file name: the [`Plate::name`] with `.stl`.
@@ -609,20 +669,24 @@ impl Plate {
     }
 }
 
+/// Every part to print and spray in coat order: each plate, then its fill plate if it has one.
+pub fn plate_parts(plates: &[Plate]) -> impl Iterator<Item = &Plate> {
+    plates.iter().flat_map(|plate| std::iter::once(plate).chain(plate.fill()))
+}
+
 /// The matching frame when registration was requested for this set of plates.
 pub fn registration_frame(plates: &[Plate]) -> Option<Frame> {
     plates.first()?.registration.map(Registration::frame)
 }
 
-/// Every plate as binary STL with its [`Plate::file_name`] and the optional frame, ready
-/// to be zipped.
+/// Every plate and fill plate as binary STL with its [`Plate::file_name`], and the optional
+/// frame, ready to be zipped.
 ///
 /// # Errors
 ///
 /// As [`Plate::mesh`].
 pub fn plate_files(plates: &[Plate], thickness_mm: f64) -> Result<Vec<(String, Vec<u8>)>, Error> {
-    let mut files = plates
-        .iter()
+    let mut files = plate_parts(plates)
         .map(|plate| Ok((plate.file_name(), plate.stl(thickness_mm)?)))
         .collect::<Result<Vec<_>, Error>>()?;
     if let Some(frame) = registration_frame(plates) {
@@ -632,22 +696,23 @@ pub fn plate_files(plates: &[Plate], thickness_mm: f64) -> Result<Vec<(String, V
 }
 
 /// Every plate in one 3MF file, each an object named as [`Plate::name`] in its paint's
-/// colour, followed by the optional registration frame. They lie in a grid with at least
-/// 10 mm between them, in coat order from the top left.
+/// colour and followed by its fill plate, if any, then the optional registration frame.
+/// They lie in a grid with at least 10 mm between them, in coat order from the top left.
 ///
 /// # Errors
 ///
 /// As [`Plate::mesh`], and [`Error::Geometry`] when the grid would be too large to work
 /// with.
 pub fn plates_3mf(plates: &[Plate], thickness_mm: f64) -> Result<Vec<u8>, Error> {
-    let meshes = plates.iter().map(|plate| plate.mesh(thickness_mm)).collect::<Result<Vec<_>, _>>()?;
-    let names: Vec<String> = plates.iter().map(Plate::name).collect();
+    let parts: Vec<&Plate> = plate_parts(plates).collect();
+    let meshes = parts.iter().map(|plate| plate.mesh(thickness_mm)).collect::<Result<Vec<_>, _>>()?;
+    let names: Vec<String> = parts.iter().map(|plate| plate.name()).collect();
     let frame = registration_frame(plates);
     let frame_mesh = frame.as_ref().map(|frame| frame.mesh(thickness_mm)).transpose()?;
-    let count = plates.len() + usize::from(frame.is_some());
+    let count = parts.len() + usize::from(frame.is_some());
     let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1);
     let rows = count.div_ceil(columns);
-    let (width, height) = plates
+    let (width, height) = parts
         .iter()
         .map(|plate| plate.size_um)
         .chain(frame.iter().map(|frame| frame.size_um))
@@ -657,7 +722,7 @@ pub fn plates_3mf(plates: &[Plate], thickness_mm: f64) -> Result<Vec<u8>, Error>
         i32::try_from(index).ok().and_then(|i| i.checked_mul(step.checked_add(LAYOUT_GAP_UM)?)).ok_or_else(too_large)
     };
     let position = |i| Ok((place(i % columns, width)?, place(rows - 1 - i / columns, height)?));
-    let mut objects = plates
+    let mut objects = parts
         .iter()
         .zip(&meshes)
         .zip(&names)
@@ -665,7 +730,7 @@ pub fn plates_3mf(plates: &[Plate], thickness_mm: f64) -> Result<Vec<u8>, Error>
         .map(|(i, ((plate, mesh), name))| Ok(Object { name, colour: plate.colour, mesh, position_um: position(i)? }))
         .collect::<Result<Vec<_>, Error>>()?;
     if let Some(mesh) = &frame_mesh {
-        objects.push(Object { name: FRAME_NAME, colour: [128; 3], mesh, position_um: position(plates.len())? });
+        objects.push(Object { name: FRAME_NAME, colour: [128; 3], mesh, position_um: position(parts.len())? });
     }
     write_3mf(&objects)
 }
@@ -689,6 +754,8 @@ pub struct PlateProblems {
     pub thin_webs: Shapes,
     /// Openings too narrow to print well.
     pub narrow_openings: Shapes,
+    /// The same for the plate's fill plate, if it has one.
+    pub fill: Option<Box<PlateProblems>>,
 }
 
 /// What may not print or paint well on a plate, as [`check_plate`] reports it, with the
@@ -731,6 +798,13 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
     let (narrow_openings, narrow_spots) =
         long(narrow_parts(&plate.openings, um(settings.min_opening_mm))?, settings.min_opening_mm);
     let fit = bed_fit((width_mm, height_mm), settings.bed_mm);
+    let (fill, fill_problems) = match plate.fill() {
+        Some(fill) => {
+            let (report, problems) = inspect_plate(fill, settings)?;
+            (Some(Box::new(report)), Some(Box::new(problems)))
+        }
+        None => (None, None),
+    };
     let report = PlateReport {
         paint: plate.paint,
         coat: plate.coat,
@@ -759,8 +833,9 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
         mark: plate.finish.mark.clone(),
         chamfer_limited: plate.finish.chamfer_limited,
         overlap_limited: plate.overlap_limited,
+        fill,
     };
-    Ok((report, PlateProblems { islands, thin_webs, narrow_openings }))
+    Ok((report, PlateProblems { islands, thin_webs, narrow_openings, fill: fill_problems }))
 }
 
 /// A plate as a page draws it: SVG path data in millimetres, y down, to fill with the
@@ -827,12 +902,15 @@ pub fn plate_drawing(plate: &Plate, problems: &PlateProblems) -> PlateDrawing {
     }
 }
 
-/// Work-face openings in coat order, as SVG paths in millimetres from the artwork's
-/// top-left corner. The workspace clips the views to the artwork rectangle.
+/// Work-face openings in coat order, each plate followed by its fill plate, as SVG paths
+/// in millimetres from the artwork's top-left corner. The workspace clips the views to
+/// the artwork rectangle.
 pub fn paint_paths_json(plates: &[Plate], settings: &PlateSettings, art_height_mm: f64) -> String {
     #[derive(Serialize)]
     struct Coat {
         paint: usize,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        fill: bool,
         #[serde(serialize_with = "hex")]
         colour: Rgb,
         path: String,
@@ -840,10 +918,10 @@ pub fn paint_paths_json(plates: &[Plate], settings: &PlateSettings, art_height_m
 
     let margin = um(settings.margin_mm);
     let height = um(art_height_mm);
-    let coats: Vec<_> = plates
-        .iter()
+    let coats: Vec<_> = plate_parts(plates)
         .map(|plate| Coat {
             paint: plate.paint,
+            fill: plate.is_fill,
             colour: if settings.finish.match_ral {
                 plate.finish.ral.map_or(plate.colour, |matched| matched.colour)
             } else {
@@ -1028,6 +1106,107 @@ mod tests {
         let (_, problems) = inspect_plate(plate, &chamfered).unwrap();
         let top = plate.finish.top_solid(&plate.solid);
         assert_eq!(plate_drawing(plate, &problems).landing, Some(svg_path(top, plate.size_um.1)));
+    }
+
+    #[test]
+    fn a_fill_plate_paints_what_the_flat_bridges_cover() {
+        let art = map(200, 120, ring);
+        let unbridged = build_plates(&art, &plain(), &[PAPER]).unwrap().remove(0).openings;
+        let settings = PlateSettings { bridge_width_mm: Some(1.2), fill_overlap_mm: Some(1.0), ..plain() };
+        let plates = build_plates(&art, &settings, &[PAPER]).unwrap();
+        let plate = &plates[0];
+        let fill = plate.fill().expect("the bridged plate has a fill plate");
+        assert!(fill.is_fill() && !plate.is_fill() && fill.fill().is_none());
+        assert_eq!((fill.paint, fill.coat, fill.colour, fill.size_um), (plate.paint, plate.coat, INK, plate.size_um));
+
+        // Between them the two plates open exactly what the plate opened before its bridges.
+        let painted = union(&plate.openings, &fill.openings);
+        assert!(area_mm2(&difference(&unbridged, &painted)) < 1e-3, "no strip is left unpainted");
+        assert!(area_mm2(&difference(&painted, &unbridged)) < 1e-3, "only rounding where the two meet");
+        assert!(difference(&fill.openings, &unbridged).is_empty(), "the fill plate opens nothing new");
+        // Each window reaches 1 mm beyond its 1.2 mm bridge on either side.
+        let covered = plate.flat_bridges.as_ref().unwrap().covered_mm2;
+        assert!(area_mm2(&fill.openings) > 2.5 * covered, "{} {covered}", area_mm2(&fill.openings));
+        assert_eq!(fill.solid.len(), 1, "nothing on the fill plate is loose");
+
+        let report = check_plate(plate, &settings).unwrap();
+        let filled = report.fill.as_deref().unwrap();
+        assert!(filled.islands.is_empty() && filled.thin_webs.is_empty(), "{filled:?}");
+        assert_eq!(filled.openings, report.flat_bridges.as_ref().unwrap().count);
+        assert!(filled.fill.is_none() && filled.flat_bridges.is_none() && !filled.overlap_limited);
+        let mesh = inspect(&fill.mesh(1.2).unwrap());
+        assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+        let area = 40.0 * 32.0 - area_mm2(&fill.openings);
+        assert!((mesh.volume_mm3 - area * 1.2).abs() < 1e-6, "{mesh:?}");
+
+        // It follows its plate in the files, the slicer project, the reports and the paint.
+        let files = plate_files(&plates, 1.2).unwrap();
+        let names: Vec<_> = files.iter().map(|file| file.0.as_str()).collect();
+        assert_eq!(names, ["plate-01-141414.stl", "plate-01-141414-fill.stl"]);
+        let xml = crate::zip::unzip(&plates_3mf(&plates, 1.2).unwrap()).remove(2).1;
+        let xml = String::from_utf8(xml).unwrap();
+        assert!(xml.contains(r#"name="plate-01-141414-fill""#), "{xml}");
+        assert!(xml.contains(r#"<item objectid="3" transform="1 0 0 0 1 0 0 0 1 50 0 0"/>"#), "{xml}");
+        let json = reports_json(&plates, std::slice::from_ref(&report));
+        assert_eq!(json[0]["fill"]["stencil"].as_str(), Some("plate-01-141414-fill.stl"));
+        assert_eq!(json[0]["fill"]["coat"].as_u64(), Some(1));
+        assert!(json[0]["fill"].get("fill").is_none());
+        let coats: serde_json::Value = serde_json::from_str(&paint_paths_json(&plates, &settings, 12.0)).unwrap();
+        assert_eq!(coats.as_array().map(Vec::len), Some(2));
+        assert_eq!((coats[0].get("fill"), coats[1]["fill"].as_bool()), (None, Some(true)));
+
+        // The mark tells the two apart.
+        let marked = PlateSettings { finish: FinishSettings::default(), ..settings };
+        let plates = build_plates(&art, &marked, &[PAPER]).unwrap();
+        let report = check_plate(&plates[0], &marked).unwrap();
+        let fill_mark = report.fill.as_deref().and_then(|fill| fill.mark.clone());
+        assert_eq!(report.mark.map(|mark| (mark.text, mark.applied)), Some(("1 P1".to_owned(), true)));
+        assert_eq!(fill_mark.map(|mark| (mark.text, mark.applied)), Some(("1F P1".to_owned(), true)));
+        let mesh = inspect(&plates[0].fill().unwrap().mesh(1.2).unwrap());
+        assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+    }
+
+    #[test]
+    fn fill_plates_wait_for_flat_bridges() {
+        let art = map(200, 120, ring);
+        for settings in [
+            PlateSettings { fill_overlap_mm: Some(1.0), ..plain() },
+            PlateSettings { fill_overlap_mm: Some(1.0), raised_connectors: Some(RaisedSettings::default()), ..plain() },
+        ] {
+            let plates = build_plates(&art, &settings, &[PAPER]).unwrap();
+            assert!(plates[0].fill().is_none());
+            assert!(check_plate(&plates[0], &settings).unwrap().fill.is_none());
+        }
+        // A plate with nothing to hold has no bridges, so nothing to fill.
+        let solid = map(200, 120, |x, y| (20..180).contains(&x) && (20..100).contains(&y));
+        let settings = PlateSettings { bridge_width_mm: Some(1.2), fill_overlap_mm: Some(1.0), ..plain() };
+        assert!(build_plates(&solid, &settings, &[PAPER]).unwrap()[0].fill().is_none());
+        let wide = PlateSettings { fill_overlap_mm: Some(3.5), ..settings };
+        assert!(matches!(build_plates(&art, &wide, &[PAPER]), Err(Error::Settings(_))));
+    }
+
+    #[test]
+    fn earlier_coats_overlap_under_the_fill_plate_too() {
+        // Ink first, then paper: the ink ring's edges tuck under the paper, whose plate
+        // has bridges from the rim to the ring and a fill plate for them.
+        let art = map(200, 120, ring);
+        let base = PlateSettings {
+            bridge_width_mm: Some(1.2),
+            finish: FinishSettings { overlap_mm: 0.5, ..FinishSettings::BARE },
+            ..plain()
+        };
+        let ink = |settings: &PlateSettings| build_plates(&art, settings, &[]).unwrap().remove(0);
+        let without = ink(&base);
+        let with = ink(&PlateSettings { fill_overlap_mm: Some(1.0), ..base.clone() });
+        assert_eq!((without.paint, with.paint), (0, 0));
+        let paper = &build_plates(&art, &PlateSettings { fill_overlap_mm: Some(1.0), ..base }, &[]).unwrap()[1];
+        assert!(paper.fill().is_some());
+        let unbridged_ink =
+            |plate: &Plate| union(&plate.openings, &plate.fill().map_or_else(Shapes::new, |f| f.openings.clone()));
+        assert!(
+            area_mm2(&unbridged_ink(&with)) > area_mm2(&unbridged_ink(&without)) + 0.01,
+            "where the paper's bridges were, the ink now reaches under its fill"
+        );
     }
 
     #[test]

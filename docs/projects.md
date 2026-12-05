@@ -81,6 +81,13 @@ stored in `freeform.support_edits`: each names a `paint`, a `kind` (`"flat"` or
 is `[[x1, y1], [x2, y2]]` in integer micrometres from the plate's bottom-left
 corner, y up. The check report uses millimetres.
 
+`freeform.fill_overlap_mm` adds a fill plate after each plate that has flat
+bridges. The fill plate is solid except for windows over the strips its bridges
+cover, so spraying the plate and then its fill plate leaves no unpainted lines.
+Each window reaches this far beyond its bridge, between 0.1 and 3 mm. Omit the
+field for no fill plates. It is kept while bridges are raised or off, and applies
+again when they are flat.
+
 For raised connectors, `freeform.raised_connectors.roof` accepts `"flat"`
 (the default), `"triangular"` or `"teardrop"`. The sloped roofs rise from
 the top of the feet at the specified clearance and close at a peak. Set
@@ -114,6 +121,7 @@ may be widened when it is all that holds an island. The CLI sets the project roo
 | 8      | Custom registration frame rim width or height                                                   |
 | 9      | Lightest-first coats or coat marks, the defaults for new projects                               |
 | 10     | Spread supports, the default for new projects                                                   |
+| 11     | Fill plates                                                                                     |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

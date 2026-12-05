@@ -136,6 +136,25 @@
       step={0.1}
       onchange={set('bridgeWidthMm')}
     />
+    <label class="connector-option">
+      <input
+        type="checkbox"
+        checked={bench.settings.fillPlates}
+        onchange={(event) => {
+          bench.change('fillPlates', event.currentTarget.checked);
+        }}
+      />
+      {words.fill}
+    </label>
+    {#if bench.settings.fillPlates}
+      <NumberField
+        label={words.fillOverlap}
+        value={bench.settings.fillOverlapMm}
+        step={0.1}
+        onchange={set('fillOverlapMm')}
+      />
+      <p class="note">{words.fillNote}</p>
+    {/if}
   {/if}
   {#if bench.current && missingPaintEdits}
     <p class="notice">{words.missingPaints(missingPaintEdits)}</p>

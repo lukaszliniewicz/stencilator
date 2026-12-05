@@ -148,7 +148,7 @@
   const loading = $derived(
     !meshFailed && !geometryCurrent && (!bench.current || bench.opening || bench.valid)
   );
-  const drawing = $derived(part.plate === bench.selectedPlate ? bench.drawing : undefined);
+  const drawing = $derived(bench.drawingFor(part.plate));
   const supports = $derived(bench.supportKind === 'none' ? [] : (drawing?.supports ?? []));
   const selected = $derived(bench.selectedSupport);
   const index = $derived(selected ? supports.indexOf(selected) : -1);
