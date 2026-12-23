@@ -14,7 +14,8 @@
 //! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
 //! Lightest-first coats and coat marks need format 9: a project of an earlier format that
 //! says nothing of them keeps darkest-first coats and plain margins, as it was made.
-//! Spread supports need format 10, and fill plates format 11.
+//! Spread supports need format 10, fill plates format 11, and film round the frame or
+//! colour names in marks format 12.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -38,12 +39,12 @@ use crate::geometry::{UM_PER_MM, um};
 use crate::grid::{PixelGrid, read_grid};
 use crate::plate::{CoatOrder, FRAME_CLEARANCE_MM, FinishSettings, Mark, PlateSettings, RaisedSettings, SupportEdit};
 use crate::quantise::ColourMode;
-use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, frame_allowance_um};
+use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, Film, frame_allowance_um};
 use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = FILL_FORMAT;
+pub const FORMAT: u32 = FILM_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -57,6 +58,7 @@ const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 const COAT_FORMAT: u32 = 9;
 const SPREAD_FORMAT: u32 = 10;
 const FILL_FORMAT: u32 = 11;
+const FILM_FORMAT: u32 = 12;
 /// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
 const EARLIER_CLEARANCE_MM: f64 = 4.0;
 
@@ -370,6 +372,18 @@ pub struct Freeform {
     /// Height above the plain plate, in millimetres (default 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_extra_height_mm: Option<f64>,
+    /// Helps with masking film or foil that covers the work around the frame. `under` cuts
+    /// one groove round the rim: lay the film on the frame, cut it along the groove, then
+    /// put it on the work with the frame on top (rim at least 6.7 mm, 8 holds more film
+    /// down; frame at least 1.2 mm high, extra height included). `clip` cuts two and adds a
+    /// clip: lay the film over the frame, press it into the outer groove with the clip, then
+    /// trim it along the inner one (rim at least 10.2 mm, frame at least 2.4 mm high).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_film: Option<Film>,
+    /// Gap from the film clip's tongue to each wall of its groove, in millimetres, before
+    /// any film (-0.2 to 0.3, default -0.05). Lower is tighter; it changes only the clip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_clip_clearance_mm: Option<f64>,
     /// Trial raised connectors, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_connectors: Option<RaisedSettings>,
@@ -417,6 +431,8 @@ impl Default for Freeform {
             registration_clearance_mm: plates.registration_clearance_mm,
             registration_rim_mm: plates.registration_rim_mm,
             registration_extra_height_mm: plates.registration_extra_height_mm,
+            registration_film: plates.registration_film,
+            registration_clip_clearance_mm: plates.registration_clip_clearance_mm,
             raised_connectors: plates.raised_connectors,
             fill_overlap_mm: plates.fill_overlap_mm,
             inactive_bridge_width_mm: None,
@@ -676,6 +692,8 @@ impl Project {
             registration_clearance_mm: f.registration_clearance_mm,
             registration_rim_mm: f.registration_rim_mm,
             registration_extra_height_mm: f.registration_extra_height_mm,
+            registration_film: f.registration_film,
+            registration_clip_clearance_mm: f.registration_clip_clearance_mm,
             raised_connectors: f.raised_connectors,
             fill_overlap_mm: f.fill_overlap_mm,
             support_edits: f.support_edits.clone(),
@@ -697,6 +715,8 @@ impl Project {
         self.freeform.registration_clearance_mm = settings.registration_clearance_mm;
         self.freeform.registration_rim_mm = settings.registration_rim_mm;
         self.freeform.registration_extra_height_mm = settings.registration_extra_height_mm;
+        self.freeform.registration_film = settings.registration_film;
+        self.freeform.registration_clip_clearance_mm = settings.registration_clip_clearance_mm;
         self.freeform.raised_connectors = settings.raised_connectors;
         self.freeform.fill_overlap_mm = settings.fill_overlap_mm;
         self.freeform.support_edits.clone_from(&settings.support_edits);
@@ -853,7 +873,12 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.fill_overlap_mm.is_some() {
+        if freeform.registration_film.is_some()
+            || freeform.registration_clip_clearance_mm.is_some()
+            || freeform.finish.mark_name
+        {
+            (FILM_FORMAT, "film round the frame or colour names in marks")
+        } else if freeform.fill_overlap_mm.is_some() {
             (FILL_FORMAT, "fill plates")
         } else if freeform.spread_supports {
             (SPREAD_FORMAT, "spread supports")
@@ -1195,8 +1220,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 12}"#),
-            "This project was saved by a newer version of Stencilator (format 12); this one opens up to format 11. \
+            message(r#"{"stencilator": 13}"#),
+            "This project was saved by a newer version of Stencilator (format 13); this one opens up to format 12. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1265,7 +1290,8 @@ mod tests {
             },
         ];
         settings.paint_order = vec![[8, 9, 10], [0; 3]];
-        settings.finish = FinishSettings { chamfer_mm: 0.4, overlap_mm: 0.2, mark: Mark::Ral, match_ral: true };
+        settings.finish =
+            FinishSettings { chamfer_mm: 0.4, overlap_mm: 0.2, mark: Mark::Ral, match_ral: true, mark_name: false };
         project.set_plate_settings(&settings);
         let bytes = project.to_json();
         let loaded = read_project(&bytes).unwrap();
@@ -1344,6 +1370,38 @@ mod tests {
         wide["freeform"]["fill_overlap_mm"] = 4.into();
         let refused = read_project(&serde_json::to_vec(&wide).unwrap()).unwrap_err().to_string();
         assert_eq!(refused, "The fill plate overlap must be between 0.1 and 3 mm.");
+    }
+
+    #[test]
+    fn film_and_colour_names_need_format_twelve() {
+        let mut project = Project::new(Source::text("Hi"));
+        assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 10);
+        let (mut named, mut clipped, mut looser) = (project.clone(), project.clone(), project.clone());
+        named.freeform.finish.mark_name = true;
+        clipped.freeform.registration_film = Some(Film::Clip);
+        looser.freeform.registration_clip_clearance_mm = Some(0.1);
+        for changed in [&named, &clipped, &looser] {
+            let bytes = changed.to_json();
+            let opened = read_project(&bytes).unwrap();
+            assert_eq!((opened.stencilator, opened.plate_settings()), (12, changed.plate_settings()));
+            assert_eq!(opened.to_json(), bytes);
+            let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            older["stencilator"] = 11.into();
+            let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+            assert_eq!(refused, "A project with film round the frame or colour names in marks needs format 12.");
+        }
+
+        // The film waits while there is no frame, and then needs room on it.
+        let refused = |project: &Project| read_project(&project.to_json()).unwrap_err().to_string();
+        project = clipped;
+        project.freeform.registration_clearance_mm = Some(0.3);
+        assert!(refused(&project).contains("a rim at least 10.2 mm wide"), "{}", refused(&project));
+        project.freeform.registration_rim_mm = Some(10.2);
+        assert!(refused(&project).contains("raise it by another 1.2 mm"), "{}", refused(&project));
+        project.freeform.registration_extra_height_mm = Some(1.2);
+        assert!(read_project(&project.to_json()).is_ok());
+        project.freeform.registration_clip_clearance_mm = Some(0.4);
+        assert_eq!(refused(&project), "The film clip’s clearance must be between -0.2 and 0.3 mm.");
     }
 
     #[test]

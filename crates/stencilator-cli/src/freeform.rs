@@ -14,7 +14,7 @@ use stencilator_core::plate::{
     build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
-use stencilator_core::registration::{Frame, FrameReport};
+use stencilator_core::registration::{DEFAULT_RIM_MM, Film, FilmReport, Frame, FrameReport};
 use stencilator_core::{source, zip};
 
 use crate::sources::{Input, embed_fonts, font_data};
@@ -151,6 +151,19 @@ pub(crate) struct FreeformArgs {
         help_heading = "Plates"
     )]
     registration: Option<f64>,
+    /// Help with film that covers the work around the frame. under cuts one groove into the
+    /// rim: cut the film along it, then put the film on the work and the frame on the film.
+    /// clip cuts two and adds a clip: lay the film over the frame, press it into the outer
+    /// groove with the clip and trim it along the inner one. A frame without room for them
+    /// gets a rim of 8 mm (under) or 10.2 mm (clip), and with plate and extra height at
+    /// least 1.2 mm (under) or 2.4 mm (clip) high. none leaves the rim plain [possible
+    /// values: under, clip, none]
+    #[arg(long, value_name = "WHERE", value_parser = ["under", "clip", "none"], help_heading = "Plates")]
+    film: Option<String>,
+    /// Gap from the film clip's tongue to each wall of its groove, before any film; lower is
+    /// tighter, down to -0.2. It changes only the clip [default: -0.05]
+    #[arg(long, value_name = "MM", allow_negative_numbers = true, help_heading = "Plates")]
+    clip_clearance: Option<f64>,
     #[command(flatten)]
     finishing: FinishingArgs,
 
@@ -159,16 +172,20 @@ pub(crate) struct FreeformArgs {
     #[command(flatten)]
     stencil_settings: StencilArgs,
 
-    /// Write one STL per plate, fill plate and any registration frame into this
-    /// folder, or into one zip if the name ends in .zip.
+    /// Write one STL per plate, fill plate and any registration frame and film clip into
+    /// this folder, or into one zip if the name ends in .zip.
     #[arg(long, value_name = "DIR|ZIP", help_heading = "Output")]
     stencils: Option<PathBuf>,
-    /// Write the plates and any registration frame side by side in one 3MF file.
+    /// Write the plates and any registration frame and film clip side by side in one 3MF
+    /// file.
     #[arg(long = "3mf", value_name = "FILE", help_heading = "Output")]
     three_mf: Option<PathBuf>,
     /// Write just the registration frame as STL. Requires registration to be enabled.
     #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
     frame: Option<PathBuf>,
+    /// Write just the film clip as STL. Requires a frame with --film clip.
+    #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
+    clip: Option<PathBuf>,
     /// Save the project, with the artwork and every setting, to open again later.
     #[arg(long, value_name = "FILE.stencilator", help_heading = "Output")]
     save: Option<PathBuf>,
@@ -191,6 +208,10 @@ struct FinishingArgs {
     /// number, ral, none]
     #[arg(long, value_name = "MARK", value_parser = ["coat", "number", "ral", "none"], help_heading = "Finishing")]
     mark: Option<String>,
+    /// Add the colour's name to the mark, as room allows: its RAL name with --match-ral or
+    /// --mark ral, otherwise an everyday one such as NAVY. Pass =false to leave it off.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Finishing")]
+    mark_name: Option<bool>,
     /// Show approximate RAL Classic paint matches. Pass =false to turn these off.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Finishing")]
     match_ral: Option<bool>,
@@ -213,6 +234,7 @@ impl FinishingArgs {
         finish.chamfer_mm = self.chamfer.unwrap_or(finish.chamfer_mm);
         finish.overlap_mm = self.overlap.unwrap_or(finish.overlap_mm);
         finish.match_ral = self.match_ral.unwrap_or(finish.match_ral);
+        finish.mark_name = self.mark_name.unwrap_or(finish.mark_name);
         finish.mark = match self.mark.as_deref() {
             Some("coat") => Mark::Coat,
             Some("number") => Mark::Number,
@@ -287,6 +309,39 @@ impl FreeformArgs {
         self.finishing.apply(f);
         self.colours.apply(project);
         self.stencil_settings.apply(project);
+        self.apply_film(project)
+    }
+
+    fn apply_film(&self, project: &mut Project) -> Result<(), String> {
+        let thickness = project.stencils.thickness_mm;
+        let f = &mut project.freeform;
+        if let Some(film) = self.film.as_deref() {
+            f.registration_film = match film {
+                "under" => Some(Film::Under),
+                "clip" => Some(Film::Clip),
+                _ => None,
+            };
+        }
+        if let (Some(_), Some(film)) = (&self.film, f.registration_film) {
+            if f.registration_clearance_mm.is_none() {
+                return Err("Film is cut or clipped on the registration frame: add --registration.".to_owned());
+            }
+            let now =
+                (f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM), f.registration_extra_height_mm.unwrap_or_default());
+            let (rim, extra) = film.room(now.0, now.1, thickness);
+            if rim > now.0 {
+                f.registration_rim_mm = Some(rim);
+            }
+            if extra > now.1 {
+                f.registration_extra_height_mm = Some(extra);
+            }
+        }
+        if let Some(clearance) = self.clip_clearance {
+            if f.registration_film != Some(Film::Clip) {
+                return Err("There is no film clip to set the clearance of: add --film clip.".to_owned());
+            }
+            f.registration_clip_clearance_mm = Some(clearance);
+        }
         Ok(())
     }
 
@@ -359,16 +414,22 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     if args.frame.is_some() && plate_settings.registration_clearance_mm.is_none() {
         return Err("Add --registration to make a registration frame.".to_owned());
     }
+    let clipped = plate_settings.registration_film == Some(Film::Clip);
+    if args.clip.is_some() && !(clipped && plate_settings.registration_clearance_mm.is_some()) {
+        return Err("Add --registration and --film clip to make a film clip.".to_owned());
+    }
     input.load(&mut project)?;
 
     let built = build(&project)?;
     let plates = &built.plates;
-    if plates.is_empty() && (args.three_mf.is_some() || args.stencils.is_some() || args.frame.is_some()) {
+    if plates.is_empty() && [&args.three_mf, &args.stencils, &args.frame, &args.clip].into_iter().any(Option::is_some) {
         return Err("Every paint is skipped, so there are no plates to make.".to_owned());
     }
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
-    for (flag, path) in [("--3mf", &args.three_mf), ("--frame", &args.frame), ("--save", &args.save)] {
+    for (flag, path) in
+        [("--3mf", &args.three_mf), ("--frame", &args.frame), ("--clip", &args.clip), ("--save", &args.save)]
+    {
         if let Some(path) = path {
             destinations.push((flag.to_owned(), path.clone()));
         }
@@ -378,6 +439,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
         destinations.extend(stencil_destinations(target, &names));
         if let Some(report) = built.frame_report.filter(|_| !is_zip(target)) {
             destinations.push(("the registration frame".to_owned(), target.join(report.file)));
+            if let Some(clip) = report.film.and_then(|film| film.clip) {
+                destinations.push(("the film clip".to_owned(), target.join(clip.file)));
+            }
         }
     }
     // Everything is computed before anything is written, so an error leaves no files.
@@ -388,6 +452,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     }
     if let (Some(path), Some(frame)) = (&args.frame, &built.frame) {
         outputs.push((path.clone(), frame.stl(thickness).map_err(|e| e.to_string())?));
+    }
+    if let (Some(path), Some(clip)) = (&args.clip, built.frame.as_ref().and_then(Frame::clip)) {
+        outputs.push((path.clone(), clip.stl().map_err(|e| e.to_string())?));
     }
     if let Some(path) = &args.save {
         outputs.push((path.clone(), project.to_json()));
@@ -738,6 +805,9 @@ impl Report<'_> {
 
     fn shaping_warnings(report: &PlateReport, name: &str, detail: Detail, is_fill: bool) -> Vec<String> {
         let mut warnings = Vec::new();
+        if let Some(left_off) = report.mark.as_ref().and_then(|mark| mark.name_left_off.as_ref()) {
+            warnings.push(format!("{name}: there is no room in the margin to deboss {left_off}."));
+        }
         if let Some(raised) = &report.raised_connectors {
             let single = &raised.single_support_islands;
             if !single.is_empty() {
@@ -908,8 +978,9 @@ impl Report<'_> {
             let supports = r.raised_connectors.as_ref().map_or(supports, |raised| {
                 format!(", {}", count(raised.count, "trial raised connector", "trial raised connectors"))
             });
-            let matched =
-                r.ral.map_or_else(String::new, |ral| format!(", RAL {} (approx. {})", ral.code, hex(ral.colour)));
+            let matched = r.ral.map_or_else(String::new, |ral| {
+                format!(", RAL {} {} (approx. {})", ral.code, ral.name, hex(ral.colour))
+            });
             println!(
                 "  coat {}, plate {}  {}  {}, {}, {}, {}{supports}{matched}",
                 r.coat,
@@ -938,6 +1009,14 @@ impl Report<'_> {
                 "frame    {:.1} x {:.1} mm, {} mm clearance at each edge  {}",
                 frame.width_mm, frame.height_mm, frame.clearance_mm, frame.file
             );
+            match frame.film {
+                Some(FilmReport { clip: Some(clip), .. }) => println!(
+                    "clip     {:.1} x {:.1} mm, {} mm clearance at each side of its groove  {}",
+                    frame.width_mm, frame.height_mm, clip.clearance_mm, clip.file
+                ),
+                Some(_) => println!("         with a groove to cut film along, to go under the frame"),
+                None => {}
+            }
         }
         for path in self.written {
             println!("wrote    {}", path.display());

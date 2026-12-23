@@ -5,11 +5,13 @@
     label: string;
     value: number;
     step?: number;
+    /** Takes values below zero, which some phones' decimal keypads cannot type. */
+    signed?: boolean;
     disabled?: boolean;
     onchange: (value: number) => void;
   }
 
-  let { label, value, step = 1, disabled = false, onchange }: Props = $props();
+  let { label, value, step = 1, signed = false, disabled = false, onchange }: Props = $props();
 
   const get = (): number => value;
   const set = (next: unknown): void => {
@@ -19,7 +21,13 @@
 
 <label class="field">
   <span class="label">{label}</span>
-  <input type="number" inputmode="decimal" {step} {disabled} bind:value={get, set} />
+  <input
+    type="number"
+    inputmode={signed ? 'text' : 'decimal'}
+    {step}
+    {disabled}
+    bind:value={get, set}
+  />
 </label>
 
 <style>

@@ -25,6 +25,10 @@ are from Chromonym 3.18.2 (https://github.com/simiancraft/chromonym), which
 sources them from https://github.com/JohannesVoigt/ral-color-converter.
 RAL is a registered trademark of RAL gGmbH.
 
+Most of the everyday colour names in crates/stencilator-core/src/names.rs, with
+their values, are from the xkcd colour survey (https://xkcd.com/color/rgb/),
+which is dedicated to the public domain under CC0 1.0.
+
 MIT License
 
 Copyright (c) 2026 Jesse Harlin (the-simian)

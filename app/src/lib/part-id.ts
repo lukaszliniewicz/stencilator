@@ -1,8 +1,8 @@
 /**
  * Which part of a set lies on the bed: a plate by its paint, its fill plate, the
- * registration frame, or in tile mode a stencil by its paint.
+ * registration frame or its film clip, or in tile mode a stencil by its paint.
  */
-export type PartId = number | 'frame' | `fill-${string}`;
+export type PartId = number | 'frame' | 'clip' | `fill-${string}`;
 
 /** The fill plate of the plate for `paint`. */
 export function fillPartId(paint: number): `fill-${string}` {
@@ -16,7 +16,7 @@ export function fillPartPaint(part: `fill-${string}`): number {
 
 /** A part id read back from a form control's value. */
 export function parsePartId(value: string): PartId {
-  if (value === 'frame') return value;
+  if (value === 'frame' || value === 'clip') return value;
   if (value.startsWith('fill-')) return fillPartId(Number(value.slice('fill-'.length)));
   return Number(value);
 }

@@ -465,6 +465,84 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
 }
 
 #[test]
+fn film_gets_room_on_the_frame_and_a_clip_and_marks_can_name_the_colour() {
+    let dir = workspace("film");
+    let badge = fixture("svg/badge.svg");
+    let badge = badge.to_str().unwrap();
+    let saved =
+        |name: &str| -> serde_json::Value { serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap() };
+    let size = |report: &serde_json::Value| {
+        (report["frame"]["width_mm"].as_f64().unwrap(), report["frame"]["thickness_mm"].as_f64())
+    };
+    let clipped = report(
+        &dir,
+        &[
+            "freeform",
+            badge,
+            "--registration",
+            "--film",
+            "clip",
+            "--clip-clearance",
+            "-0.1",
+            "--mark-name",
+            "--clip",
+            "clip.stl",
+            "--stencils",
+            "plates",
+            "--save",
+            "clipped.stencilator",
+        ],
+    );
+    assert_eq!(
+        clipped["frame"]["film"],
+        serde_json::json!({
+            "mode": "clip", "depth_mm": 1.8,
+            "clip": { "clearance_mm": -0.1, "thickness_mm": 2.6, "file": "film-clip.stl" }
+        })
+    );
+    assert_eq!(size(&clipped), (111.0, Some(2.4)));
+    assert_eq!(fs::read(dir.join("clip.stl")).unwrap(), fs::read(dir.join("plates/film-clip.stl")).unwrap());
+    let marks: Vec<_> = clipped["plates"].as_array().unwrap().iter().map(|p| p["mark"]["text"].clone()).collect();
+    assert_eq!(marks, ["1 P2 ORANGE", "2 P1 NAVY"]);
+    let project = saved("clipped.stencilator");
+    assert_eq!(project["stencilator"], 12);
+    assert_eq!(project["freeform"]["registration_rim_mm"], 10.2);
+
+    // Under the frame, film needs no more height than the plates have, and no clip.
+    let under = report(&dir, &["freeform", badge, "--registration", "--film", "under", "--stencils", "flush"]);
+    assert_eq!(under["frame"]["film"], serde_json::json!({ "mode": "under", "depth_mm": 0.6 }));
+    assert_eq!(size(&under), (106.6, None));
+    assert!(dir.join("flush/registration-frame.stl").exists() && !dir.join("flush/film-clip.stl").exists());
+
+    // Matched to RAL, the marks take its names. Without film the frame keeps its size.
+    let plain = report(&dir, &["freeform", "clipped.stencilator", "--film", "none", "--match-ral"]);
+    assert!(plain["frame"].get("film").is_none());
+    assert_eq!(size(&plain), size(&clipped));
+    for plate in plain["plates"].as_array().unwrap() {
+        let name = plate["ral"]["name"].as_str().unwrap();
+        assert_eq!(plate["colour_name"], name);
+        assert!(plate["mark"]["text"].as_str().unwrap().ends_with(&name.to_uppercase()), "{plate}");
+    }
+
+    // Without the frame the clip waits, and comes back with it.
+    let off = report(&dir, &["freeform", "clipped.stencilator", "--registration=0", "--save", "off.stencilator"]);
+    assert!(off.get("frame").is_none());
+    assert_eq!(saved("off.stencilator")["freeform"]["registration_film"], "clip");
+    let on = report(&dir, &["freeform", "off.stencilator", "--registration"]);
+    assert_eq!(on["frame"], clipped["frame"]);
+
+    for (args, message) in [
+        (&["--film", "clip"][..], "add --registration"),
+        (&["--registration", "--clip-clearance", "0.1"], "add --film clip"),
+        (&["--registration", "--film", "under", "--clip", "x.stl"], "Add --registration and --film clip"),
+    ] {
+        let (ok, _, stderr) = run(&dir, &[&["freeform", badge], args].concat());
+        assert!(!ok && stderr.contains(message), "{stderr}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_project_saved_without_an_extension_can_be_reopened() {
     let dir = workspace("project-name");
     let first = report(&dir, &["freeform", "--text", "AO", "--save", "design"]);

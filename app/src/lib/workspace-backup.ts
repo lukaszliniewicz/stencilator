@@ -293,7 +293,10 @@ function decodeView(value: unknown): SavedProject['view'] {
     throw new WorkspaceError('invalid');
   }
   if (
-    (obj.bedPart !== null && obj.bedPart !== 'frame' && obj.bedPart !== 'fill') ||
+    (obj.bedPart !== null &&
+      obj.bedPart !== 'frame' &&
+      obj.bedPart !== 'clip' &&
+      obj.bedPart !== 'fill') ||
     typeof obj.comparePaint !== 'boolean'
   )
     throw new WorkspaceError('invalid');

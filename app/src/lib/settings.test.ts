@@ -4,6 +4,7 @@ import {
   bedTileMm,
   equalSettings,
   fromProjectSettings,
+  filmRoom,
   guessSizing,
   isSkipped,
   normaliseDefaults,
@@ -56,9 +57,12 @@ describe('settings', () => {
       registrationClearanceMm: null,
       registrationRimMm: 5,
       registrationExtraHeightMm: null,
+      film: 'none',
+      clipClearanceMm: -0.05,
       paintOrder: [],
       coatOrder: 'lightest',
       mark: 'coat',
+      markName: false,
       chamferMm: 0,
       overlapMm: 0,
       matchRal: false,
@@ -194,6 +198,76 @@ describe('settings', () => {
       registration_rim_mm: 3,
       registration_extra_height_mm: -1
     });
+  });
+
+  it('makes room for film and keeps what already has it', () => {
+    expect(filmRoom(defaults, 'under')).toEqual({
+      registrationRimMm: 8,
+      registrationExtraHeightMm: 0.6
+    });
+    expect(filmRoom(defaults, 'clip')).toEqual({
+      registrationRimMm: 10.2,
+      registrationExtraHeightMm: 1.2
+    });
+    // A flush frame stays flush for film under it; a rim that is wide enough stays too.
+    const flush = { ...defaults, registrationRimMm: 7, registrationExtraHeightMm: 0 };
+    expect(filmRoom(flush, 'under')).toEqual({
+      registrationRimMm: 7,
+      registrationExtraHeightMm: 0
+    });
+    // A thickness between micrometres rounds as the engine rounds it.
+    expect(filmRoom({ ...flush, thicknessMm: 1.4305 }, 'clip')).toEqual({
+      registrationRimMm: 10.2,
+      registrationExtraHeightMm: 0.97
+    });
+    // An unfinished entry changes nothing; the engine explains it.
+    expect(
+      filmRoom({ ...flush, registrationRimMm: Number.NaN, thicknessMm: Number.NaN }, 'clip')
+    ).toEqual({
+      registrationRimMm: Number.NaN,
+      registrationExtraHeightMm: 0
+    });
+  });
+
+  it('round-trips film and named marks, and drops only a hidden bad clearance', () => {
+    const plain = toProjectSettings(defaults);
+    expect(plain.freeform).not.toHaveProperty('registration_film');
+    expect(plain.freeform).not.toHaveProperty('finish');
+    const project = toProjectSettings({
+      ...defaults,
+      registrationClearanceMm: 0.3,
+      film: 'clip',
+      clipClearanceMm: 0.1,
+      markName: true
+    });
+    expect(project.freeform).toMatchObject({
+      registration_film: 'clip',
+      registration_clip_clearance_mm: 0.1,
+      finish: { mark_name: true }
+    });
+    expect(fromProjectSettings(project)).toMatchObject({
+      film: 'clip',
+      clipClearanceMm: 0.1,
+      markName: true
+    });
+    // The mark and the clip's fit are preferences to carry over; the frame belongs to its project.
+    expect(sanitise({ markName: true, film: 'clip', clipClearanceMm: -0.1 })).toMatchObject({
+      markName: true,
+      film: 'none',
+      clipClearanceMm: -0.1
+    });
+    // Without a clip, a project says nothing of its clearance.
+    expect(
+      toProjectSettings({ ...defaults, film: 'under', clipClearanceMm: 0.1 }).freeform
+    ).not.toHaveProperty('registration_clip_clearance_mm');
+    // While the frame is off, a clearance out of range must not block saving.
+    const hidden = { ...defaults, film: 'clip' as const, clipClearanceMm: 9 };
+    expect(toProjectSettings(hidden).freeform).toMatchObject({ registration_film: 'clip' });
+    expect(toProjectSettings(hidden).freeform).not.toHaveProperty('registration_clip_clearance_mm');
+    expect(toProjectSettings({ ...hidden, registrationClearanceMm: 0.3 }).freeform).toHaveProperty(
+      'registration_clip_clearance_mm',
+      9
+    );
   });
 
   it('preserves old roof thickness, feet and joins when a project omits the flags', () => {

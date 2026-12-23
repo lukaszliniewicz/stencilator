@@ -257,7 +257,7 @@ fn build_freeform(
     context: &RequestContext<RoleServer>,
 ) -> Result<(Project, freeform::Built), String> {
     match build(workspace, design, context)? {
-        (project, Built::Freeform(built)) => Ok((project, built)),
+        (project, Built::Freeform(built)) => Ok((project, *built)),
         (_, Built::Tiles(_)) => Err("Plates and bridges are for free-form designs. Set mode to freeform.".to_owned()),
     }
 }
@@ -271,7 +271,7 @@ fn build(
     active(context)?;
     let built = match project.mode {
         Mode::Tiles => Built::Tiles(tiles::build(&project)?),
-        Mode::Freeform => Built::Freeform(freeform::build(&project)?),
+        Mode::Freeform => Built::Freeform(Box::new(freeform::build(&project)?)),
     };
     Ok((project, built))
 }
@@ -319,7 +319,7 @@ impl ExportFormat {
 
 enum Built {
     Tiles(TileChart),
-    Freeform(freeform::Built),
+    Freeform(Box<freeform::Built>),
 }
 
 impl Built {

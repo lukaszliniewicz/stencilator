@@ -3760,6 +3760,113 @@ test('a disabled keyed frame remembers its rim and flush height after reopening'
   await expect(result('60.4 × 60.4')).toBeVisible();
 });
 
+test('film gets room on the frame and a clip to print, and named marks show what will be cut', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await openSection(settings(page), 'Plate & registration');
+  await settings(page).getByLabel('Use a keyed frame').check();
+  const rim = settings(page).getByLabel('Rim width (mm)');
+  const height = settings(page).getByLabel('Height above plate (mm)');
+  await expect(rim).toHaveValue('5');
+  const film = settings(page).getByRole('group', { name: 'Masking film' });
+  await film.getByRole('button', { name: 'Under frame' }).click();
+  await expect(rim).toHaveValue('8');
+  await expect(height).toHaveValue('0.6');
+  const clearance = settings(page).getByLabel('Clip clearance per side (mm)');
+  await expect(clearance).toHaveCount(0);
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await expect(rim).toHaveValue('10.2');
+  await expect(height).toHaveValue('1.2');
+  await rim.fill('8');
+  await expect(page.getByText(/needs a rim at least 10\.2 mm wide/).first()).toBeVisible();
+  await rim.fill('10.2');
+  await expect(page.getByText(/needs a rim at least/)).toHaveCount(0);
+
+  // The clip is a part of its own: an STL whose tongue follows the clearance, and a place on the bed.
+  await expect(clearance).toHaveValue('-0.05');
+  const save = async (part: string) => {
+    await exportButton(page).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: `Save ${part} STL` }).click();
+    const file = await readFile(await (await download).path());
+    await backToWorkbench(page).click();
+    return file;
+  };
+  const [frame, tight] = [await save('frame'), await save('clip')];
+  await clearance.fill('0.1');
+  expect(await save('clip')).not.toEqual(tight);
+  expect(await save('frame')).toEqual(frame);
+  await showView(page, 'Print bed');
+  const part = page.getByRole('combobox', { name: 'Part on the bed' });
+  await part.selectOption('clip');
+  await expect(page.getByText(/111 × 114 mm · 2\.6 mm tall/)).toBeVisible();
+
+  await openSection(settings(page), 'Detail & finishing');
+  await settings(page).getByLabel('Add the colour’s name').check();
+  await artworkPaints(page);
+  // The name is read out as well as shown.
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C, Navy,/ })).toContainText(
+    'Navy'
+  );
+  await page.getByRole('button', { name: 'RAL Classic', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C, RAL \d{4} / })).toContainText(
+    /RAL \d{4} [A-Z][a-z ]+ \(approx\.\)/
+  );
+  // Long names and the buttons keep to the panel instead of being cut off.
+  const tooWide = await page
+    .locator('.panel section')
+    .evaluateAll((sections) =>
+      sections
+        .filter((section) => section.scrollWidth > section.clientWidth)
+        .map((section) => section.querySelector('h2, h3')?.textContent.trim())
+    );
+  expect(tooWide).toEqual([]);
+
+  await saved(page);
+  await page.reload();
+  await expect(part).toHaveValue('clip');
+  await openSection(settings(page), 'Plate & registration');
+  await expect(clearance).toHaveValue('0.1');
+  await film.getByRole('button', { name: 'None' }).click();
+  // The clip has gone from the bed, and the frame keeps its size.
+  await expect(part.locator('option[value="clip"]')).toHaveCount(0);
+  await expect(rim).toHaveValue('10.2');
+  expect((await save('frame')).byteLength).toBeLessThan(frame.byteLength);
+  expect(problems).toEqual([]);
+});
+
+test('a clip picked while it is being removed does not come back later', async ({ page }) => {
+  const build = await controlWorkerRequest(page, 'freeform');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await openSection(settings(page), 'Plate & registration');
+  await settings(page).getByLabel('Use a keyed frame').check();
+  const film = settings(page).getByRole('group', { name: 'Masking film' });
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await showView(page, 'Print bed');
+  const part = page.getByRole('combobox', { name: 'Part on the bed' });
+  const clip = part.locator('option[value="clip"]');
+  await expect(clip).toHaveCount(1);
+  const plate = await part.inputValue();
+
+  // The list still shows the last build's parts while the next one is made.
+  await build.hold();
+  await film.getByRole('button', { name: 'None' }).click();
+  await build.held();
+  await part.selectOption('clip');
+  await build.release();
+  await expect(clip).toHaveCount(0);
+  await expect(part).toHaveValue(plate);
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await expect(clip).toHaveCount(1);
+  await expect(part).toHaveValue(plate);
+});
+
 test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {
   await page.goto('/');
   await openPicture(page);

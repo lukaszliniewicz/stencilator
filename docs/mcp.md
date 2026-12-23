@@ -154,8 +154,8 @@ Use the same `design` with `export_stencil`, plus a new `"path"`, for example
 | --- | --- |
 | `.stencilator` | Editable project, with its artwork embedded, for the app or CLI |
 | `.json` | Full check report, including any locations omitted from the tool result |
-| `.zip` | One STL per plate and fill plate, plus the registration frame if present |
-| `.3mf` | Free-form print set with named, coloured plates and any frame |
+| `.zip` | One STL per plate and fill plate, plus the registration frame and film clip if present |
+| `.3mf` | Free-form print set with named, coloured plates and any frame and film clip |
 | `.pdf`, `.png`, `.jpg`, `.jpeg` | Tile-mode paint chart with grid lines |
 
 For a saved design, use `"source": {"kind": "project", "path": "ring.stencilator"}`.

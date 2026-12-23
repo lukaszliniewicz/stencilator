@@ -501,8 +501,8 @@ export const text = {
     previewing: 'Drawing the plate…',
     painted: 'Artwork reduced to its paints',
     area: (mm2: number) => `${num(mm2, 1)} mm²`,
-    paint: (i: number, colour: string, area: number) =>
-      `Paint ${num(i + 1)}, ${hex(colour)}, ${num(area, 1)} square millimetres`,
+    paint: (i: number, colour: string, area: number, name?: string) =>
+      `Paint ${num(i + 1)}, ${hex(colour)}, ${name ? `${name}, ` : ''}${num(area, 1)} square millimetres`,
     artworkSize: (w: number, h: number) => size(num(w, 2), num(h, 2), 'mm'),
     summary: (w: number, h: number, paints: number, plates: number, cell: number) =>
       [
@@ -571,8 +571,8 @@ export const text = {
     thinWebs: (n: number) => plural(n, 'thin web', 'thin webs'),
     narrowOpenings: (n: number) => plural(n, 'narrow opening', 'narrow openings'),
     openings: (n: number) => plural(n, 'opening', 'openings'),
-    includedFrame: (w: number, h: number) =>
-      `Both print files include the registration frame (${size(num(w, 2), num(h, 2), 'mm')}).`,
+    includedFrame: (w: number, h: number, clip: boolean) =>
+      `Both print files include the registration frame${clip ? ' and its film clip' : ''} (${size(num(w, 2), num(h, 2), 'mm')}).`,
     partSize: (w: number, h: number, z: number) => `${num(w, 2)} × ${num(h, 2)} × ${num(z, 2)} mm`,
     threeMf: '3MF',
     threeMfBody: 'Every plate in one slicer project, named and coloured by paint.',
@@ -684,12 +684,15 @@ export const text = {
     chamfer: 'Chamfer (mm)',
     overlap: 'Overlap (mm)',
     note: 'Marks go in the margin, the coat number largest. Chamfers widen openings on the spray side. Overlap tucks earlier coats under later ones.',
+    markName: 'Add the colour’s name',
+    markNameNote:
+      'Its RAL name when the mark is the RAL code or paints are matched to RAL, otherwise an everyday one such as NAVY. Left off where the margin is too short.',
     markSkipped: (mark: string) => `No room to deboss ${mark} in the solid margin.`,
     chamferLimited: 'Chamfer limited to keep the stencil intact.',
     overlapLimited: 'Paint overlap limited to keep the stencil intact.',
     palette: 'Paint matches',
     palettes: { source: 'Source colours', ral: 'RAL Classic' },
-    ral: (code: number) => `RAL ${String(code)} (approx.)`,
+    ral: (code: number, name: string) => `RAL ${String(code)} ${name} (approx.)`,
     ralNote: 'Screen matches are approximate. Check against a physical fan deck.'
   },
 
@@ -722,6 +725,19 @@ export const text = {
     extraHeight: 'Height above plate (mm)',
     dimensionsNote:
       'With Fit to bed, a wider rim leaves less room for the artwork. Use 0 mm above the plate for a flush frame.',
+    film: 'Masking film',
+    films: { none: 'None', under: 'Under frame', clip: 'Clipped on top' },
+    filmUse: {
+      under:
+        'Lay film or foil on the frame and cut it along the groove. Put it on the work, then the frame on top to hold its edge down.',
+      clip: 'Lay film or foil over the work and the frame, press it into the outer groove with the clip, then trim it along the inner groove. The clip prints flat and turns over to go on.'
+    },
+    clip: 'Film clip',
+    clipClearance: 'Clip clearance per side (mm)',
+    clipClearanceNote:
+      'Lower is tighter; below 0, the clip is wider than its groove. This changes only the clip, so there is no need to print the frame again.',
+    clipFit: (mm: number) => `${num(mm, 3)} mm clearance each side`,
+    saveClip: 'Save clip STL',
     clearanceNote: (mm: number) => `${num(mm, 2)} mm nominal clearance per edge`,
     save: 'Save frame STL',
     lift: 'Lift at the key. Leave the frame in place for the next plate.',

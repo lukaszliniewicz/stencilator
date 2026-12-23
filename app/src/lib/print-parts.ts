@@ -54,6 +54,17 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
         height: frame.thickness_mm ?? build.thicknessMm,
         fit: frame.bed_fit
       });
+      const clip = frame.film?.clip;
+      if (clip) {
+        parts.push({
+          id: 'clip',
+          name: text.registration.clip,
+          width: frame.width_mm,
+          depth: frame.height_mm,
+          height: clip.thickness_mm,
+          fit: frame.bed_fit
+        });
+      }
     }
     return parts;
   }

@@ -26,6 +26,7 @@ pub mod geometry;
 pub mod grid;
 pub mod layout;
 pub mod mesh;
+mod names;
 pub mod paints;
 pub mod plate;
 pub mod project;

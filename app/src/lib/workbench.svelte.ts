@@ -44,8 +44,10 @@ import {
 import {
   equalSettings,
   fromProjectSettings,
+  filmRoom,
   guessSizing,
   isSkipped,
+  NEW_FRAME_HEIGHT_MM,
   normaliseDefaults,
   raisedDimensions,
   raisedDimensionsFit,
@@ -209,8 +211,8 @@ export class Workbench {
   highlights = $state({ islands: true, webs: true, openings: true });
   /** The plate seated in its frame, or lifted above it, in the 3D view. */
   assembly = $state<'seated' | 'exploded'>('seated');
-  /** The frame, or the selected plate's fill plate, on the bed instead of the plate itself. */
-  bedPart = $state<'frame' | 'fill' | null>(null);
+  /** The frame, its film clip or the selected plate's fill plate on the bed, not the plate itself. */
+  bedPart = $state<ProjectView['bedPart']>(null);
   screen: Screen = $state('bench');
   selected = $state(0);
   #support = $state.raw<SupportDrawing>();
@@ -273,10 +275,10 @@ export class Workbench {
       ? this.#fillDrawn.drawing
       : undefined
   );
-  /** The part on the bed: the frame, the selected plate's fill plate, or the selected plate. */
+  /** The part on the bed: the frame, its clip, the selected plate's fill plate, or that plate. */
   readonly bedPartId = $derived<PartId>(
-    this.bedPart === 'frame'
-      ? 'frame'
+    this.bedPart === 'frame' || this.bedPart === 'clip'
+      ? this.bedPart
       : this.bedPart === 'fill' && this.selectedPlate?.fill
         ? fillPartId(this.selected)
         : this.selected
@@ -509,11 +511,13 @@ export class Workbench {
     if (this.#bedPartGone()) this.bedPart = null;
   };
 
-  /** Whether the frame on the bed no longer exists. A fill plate falls back to its plate by itself. */
+  /** Whether the frame or clip on the bed no longer exists. A fill plate falls back by itself. */
   #bedPartGone(): boolean {
+    if (this.bedPart !== 'frame' && this.bedPart !== 'clip') return false;
     return (
-      this.bedPart === 'frame' &&
-      (!this.isFreeform || this.settings.registrationClearanceMm === null)
+      !this.isFreeform ||
+      this.settings.registrationClearanceMm === null ||
+      (this.bedPart === 'clip' && this.settings.film !== 'clip')
     );
   }
 
@@ -546,11 +550,18 @@ export class Workbench {
     if (this.settings.registrationClearanceMm === null) {
       this.#changing();
       this.settings.registrationClearanceMm = 0.3;
-      this.settings.registrationExtraHeightMm ??= 0.6;
+      this.settings.registrationExtraHeightMm ??= NEW_FRAME_HEIGHT_MM;
     } else {
       this.change('registrationClearanceMm', null);
       this.settings.registrationExtraHeightMm ??= 0;
     }
+  };
+
+  /** Film needs a wider rim and may need more height, so make room for it as it is chosen. */
+  setFilm = (film: Settings['film']): void => {
+    if (this.settings.film === film) return;
+    this.change('film', film);
+    if (film !== 'none') Object.assign(this.settings, filmRoom(this.settings, film));
   };
 
   setSupportKind = (kind: 'none' | SupportKind): void => {
@@ -1107,6 +1118,7 @@ export class Workbench {
         this.settings.registrationClearanceMm = null;
         this.settings.registrationRimMm = 5;
         this.settings.registrationExtraHeightMm = null;
+        this.settings.film = 'none';
         this.settings.paintOrder = [];
         this.settings.supportEdits = [];
         if (source.kind !== 'picture' && this.settings.sizeMode !== 'bed')
@@ -1271,6 +1283,14 @@ export class Workbench {
     );
   };
 
+  saveClip = (): Promise<void> => {
+    const clip = this.freeform?.frame?.film?.clip;
+    if (!this.ready || !this.isFreeform || !clip) return Promise.resolve();
+    return this.#save(stencilFileName(this.base, clip.file), 'model/stl', () =>
+      this.#engine.clipFile()
+    );
+  };
+
   async printMeshes(plate: PlateReport): Promise<PrintMeshes | undefined> {
     const build = this.freeform;
     if (!this.ready || !build) return;
@@ -1290,9 +1310,11 @@ export class Workbench {
   }
 
   showBedPart = (part: PartId): void => {
-    if (part === 'frame') {
+    if (part === 'frame' || part === 'clip') {
       this.cancelSupport();
-      this.bedPart = 'frame';
+      this.bedPart = part;
+      // The list shows the last build's parts, so one may be on its way out.
+      if (this.#bedPartGone()) this.bedPart = null;
     } else if (typeof part === 'string') {
       // A fill plate has no bridges, so none of its plate's stays chosen.
       this.cancelSupport();
@@ -1306,6 +1328,7 @@ export class Workbench {
     const serial = this.#buildSerial;
     let mesh: Uint8Array | undefined;
     if (part === 'frame') mesh = await this.#engine.frameFile();
+    else if (part === 'clip') mesh = await this.#engine.clipFile();
     else if (!this.isFreeform) {
       mesh = await this.#engine.stencil(Number(part), this.settings.thicknessMm);
     } else {

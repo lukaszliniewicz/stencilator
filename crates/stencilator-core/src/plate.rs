@@ -41,7 +41,8 @@ use crate::geometry::{
 use crate::mesh::{Mesh, mesh_attached};
 use crate::ral;
 use crate::registration::{
-    DEFAULT_RIM_MM, FRAME_EXTRA_HEIGHT_MM, FRAME_FILE, FRAME_NAME, FRAME_RIM_MM, Frame, Registration,
+    CLIP_CLEARANCE_MM, CLIP_FILE, CLIP_NAME, DEFAULT_CLIP_CLEARANCE_MM, DEFAULT_RIM_MM, FRAME_EXTRA_HEIGHT_MM,
+    FRAME_FILE, FRAME_NAME, FRAME_RIM_MM, Film, Frame, Registration,
 };
 use crate::stencil::{RECOMMENDED_MIN_WEB_MM, check_thickness, encode_stl};
 use crate::threemf::{Object, write_3mf};
@@ -115,6 +116,12 @@ pub struct PlateSettings {
     pub registration_rim_mm: Option<f64>,
     /// Height added to the plate thickness, or `None` for a flush frame.
     pub registration_extra_height_mm: Option<f64>,
+    /// Where film that covers the work around the frame goes, which cuts grooves into its
+    /// rim, or `None` for a plain rim.
+    pub registration_film: Option<Film>,
+    /// Gap from the film clip's tongue to each wall of its groove, or `None` for the
+    /// default. Used with [`Film::Clip`].
+    pub registration_clip_clearance_mm: Option<f64>,
     /// The order in which coats go on. Paints left out follow in the [`CoatOrder`].
     pub paint_order: Vec<Rgb>,
     /// The order of the coats [`PlateSettings::paint_order`] leaves out.
@@ -139,6 +146,8 @@ impl Default for PlateSettings {
             registration_clearance_mm: None,
             registration_rim_mm: None,
             registration_extra_height_mm: None,
+            registration_film: None,
+            registration_clip_clearance_mm: None,
             paint_order: Vec::new(),
             coat_order: CoatOrder::default(),
             finish: FinishSettings::default(),
@@ -172,6 +181,10 @@ impl PlateSettings {
         let thickness = um(self.thickness_mm);
         if let Some(raised) = self.raised_connectors {
             raised.check_clearance(thickness)?;
+        }
+        if let (Some(_), Some(film)) = (self.registration_clearance_mm, self.registration_film) {
+            let rim = self.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM);
+            film.check(um(rim), thickness + um(self.registration_extra_height_mm.unwrap_or_default()))?;
         }
         self.finish.check_depth(thickness)
     }
@@ -214,6 +227,9 @@ impl PlateSettings {
         }
         if let Some(extra) = self.registration_extra_height_mm {
             mm("The frame’s extra height", extra, &FRAME_EXTRA_HEIGHT_MM)?;
+        }
+        if let Some(clearance) = self.registration_clip_clearance_mm {
+            mm("The film clip’s clearance", clearance, &CLIP_CLEARANCE_MM)?;
         }
         if self.paint_order.len() > *COLOURS.end() {
             return Err(Error::Settings("The paint order may list at most 256 colours.".to_owned()));
@@ -312,6 +328,9 @@ pub struct PlateReport {
     /// The paint's colour.
     #[serde(serialize_with = "hex")]
     pub colour: Rgb,
+    /// What a person would call the colour: its RAL name when `ral` is given, otherwise an
+    /// everyday name such as "Navy".
+    pub colour_name: &'static str,
     /// Width of the plate.
     #[serde(serialize_with = "thousandths")]
     pub width_mm: f64,
@@ -449,6 +468,10 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
                 um(settings.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM)),
                 um(settings.registration_extra_height_mm.unwrap_or_default()),
             )
+            .map(|registration| {
+                let clearance = settings.registration_clip_clearance_mm.unwrap_or(DEFAULT_CLIP_CLEARANCE_MM);
+                registration.with_film(settings.registration_film, um(clearance))
+            })
         })
         .transpose()?;
     let size_um = registration.map_or(body, Registration::plate_size_um);
@@ -680,7 +703,7 @@ pub fn registration_frame(plates: &[Plate]) -> Option<Frame> {
 }
 
 /// Every plate and fill plate as binary STL with its [`Plate::file_name`], and the optional
-/// frame, ready to be zipped.
+/// frame and film clip, ready to be zipped.
 ///
 /// # Errors
 ///
@@ -691,12 +714,16 @@ pub fn plate_files(plates: &[Plate], thickness_mm: f64) -> Result<Vec<(String, V
         .collect::<Result<Vec<_>, Error>>()?;
     if let Some(frame) = registration_frame(plates) {
         files.push((FRAME_FILE.to_owned(), frame.stl(thickness_mm)?));
+        if let Some(clip) = frame.clip() {
+            files.push((CLIP_FILE.to_owned(), clip.stl()?));
+        }
     }
     Ok(files)
 }
 
 /// Every plate in one 3MF file, each an object named as [`Plate::name`] in its paint's
-/// colour and followed by its fill plate, if any, then the optional registration frame.
+/// colour and followed by its fill plate, if any, then the optional registration frame and
+/// its film clip.
 /// They lie in a grid with at least 10 mm between them, in coat order from the top left.
 ///
 /// # Errors
@@ -708,8 +735,14 @@ pub fn plates_3mf(plates: &[Plate], thickness_mm: f64) -> Result<Vec<u8>, Error>
     let meshes = parts.iter().map(|plate| plate.mesh(thickness_mm)).collect::<Result<Vec<_>, _>>()?;
     let names: Vec<String> = parts.iter().map(|plate| plate.name()).collect();
     let frame = registration_frame(plates);
-    let frame_mesh = frame.as_ref().map(|frame| frame.mesh(thickness_mm)).transpose()?;
-    let count = parts.len() + usize::from(frame.is_some());
+    let mut extras = Vec::new();
+    if let Some(frame) = &frame {
+        extras.push((FRAME_NAME, frame.mesh(thickness_mm)?));
+        if let Some(clip) = frame.clip() {
+            extras.push((CLIP_NAME, clip.mesh()?));
+        }
+    }
+    let count = parts.len() + extras.len();
     let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1);
     let rows = count.div_ceil(columns);
     let (width, height) = parts
@@ -729,8 +762,8 @@ pub fn plates_3mf(plates: &[Plate], thickness_mm: f64) -> Result<Vec<u8>, Error>
         .enumerate()
         .map(|(i, ((plate, mesh), name))| Ok(Object { name, colour: plate.colour, mesh, position_um: position(i)? }))
         .collect::<Result<Vec<_>, Error>>()?;
-    if let Some(mesh) = &frame_mesh {
-        objects.push(Object { name: FRAME_NAME, colour: [128; 3], mesh, position_um: position(parts.len())? });
+    for (i, (name, mesh)) in extras.iter().enumerate() {
+        objects.push(Object { name, colour: [128; 3], mesh, position_um: position(parts.len() + i)? });
     }
     write_3mf(&objects)
 }
@@ -809,6 +842,7 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
         paint: plate.paint,
         coat: plate.coat,
         colour: plate.colour,
+        colour_name: plate.colour_name(),
         width_mm,
         height_mm,
         openings: plate.openings.len(),
@@ -1555,6 +1589,23 @@ mod tests {
         let mark = check_plate(&plate, &settings).unwrap().mark.unwrap();
         assert_eq!((mark.text.as_str(), mark.applied), ("1 P1", true));
         assert!(inspect(&plate.mesh(settings.thickness_mm).unwrap()).is_closed());
+        // The colour's name follows what else is asked for, and is left off first.
+        let named = |art: &LabelMap, margin_mm, mark, match_ral| {
+            let finish = FinishSettings { mark, match_ral, mark_name: true, ..FinishSettings::BARE };
+            let settings = PlateSettings { margin_mm, finish, ..PlateSettings::default() };
+            let plate = build_plates(art, &settings, &[PAPER]).unwrap().remove(0);
+            assert!(inspect(&plate.mesh(settings.thickness_mm).unwrap()).is_closed());
+            let report = check_plate(&plate, &settings).unwrap();
+            let mark = report.mark.unwrap();
+            assert!(mark.applied);
+            (report.colour_name, mark.text, mark.name_left_off)
+        };
+        assert_eq!(named(&art, 10.0, Mark::Coat, false), ("Black", "1 P1 BLACK".to_owned(), None));
+        assert_eq!(named(&art, 10.0, Mark::Coat, true), ("Jet black", "1 P1 9005 JET BLACK".to_owned(), None));
+        assert_eq!(named(&art, 5.0, Mark::Coat, true).1, "1 P1 9005 JET BLACK");
+        assert_eq!(named(&art, 10.0, Mark::Number, false).1, "1 BLACK");
+        assert_eq!(named(&art, 10.0, Mark::Ral, false).1, "9005 JET BLACK");
+        assert_eq!(named(&narrow, 10.0, Mark::Coat, false), ("Black", "1 P1".to_owned(), Some("BLACK".to_owned())));
         // The plate number alone, as made before, is unchanged.
         let numbered =
             PlateSettings { finish: FinishSettings { mark: Mark::Number, ..FinishSettings::BARE }, ..plain() };
