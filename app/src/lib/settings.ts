@@ -343,8 +343,9 @@ export const NEW_FRAME_HEIGHT_MM = 0.6;
 export function grooveRoom(
   s: Settings
 ): Pick<Settings, 'registrationRimMm' | 'registrationExtraHeightMm'> {
-  const rim = Math.round((s.filmGrooveMm + 8.2) * 1_000) / 1_000;
-  const height = Math.round((1.6 - s.thicknessMm) * 1_000) / 1_000;
+  // Each setting is rounded first, as the engine does, or the sum can fall a micrometre short.
+  const rim = (8_200 + micrometres(s.filmGrooveMm)) / 1_000;
+  const height = (1_600 - micrometres(s.thicknessMm)) / 1_000;
   const now = s.registrationExtraHeightMm ?? NEW_FRAME_HEIGHT_MM;
   return {
     registrationRimMm: rim > s.registrationRimMm ? rim : s.registrationRimMm,

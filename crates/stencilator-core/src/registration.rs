@@ -53,6 +53,14 @@ pub fn grooved_rim_mm(groove_mm: f64) -> f64 {
     mm(grooved_rim_um(um(groove_mm.clamp(0.0, *FRAME_RIM_MM.end()))))
 }
 
+/// The least height above plates this thick, in millimetres, that takes the grooves;
+/// negative where the plates alone are high enough.
+#[must_use]
+pub fn grooved_extra_height_mm(thickness_mm: f64) -> f64 {
+    // Rounded as the frame is, thickness first, so that the two add up to enough.
+    mm(um(GROOVED_HEIGHT_MM) - um(thickness_mm.clamp(0.0, *FRAME_RIM_MM.end())))
+}
+
 /// Checks that a rim this wide and a frame this high have room for the grooves.
 pub(crate) fn check_grooves(groove_um: i32, rim_um: i32, height_um: i32) -> Result<(), Error> {
     let least = grooved_rim_um(groove_um);
@@ -390,6 +398,12 @@ mod tests {
             check_grooves(1_800, 10_000, 1_200).unwrap_err().to_string(),
             "Film grooves need a frame at least 1.6 mm high: raise it by another 0.4 mm."
         );
+        // The room asked for is enough however the settings round to micrometres.
+        for step in 0..2_000 {
+            let value = 1.0 + f64::from(step) * 0.000_5;
+            let height = um(value) + um(grooved_extra_height_mm(value));
+            assert!(check_grooves(um(value), um(grooved_rim_mm(value)), height).is_ok(), "{value} mm");
+        }
     }
 
     #[test]

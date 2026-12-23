@@ -212,6 +212,11 @@ describe('settings', () => {
       registrationRimMm: 15,
       registrationExtraHeightMm: 0
     });
+    // Values between micrometres round as the engine rounds them.
+    expect(grooveRoom({ ...flush, filmGrooveMm: 1.0055, thicknessMm: 1.4305 })).toEqual({
+      registrationRimMm: 9.206,
+      registrationExtraHeightMm: 0.17
+    });
     // An unfinished entry changes nothing; the engine explains it.
     expect(grooveRoom({ ...flush, filmGrooveMm: Number.NaN, thicknessMm: Number.NaN })).toEqual({
       registrationRimMm: 5,

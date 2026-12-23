@@ -14,7 +14,7 @@ use stencilator_core::plate::{
     build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
-use stencilator_core::registration::{DEFAULT_RIM_MM, Frame, FrameReport, GROOVED_HEIGHT_MM, grooved_rim_mm};
+use stencilator_core::registration::{DEFAULT_RIM_MM, Frame, FrameReport, grooved_extra_height_mm, grooved_rim_mm};
 use stencilator_core::{source, zip};
 
 use crate::sources::{Input, embed_fonts, font_data};
@@ -153,8 +153,10 @@ pub(crate) struct FreeformArgs {
     registration: Option<f64>,
     /// Cut two grooves into the frame's rim for film that covers the work around it: tuck
     /// the film into the outer one, 1.8 mm wide, and trim it along the inner one. Widens
-    /// the rim to 10 mm and raises the frame 0.6 mm above the plate if they are less.
-    /// Pass =MM to change the outer groove's width, or =0 for a plain rim.
+    /// the rim to make room, to 10 mm for that width. The frame stands 0.6 mm above the
+    /// plate unless a saved project sets its height, and is raised where plate and height
+    /// together are under 1.6 mm. Pass =MM to change the outer groove's width, or =0 for a
+    /// plain rim.
     #[arg(
         long,
         value_name = "MM",
@@ -323,7 +325,7 @@ impl FreeformArgs {
         let rim = f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM);
         f.registration_rim_mm = Some(rim.max(grooved_rim_mm(width)));
         let extra = f.registration_extra_height_mm.unwrap_or(GROOVED_EXTRA_MM);
-        f.registration_extra_height_mm = Some(extra.max(um(GROOVED_HEIGHT_MM - thickness)));
+        f.registration_extra_height_mm = Some(extra.max(grooved_extra_height_mm(thickness)));
         Ok(())
     }
 

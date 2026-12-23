@@ -3794,9 +3794,12 @@ test('film grooves make room in the frame, and named marks show what will be cut
   await openSection(settings(page), 'Detail & finishing');
   await settings(page).getByLabel('Add the colour’s name').check();
   await artworkPaints(page);
-  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C,/ })).toContainText('Navy');
+  // The name is read out as well as shown.
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C, Navy,/ })).toContainText(
+    'Navy'
+  );
   await page.getByRole('button', { name: 'RAL Classic', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C,/ })).toContainText(
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C, RAL \d{4} / })).toContainText(
     /RAL \d{4} [A-Z][a-z ]+ \(approx\.\)/
   );
   // Long names and the mark's buttons keep to the panel instead of being cut off.

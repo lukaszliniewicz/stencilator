@@ -88,9 +88,9 @@ large, then `P` and its plate number; a fill plate's adds `F`. Under **Detail &
 finishing**, you can widen the spray side of the openings, overlap neighbouring
 coats so lighter paint tucks under darker, add an approximate RAL paint code to
 the mark, or change the mark. **Add the colour’s name** (`--mark-name`) cuts
-the name after the numbers: the RAL name when paints are matched to RAL,
-otherwise an everyday one such as `NAVY`. A name too long for the margin is
-left off, and the plate's check says so.
+the name after the numbers: the RAL name when the mark is the RAL code or
+paints are matched to RAL, otherwise an everyday one such as `NAVY`. A name too
+long for the margin is left off, and the plate's check says so.
 
 The raised connector dimensions, frame clearance and film grooves are starting points.
 Print and spray a small sample to check strength, fit and coverage before

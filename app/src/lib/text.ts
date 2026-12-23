@@ -501,8 +501,8 @@ export const text = {
     previewing: 'Drawing the plate…',
     painted: 'Artwork reduced to its paints',
     area: (mm2: number) => `${num(mm2, 1)} mm²`,
-    paint: (i: number, colour: string, area: number) =>
-      `Paint ${num(i + 1)}, ${hex(colour)}, ${num(area, 1)} square millimetres`,
+    paint: (i: number, colour: string, area: number, name?: string) =>
+      `Paint ${num(i + 1)}, ${hex(colour)}, ${name ? `${name}, ` : ''}${num(area, 1)} square millimetres`,
     artworkSize: (w: number, h: number) => size(num(w, 2), num(h, 2), 'mm'),
     summary: (w: number, h: number, paints: number, plates: number, cell: number) =>
       [
@@ -686,7 +686,7 @@ export const text = {
     note: 'Marks go in the margin, the coat number largest. Chamfers widen openings on the spray side. Overlap tucks earlier coats under later ones.',
     markName: 'Add the colour’s name',
     markNameNote:
-      'Its RAL name when paints are matched to RAL, otherwise an everyday one such as NAVY. Left off where the margin is too short.',
+      'Its RAL name when the mark is the RAL code or paints are matched to RAL, otherwise an everyday one such as NAVY. Left off where the margin is too short.',
     markSkipped: (mark: string) => `No room to deboss ${mark} in the solid margin.`,
     chamferLimited: 'Chamfer limited to keep the stencil intact.',
     overlapLimited: 'Paint overlap limited to keep the stencil intact.',

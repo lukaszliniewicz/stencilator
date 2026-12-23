@@ -119,12 +119,18 @@
           {@const count = paints.counts[i] ?? 0}
           {@const area = freeform ? count * freeform.cellMm ** 2 : 0}
           {@const coat = plateByPaint.get(i)}
+          {@const ral = coat?.plate.ral}
+          {@const name = ral
+            ? text.finishing.ral(ral.code, ral.name)
+            : bench.settings.markName && bench.settings.mark !== 'none'
+              ? coat?.plate.colour_name
+              : undefined}
           <li class:off={bench.unstencilled.includes(colour)}>
             <button
               type="button"
               aria-pressed={picked === i}
               aria-label={freeform
-                ? text.freeform.paint(i, colour, area)
+                ? text.freeform.paint(i, colour, area, name)
                 : text.paints.item(i, colour, count)}
               onclick={() => {
                 bench.select(i);
@@ -133,17 +139,14 @@
               <span class="swatch" style:background={colour}></span>
               <span class="paint-name">
                 <span class="mono hex">{colour.toUpperCase()}</span>
-                {#if coat?.plate.ral}
+                {#if ral}
                   <span class="note ral">
-                    <span
-                      class="swatch small"
-                      aria-hidden="true"
-                      style:background={coat.plate.ral.colour}
+                    <span class="swatch small" aria-hidden="true" style:background={ral.colour}
                     ></span>
-                    {text.finishing.ral(coat.plate.ral.code, coat.plate.ral.name)}
+                    {name}
                   </span>
-                {:else if coat && bench.settings.markName && bench.settings.mark !== 'none'}
-                  <span class="note">{coat.plate.colour_name}</span>
+                {:else if name}
+                  <span class="note">{name}</span>
                 {/if}
               </span>
               <span class="count">
