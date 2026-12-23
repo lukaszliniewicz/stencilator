@@ -62,13 +62,16 @@ fit the printer bed, including the outer lines.
 absent). These dimensions can be retained when the frame is off; they only
 affect sizing and exports when clearance is set. With `"bed"` sizing, a wider
 rim leaves less room for artwork. The rim does not rescale artwork set to its
-own or a fixed size. `registration_groove_mm` cuts two grooves round the top of
-the rim for film that covers the surrounding work: the outer one, this wide
-(1–3 mm), holds the film, and the inner one, 1 mm wide, guides the knife that
-trims it. With a frame, they need a rim at least 8.2 mm wider than the outer
-groove and a frame at least 1.6 mm high, counting the plate thickness and the
-extra height. Like the other dimensions, the width can be kept while the frame
-is off.
+own or a fixed size. `registration_film` helps with film that covers the surrounding
+work. `"under"` cuts one groove round the rim, to cut film along before it goes
+under the frame; it needs a rim at least 6.7 mm wide, and 8 mm holds more film
+down. `"clip"` cuts two and adds a clip as large as the frame: the clip's tongue
+presses film laid over the frame into the outer groove, and the inner one guides
+the knife that trims it. That needs a rim at least 10.2 mm wide and a frame at
+least 2.4 mm high, counting the plate thickness and the extra height (1.2 mm for
+`"under"`). `registration_clip_clearance_mm` is the gap from the tongue to each
+wall of its groove (−0.2 to 0.3 mm, default 0.05); it changes only the clip. Like
+the other dimensions, both can be kept while the frame is off.
 
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.
@@ -130,7 +133,7 @@ may be widened when it is all that holds an island. The CLI sets the project roo
 | 9      | Lightest-first coats or coat marks, the defaults for new projects                               |
 | 10     | Spread supports, the default for new projects                                                   |
 | 11     | Fill plates                                                                                     |
-| 12     | Film grooves in the registration frame, or colour names in marks                                |
+| 12     | Film round the registration frame, or colour names in marks                                     |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

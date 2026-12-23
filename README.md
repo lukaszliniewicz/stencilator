@@ -68,13 +68,21 @@ a wider rim makes the artwork smaller to keep the frame inside the bed. Keep
 the frame still on the work and seat each plate against the same corner. The
 frame comes with the plates in the 3MF or STL ZIP.
 
-To protect the work around the frame, tick **Add grooves for masking film**
-(`--film-grooves` on the command line). Lay film or foil over the work and the
-frame, press it into the outer groove, then run a knife round the inner groove
-and lift out the middle. The outer groove is 1.8 mm wide, meant for a length of
-1.75 mm filament pressed in over the film to hold it; you can change the width.
-The grooves need a rim at least 10 mm wide and a frame at least 1.6 mm high,
-which ticking the box sets for you.
+To protect the work around the frame, choose how to use **Masking film**
+(`--film` on the command line). Film or foil both do.
+
+- **Under frame** cuts one groove into the rim. Lay the film on the frame, cut it
+  along the groove and lift out the middle. Put the film on the work, then the
+  frame on top, which holds the film's edge down.
+- **Clipped on top** cuts two grooves and adds a clip to print. Lay the film over
+  the work and the frame, press it into the outer groove with the clip, then run a
+  knife round the inner groove and lift out the middle. The clip prints flat and
+  turns over to go on; the corners are left open, so a fingernail lifts it off.
+
+The clip's fit depends on your printer. If it is loose or won't go in, change
+**Clip clearance per side** (`--clip-clearance`) and print only the clip again.
+Film needs a wider rim than usual (at least 6.7 mm under the frame, 10.2 mm for
+the clip), and the clip a frame at least 2.4 mm high. Choosing it makes the room.
 
 Coats go on lightest first, so each darker coat covers the edges of the
 lighter ones; change the order in the paint list and check **Spray preview**
@@ -92,7 +100,7 @@ the name after the numbers: the RAL name when the mark is the RAL code or
 paints are matched to RAL, otherwise an everyday one such as `NAVY`. A name too
 long for the margin is left off, and the plate's check says so.
 
-The raised connector dimensions, frame clearance and film grooves are starting points.
+The raised connector dimensions, frame clearance and film clip's fit are starting points.
 Print and spray a small sample to check strength, fit and coverage before
 making a full set.
 

@@ -348,7 +348,7 @@
       bench.settings.bedDepthMm,
       turned,
       over,
-      part.id === 'frame',
+      part.id === 'frame' || part.id === 'clip',
       !!part.plate && bench.assembly === 'exploded',
       dark
     );

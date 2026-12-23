@@ -3760,7 +3760,7 @@ test('a disabled keyed frame remembers its rim and flush height after reopening'
   await expect(result('60.4 × 60.4')).toBeVisible();
 });
 
-test('film grooves make room in the frame, and named marks show what will be cut', async ({
+test('film gets room on the frame and a clip to print, and named marks show what will be cut', async ({
   page
 }) => {
   const problems = watchForProblems(page);
@@ -3770,26 +3770,40 @@ test('film grooves make room in the frame, and named marks show what will be cut
   await openSection(settings(page), 'Plate & registration');
   await settings(page).getByLabel('Use a keyed frame').check();
   const rim = settings(page).getByLabel('Rim width (mm)');
+  const height = settings(page).getByLabel('Height above plate (mm)');
   await expect(rim).toHaveValue('5');
-  const saveFrame = page.getByRole('button', { name: 'Save frame STL' });
-  // A binary STL's triangle count: grooves add faces a plain rim does not have.
-  const frameTriangles = async () => {
+  const film = settings(page).getByRole('group', { name: 'Masking film' });
+  await film.getByRole('button', { name: 'Under frame' }).click();
+  await expect(rim).toHaveValue('8');
+  await expect(height).toHaveValue('0.6');
+  const clearance = settings(page).getByLabel('Clip clearance per side (mm)');
+  await expect(clearance).toHaveCount(0);
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await expect(rim).toHaveValue('10.2');
+  await expect(height).toHaveValue('1.2');
+  await rim.fill('8');
+  await expect(page.getByText(/needs a rim at least 10\.2 mm wide/).first()).toBeVisible();
+  await rim.fill('10.2');
+  await expect(page.getByText(/needs a rim at least/)).toHaveCount(0);
+
+  // The clip is a part of its own: an STL whose tongue follows the clearance, and a place on the bed.
+  await clearance.fill('-0.05');
+  const save = async (part: string) => {
     await exportButton(page).click();
     const download = page.waitForEvent('download');
-    await saveFrame.click();
+    await page.getByRole('button', { name: `Save ${part} STL` }).click();
     const file = await readFile(await (await download).path());
     await backToWorkbench(page).click();
-    return file.readUInt32LE(80);
+    return file;
   };
-
-  const grooves = settings(page).getByLabel('Add grooves for masking film');
-  await grooves.check();
-  await expect(rim).toHaveValue('10');
-  await expect(settings(page).getByLabel('Height above plate (mm)')).toHaveValue('0.6');
-  await rim.fill('8');
-  await expect(page.getByText(/make the rim at least 10 mm/).first()).toBeVisible();
-  await rim.fill('10');
-  await expect(page.getByText(/make the rim at least 10 mm/)).toHaveCount(0);
+  const [frame, tight] = [await save('frame'), await save('clip')];
+  await clearance.fill('0.1');
+  expect(await save('clip')).not.toEqual(tight);
+  expect(await save('frame')).toEqual(frame);
+  await showView(page, 'Print bed');
+  const part = page.getByRole('combobox', { name: 'Part on the bed' });
+  await part.selectOption('clip');
+  await expect(page.getByText(/111 × 114 mm · 2\.6 mm tall/)).toBeVisible();
 
   await openSection(settings(page), 'Detail & finishing');
   await settings(page).getByLabel('Add the colour’s name').check();
@@ -3802,7 +3816,7 @@ test('film grooves make room in the frame, and named marks show what will be cut
   await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C, RAL \d{4} / })).toContainText(
     /RAL \d{4} [A-Z][a-z ]+ \(approx\.\)/
   );
-  // Long names and the mark's buttons keep to the panel instead of being cut off.
+  // Long names and the buttons keep to the panel instead of being cut off.
   const tooWide = await page
     .locator('.panel section')
     .evaluateAll((sections) =>
@@ -3812,17 +3826,16 @@ test('film grooves make room in the frame, and named marks show what will be cut
     );
   expect(tooWide).toEqual([]);
 
-  await exportButton(page).click();
-  await expect(page.getByText(/Press the film into the outer groove \(1\.8 mm\)/)).toBeVisible();
-  await backToWorkbench(page).click();
-  const grooved = await frameTriangles();
   await saved(page);
   await page.reload();
+  await expect(part).toHaveValue('clip');
   await openSection(settings(page), 'Plate & registration');
-  await expect(grooves).toBeChecked();
-  await grooves.uncheck();
-  await expect(rim).toHaveValue('10');
-  expect(await frameTriangles()).toBeLessThan(grooved);
+  await expect(clearance).toHaveValue('0.1');
+  await film.getByRole('button', { name: 'None' }).click();
+  // The clip has gone from the bed, and the frame keeps its size.
+  await expect(part.locator('option[value="clip"]')).toHaveCount(0);
+  await expect(rim).toHaveValue('10.2');
+  expect((await save('frame')).byteLength).toBeLessThan(frame.byteLength);
   expect(problems).toEqual([]);
 });
 

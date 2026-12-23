@@ -181,6 +181,10 @@ export class Engine {
     return this.#call({ kind: 'frameFile' });
   }
 
+  clipFile(): Promise<Uint8Array> {
+    return this.#call({ kind: 'clipFile' });
+  }
+
   platesZip(): Promise<Uint8Array> {
     return this.#call({ kind: 'platesZip' });
   }

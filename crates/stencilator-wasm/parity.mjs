@@ -178,16 +178,22 @@ const freeform = [
     args: [badge, "--flat-bridges", "--fill-plates=1.5", "--chamfer", "0.4", "--overlap", "0.4"],
   },
   {
-    name: "badge with film grooves and everyday names",
+    name: "badge with a film clip and everyday names",
     project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
     settings: {
       freeform: {
-        registration_clearance_mm: 0.3, registration_rim_mm: 10.4,
-        registration_extra_height_mm: 0.6, registration_groove_mm: 2.2,
+        registration_clearance_mm: 0.3, registration_rim_mm: 10.2,
+        registration_extra_height_mm: 1.2, registration_film: "clip", registration_clip_clearance_mm: -0.05,
         finish: { mark_name: true },
       },
     },
-    args: [badge, "--registration", "--film-grooves=2.2", "--mark-name"],
+    args: [badge, "--registration", "--film", "clip", "--clip-clearance", "-0.05", "--mark-name"],
+  },
+  {
+    name: "badge with film cut on the frame",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: { freeform: { registration_clearance_mm: 0.3, registration_rim_mm: 8, registration_film: "under" } },
+    args: [badge, "--registration", "--film", "under"],
   },
   {
     name: "badge with RAL names",
@@ -373,6 +379,8 @@ for (const [n, fixture] of freeform.entries()) {
   if (frame) {
     browser[frame.file] = plates.frameStl(project);
     browser[`plates/${frame.file}`] = browser[frame.file];
+    const clip = frame.film?.clip;
+    if (clip) browser[`plates/${clip.file}`] = plates.clipStl();
   }
 
   const dir = join(work, `freeform-${n}`);

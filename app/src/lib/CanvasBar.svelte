@@ -45,7 +45,7 @@
     {/each}
   </div>
 
-  {#if plateTools && !(bench.bedPart === 'frame' && bench.freeform?.frame)}
+  {#if plateTools && !((bench.bedPart === 'frame' || bench.bedPart === 'clip') && bench.freeform?.frame)}
     <div class="tools">
       <label class="toggle alongside">
         <input type="checkbox" bind:checked={bench.comparePaint} disabled={unavailable} />

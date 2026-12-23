@@ -78,8 +78,10 @@ export interface ProjectSettings {
     registration_clearance_mm?: number;
     registration_rim_mm?: number;
     registration_extra_height_mm?: number;
-    /** Film grooves in the frame's rim: the width of the outer one, which holds the film. */
-    registration_groove_mm?: number;
+    /** Where film that covers the work around the frame goes, which cuts grooves for it. */
+    registration_film?: 'under' | 'clip';
+    /** Gap from the film clip's tongue to each wall of its groove. */
+    registration_clip_clearance_mm?: number;
     support_edits?: SupportEdit[];
     paint_order?: string[];
     coat_order?: CoatOrder;
@@ -267,8 +269,12 @@ export interface FrameReport {
   height_mm: number;
   thickness_mm?: number;
   clearance_mm: number;
-  /** The grooves for film in the rim, when requested. */
-  grooves?: { hold_mm: number; trim_mm: number; depth_mm: number };
+  /** How it helps with film around the work, when requested. The clip is as wide and deep. */
+  film?: {
+    mode: 'under' | 'clip';
+    depth_mm: number;
+    clip?: { clearance_mm: number; thickness_mm: number; file: string };
+  };
   fits_bed: boolean;
   bed_fit: BedFit;
   file: string;
@@ -311,6 +317,7 @@ export type Request =
   | { kind: 'paintPaths' }
   | { kind: 'plateFile'; index: number; fill?: boolean }
   | { kind: 'frameFile' }
+  | { kind: 'clipFile' }
   | { kind: 'platesZip' }
   | { kind: 'threeMf' }
   | {
@@ -337,6 +344,7 @@ export interface Replies {
   paintPaths: Coat[];
   plateFile: Uint8Array;
   frameFile: Uint8Array;
+  clipFile: Uint8Array;
   platesZip: Uint8Array;
   threeMf: Uint8Array;
   projectFile: Uint8Array;

@@ -61,9 +61,7 @@
   );
   const registration = $derived(parts?.find(({ id }) => id === 'frame'));
   /** A fill plate follows its plate's bridges, which are edited on that plate. */
-  const fillOf = $derived(
-    typeof part?.id === 'string' && part.id !== 'frame' ? part.plate?.paint : undefined
-  );
+  const fillOf = $derived(typeof part?.id === 'string' ? part.plate?.paint : undefined);
   const assembled = $derived(!!registration && !!part?.plate);
   const footprintPart = $derived(assembled ? registration : part);
   const drawing = $derived(bench.drawingFor(part?.plate));

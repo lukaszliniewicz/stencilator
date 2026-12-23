@@ -42,6 +42,10 @@
     value,
     label: text.finishing.marks[value]
   }));
+  const films = (['none', 'under', 'clip'] as const).map((value) => ({
+    value,
+    label: text.registration.films[value]
+  }));
   const projectModes = $derived([
     {
       value: 'tiles' as const,
@@ -260,18 +264,27 @@
           />
         </div>
         <p class="note">{text.registration.dimensionsNote}</p>
-        <label class="check-option">
-          <input type="checkbox" checked={s.filmGrooves} onchange={bench.toggleFilmGrooves} />
-          {text.registration.grooves}
-        </label>
-        {#if s.filmGrooves}
+        <h2 class="label">{text.registration.film}</h2>
+        <Segmented
+          label={text.registration.film}
+          options={films}
+          value={s.film}
+          onpick={bench.setFilm}
+          stretch
+          wrap
+        />
+        {#if s.film !== 'none'}
+          <p class="note">{text.registration.filmUse[s.film]}</p>
+        {/if}
+        {#if s.film === 'clip'}
           <NumberField
-            label={text.registration.grooveWidth}
-            value={s.filmGrooveMm}
-            step={0.1}
-            onchange={set('filmGrooveMm')}
+            label={text.registration.clipClearance}
+            value={s.clipClearanceMm}
+            step={0.05}
+            signed
+            onchange={set('clipClearanceMm')}
           />
-          <p class="note">{text.registration.groovesNote}</p>
+          <p class="note">{text.registration.clipClearanceNote}</p>
         {/if}
       {/if}
     {/if}

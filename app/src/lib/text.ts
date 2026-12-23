@@ -571,8 +571,8 @@ export const text = {
     thinWebs: (n: number) => plural(n, 'thin web', 'thin webs'),
     narrowOpenings: (n: number) => plural(n, 'narrow opening', 'narrow openings'),
     openings: (n: number) => plural(n, 'opening', 'openings'),
-    includedFrame: (w: number, h: number) =>
-      `Both print files include the registration frame (${size(num(w, 2), num(h, 2), 'mm')}).`,
+    includedFrame: (w: number, h: number, clip: boolean) =>
+      `Both print files include the registration frame${clip ? ' and its film clip' : ''} (${size(num(w, 2), num(h, 2), 'mm')}).`,
     partSize: (w: number, h: number, z: number) => `${num(w, 2)} × ${num(h, 2)} × ${num(z, 2)} mm`,
     threeMf: '3MF',
     threeMfBody: 'Every plate in one slicer project, named and coloured by paint.',
@@ -725,12 +725,19 @@ export const text = {
     extraHeight: 'Height above plate (mm)',
     dimensionsNote:
       'With Fit to bed, a wider rim leaves less room for the artwork. Use 0 mm above the plate for a flush frame.',
-    grooves: 'Add grooves for masking film',
-    grooveWidth: 'Outer groove width (mm)',
-    groovesNote:
-      'Lay film or foil over the work and the frame, press it into the outer groove, then trim it along the inner one. At 1.8 mm, a length of 1.75 mm filament pressed in on top should hold it.',
-    groovesUse: (hold: number, trim: number) =>
-      `Press the film into the outer groove (${num(hold, 2)} mm), then run a knife round the inner one (${num(trim, 2)} mm) and lift out the middle.`,
+    film: 'Masking film',
+    films: { none: 'None', under: 'Under frame', clip: 'Clipped on top' },
+    filmUse: {
+      under:
+        'Lay film or foil on the frame and cut it along the groove. Put it on the work, then the frame on top to hold its edge down.',
+      clip: 'Lay film or foil over the work and the frame, press it into the outer groove with the clip, then trim it along the inner groove. The clip prints flat and turns over to go on.'
+    },
+    clip: 'Film clip',
+    clipClearance: 'Clip clearance per side (mm)',
+    clipClearanceNote:
+      'Lower is tighter; below 0, the clip is wider than its groove. This changes only the clip, so there is no need to print the frame again.',
+    clipFit: (mm: number) => `${num(mm, 3)} mm clearance each side`,
+    saveClip: 'Save clip STL',
     clearanceNote: (mm: number) => `${num(mm, 2)} mm nominal clearance per edge`,
     save: 'Save frame STL',
     lift: 'Lift at the key. Leave the frame in place for the next plate.',

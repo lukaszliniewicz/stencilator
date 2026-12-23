@@ -10,6 +10,7 @@
   const plates = $derived(bench.freeform?.plates ?? []);
   const parts = $derived(plates.length + plates.filter((plate) => plate.fill).length);
   const frame = $derived(bench.freeform?.frame);
+  const clip = $derived(frame?.film?.clip);
   const thickness = $derived(bench.freeform?.thicknessMm ?? 0);
   const FORMATS = [
     { format: '3mf', name: words.threeMf, description: words.threeMfBody },
@@ -22,7 +23,7 @@
     <h1>{text.files.heading}</h1>
     <p class="note">{bench.fileName || words.typed} · {words.allPlates(parts)}</p>
     {#if frame}
-      <p class="note">{words.includedFrame(frame.width_mm, frame.height_mm)}</p>
+      <p class="note">{words.includedFrame(frame.width_mm, frame.height_mm, !!clip)}</p>
     {/if}
     {#if bench.progress}
       <p class="note" role="status">
@@ -85,6 +86,22 @@
             {bench.saving === name ? text.files.saving : text.registration.save}
           </button>
         </div>
+        {#if clip}
+          {@const clipName = stencilFileName(bench.base, clip.file)}
+          <div class="frame">
+            <div class="about">
+              <strong>{text.registration.clip}</strong>
+              <p class="note">
+                {words.partSize(frame.width_mm, frame.height_mm, clip.thickness_mm)} · {text.registration.clipFit(
+                  clip.clearance_mm
+                )}
+              </p>
+            </div>
+            <button type="button" class="button" disabled={!bench.ready} onclick={bench.saveClip}>
+              {bench.saving === clipName ? text.files.saving : text.registration.saveClip}
+            </button>
+          </div>
+        {/if}
       {/if}
       <ul class="plates">
         {#each plates as plate, i (plate.stencil)}
@@ -163,10 +180,8 @@
       {#if frame}
         <p class="note">{text.registration.seat}</p>
         <p class="note">{text.registration.clearanceNote(frame.clearance_mm)}</p>
-        {#if frame.grooves}
-          <p class="note">
-            {text.registration.groovesUse(frame.grooves.hold_mm, frame.grooves.trim_mm)}
-          </p>
+        {#if frame.film}
+          <p class="note">{text.registration.filmUse[frame.film.mode]}</p>
         {/if}
       {/if}
     </section>

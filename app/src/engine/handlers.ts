@@ -457,6 +457,8 @@ export function createHandlers(
         return file(builtPlates().stl(request.index, opened().project, request.fill));
       case 'frameFile':
         return file(builtPlates().frameStl(opened().project));
+      case 'clipFile':
+        return file(builtPlates().clipStl());
       case 'platesZip':
         return file(builtPlates().zip(opened().project));
       case 'threeMf':

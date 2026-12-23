@@ -17,6 +17,9 @@ import type {
 
 export type SizeMode = 'natural' | 'width' | 'height' | 'within' | 'bed';
 
+/** Film round the frame: none, cut to go under it, or clipped on top of it. */
+type FilmPlace = 'none' | 'under' | 'clip';
+
 export interface Settings {
   projectMode: ProjectMode;
   sizing: Sizing;
@@ -59,10 +62,10 @@ export interface Settings {
   registrationClearanceMm: number | null;
   registrationRimMm: number;
   registrationExtraHeightMm: number | null;
-  /** Grooves in the frame's rim to tuck covering film into and trim it along. */
-  filmGrooves: boolean;
-  /** Width of the outer groove, which holds the film. */
-  filmGrooveMm: number;
+  /** Where film that covers the work around the frame goes. */
+  film: FilmPlace;
+  /** Gap from the film clip's tongue to each wall of its groove. It suits a printer. */
+  clipClearanceMm: number;
   paintOrder: string[];
   /** The order of coats `paintOrder` leaves out: lightest first, or darkest first as made before. */
   coatOrder: CoatOrder;
@@ -121,8 +124,8 @@ const DEFAULTS: Readonly<Settings> = {
   registrationClearanceMm: null,
   registrationRimMm: 5,
   registrationExtraHeightMm: null,
-  filmGrooves: false,
-  filmGrooveMm: 1.8,
+  film: 'none',
+  clipClearanceMm: 0.05,
   paintOrder: [],
   coatOrder: 'lightest',
   mark: 'coat',
@@ -230,8 +233,8 @@ export function sanitise(value: unknown): Settings {
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: null,
-    filmGrooves: false,
-    filmGrooveMm: DEFAULTS.filmGrooveMm,
+    film: 'none',
+    clipClearanceMm: number('clipClearanceMm'),
     paintOrder: [],
     coatOrder: stored.coatOrder === 'darkest' ? 'darkest' : DEFAULTS.coatOrder,
     // Settings remembered before coat marks had no mark by default, not by choice.
@@ -271,7 +274,7 @@ const CONNECTOR_RANGES = {
 // Match the engine's frame ranges when retaining settings for a disabled frame.
 const FRAME_RIM_MM = [4, 20] as const;
 const FRAME_EXTRA_HEIGHT_MM = [0, 3] as const;
-const FILM_GROOVE_MM = [1, 3] as const;
+const CLIP_CLEARANCE_MM = [-0.2, 0.3] as const;
 // The engine checks a fill overlap even while flat bridges are off.
 const FILL_OVERLAP_MM = [0.1, 3] as const;
 
@@ -302,6 +305,7 @@ const DEFAULT_RANGES: Partial<Record<NumberKey, NumberRange>> = {
   minOpeningMm: [0.1, 5],
   bridgeWidthMm: [0.6, 5],
   fillOverlapMm: FILL_OVERLAP_MM,
+  clipClearanceMm: CLIP_CLEARANCE_MM,
   ...CONNECTOR_RANGES,
   warnSpanMm: [1, 200],
   thicknessMm: THICKNESS_MM,
@@ -336,19 +340,24 @@ function roundTiesEven(value: number): number {
 /** How far a new frame stands above the plates. */
 export const NEW_FRAME_HEIGHT_MM = 0.6;
 
-/**
- * The rim and height a frame needs for its film grooves, as the engine works them out, or
- * what it already has where that is more.
- */
-export function grooveRoom(
-  s: Settings
+/** The least rim and frame height for film, in micrometres, and the rim a narrower one gets. */
+const FILM_ROOM = {
+  under: { rim: 6_700, height: 1_200, giveRimMm: 8 },
+  clip: { rim: 10_200, height: 2_400, giveRimMm: 10.2 }
+} as const;
+
+/** The rim and height to give a frame for film, as the engine works them out, or what it has. */
+export function filmRoom(
+  s: Settings,
+  film: keyof typeof FILM_ROOM
 ): Pick<Settings, 'registrationRimMm' | 'registrationExtraHeightMm'> {
-  // Each setting is rounded first, as the engine does, or the sum can fall a micrometre short.
-  const rim = (8_200 + micrometres(s.filmGrooveMm)) / 1_000;
-  const height = (1_600 - micrometres(s.thicknessMm)) / 1_000;
+  const room = FILM_ROOM[film];
+  // The thickness is rounded first, as the engine does, or the sum can fall a micrometre short.
+  const height = (room.height - micrometres(s.thicknessMm)) / 1_000;
   const now = s.registrationExtraHeightMm ?? NEW_FRAME_HEIGHT_MM;
   return {
-    registrationRimMm: rim > s.registrationRimMm ? rim : s.registrationRimMm,
+    registrationRimMm:
+      micrometres(s.registrationRimMm) < room.rim ? room.giveRimMm : s.registrationRimMm,
     registrationExtraHeightMm: height > now ? height : now
   };
 }
@@ -543,7 +552,10 @@ export function toProjectSettings(s: Settings): ProjectSettings {
   const keepHeight =
     frameHeight !== null &&
     (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
-  const keepGrooves = s.filmGrooves && (frameOn || inRange(s.filmGrooveMm, FILM_GROOVE_MM));
+  const keepClip =
+    s.film === 'clip' &&
+    s.clipClearanceMm !== DEFAULTS.clipClearanceMm &&
+    (frameOn || inRange(s.clipClearanceMm, CLIP_CLEARANCE_MM));
   // A hidden fill overlap falls back to the default rather than block other bridges.
   const fillOverlap =
     s.supportKind === 'flat' || inRange(s.fillOverlapMm, FILL_OVERLAP_MM)
@@ -578,7 +590,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(frameOn ? { registration_clearance_mm: entered(frameClearance) } : {}),
       ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
       ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
-      ...(keepGrooves ? { registration_groove_mm: entered(s.filmGrooveMm) } : {}),
+      ...(s.film === 'none' ? {} : { registration_film: s.film }),
+      ...(keepClip ? { registration_clip_clearance_mm: entered(s.clipClearanceMm) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
       ...(s.spreadSupports ? {} : { spread_supports: false }),
@@ -649,8 +662,8 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
-    filmGrooves: f.registration_groove_mm !== undefined,
-    filmGrooveMm: f.registration_groove_mm ?? DEFAULTS.filmGrooveMm,
+    film: f.registration_film ?? 'none',
+    clipClearanceMm: f.registration_clip_clearance_mm ?? DEFAULTS.clipClearanceMm,
     paintOrder: f.paint_order ?? [],
     coatOrder: f.coat_order ?? DEFAULTS.coatOrder,
     mark: f.finish?.mark ?? DEFAULTS.mark,

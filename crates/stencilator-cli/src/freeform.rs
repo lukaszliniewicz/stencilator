@@ -14,7 +14,7 @@ use stencilator_core::plate::{
     build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
-use stencilator_core::registration::{DEFAULT_RIM_MM, Frame, FrameReport, grooved_extra_height_mm, grooved_rim_mm};
+use stencilator_core::registration::{DEFAULT_RIM_MM, Film, FilmReport, Frame, FrameReport};
 use stencilator_core::{source, zip};
 
 use crate::sources::{Input, embed_fonts, font_data};
@@ -151,21 +151,19 @@ pub(crate) struct FreeformArgs {
         help_heading = "Plates"
     )]
     registration: Option<f64>,
-    /// Cut two grooves into the frame's rim for film that covers the work around it: tuck
-    /// the film into the outer one, 1.8 mm wide, and trim it along the inner one. Widens
-    /// the rim to make room, to 10 mm for that width. The frame stands 0.6 mm above the
-    /// plate unless a saved project sets its height, and is raised where plate and height
-    /// together are under 1.6 mm. Pass =MM to change the outer groove's width, or =0 for a
-    /// plain rim.
-    #[arg(
-        long,
-        value_name = "MM",
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "1.8",
-        help_heading = "Plates"
-    )]
-    film_grooves: Option<f64>,
+    /// Help with film that covers the work around the frame. under cuts one groove into the
+    /// rim: cut the film along it, then put the film on the work and the frame on the film.
+    /// clip cuts two and adds a clip: lay the film over the frame, press it into the outer
+    /// groove with the clip and trim it along the inner one. A frame without room for them
+    /// gets a rim of 8 mm (under) or 10.2 mm (clip), and with plate and extra height at
+    /// least 1.2 mm (under) or 2.4 mm (clip) high. none leaves the rim plain [possible
+    /// values: under, clip, none]
+    #[arg(long, value_name = "WHERE", value_parser = ["under", "clip", "none"], help_heading = "Plates")]
+    film: Option<String>,
+    /// Gap from the film clip's tongue to each wall of its groove, before any film; lower is
+    /// tighter, down to -0.2. It changes only the clip [default: 0.05]
+    #[arg(long, value_name = "MM", allow_negative_numbers = true, help_heading = "Plates")]
+    clip_clearance: Option<f64>,
     #[command(flatten)]
     finishing: FinishingArgs,
 
@@ -174,16 +172,20 @@ pub(crate) struct FreeformArgs {
     #[command(flatten)]
     stencil_settings: StencilArgs,
 
-    /// Write one STL per plate, fill plate and any registration frame into this
-    /// folder, or into one zip if the name ends in .zip.
+    /// Write one STL per plate, fill plate and any registration frame and film clip into
+    /// this folder, or into one zip if the name ends in .zip.
     #[arg(long, value_name = "DIR|ZIP", help_heading = "Output")]
     stencils: Option<PathBuf>,
-    /// Write the plates and any registration frame side by side in one 3MF file.
+    /// Write the plates and any registration frame and film clip side by side in one 3MF
+    /// file.
     #[arg(long = "3mf", value_name = "FILE", help_heading = "Output")]
     three_mf: Option<PathBuf>,
     /// Write just the registration frame as STL. Requires registration to be enabled.
     #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
     frame: Option<PathBuf>,
+    /// Write just the film clip as STL. Requires a frame with --film clip.
+    #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
+    clip: Option<PathBuf>,
     /// Save the project, with the artwork and every setting, to open again later.
     #[arg(long, value_name = "FILE.stencilator", help_heading = "Output")]
     save: Option<PathBuf>,
@@ -307,25 +309,39 @@ impl FreeformArgs {
         self.finishing.apply(f);
         self.colours.apply(project);
         self.stencil_settings.apply(project);
-        self.apply_grooves(project)
+        self.apply_film(project)
     }
 
-    fn apply_grooves(&self, project: &mut Project) -> Result<(), String> {
-        let Some(width) = self.film_grooves else { return Ok(()) };
+    fn apply_film(&self, project: &mut Project) -> Result<(), String> {
         let thickness = project.stencils.thickness_mm;
         let f = &mut project.freeform;
-        if width == 0.0 {
-            f.registration_groove_mm = None;
-            return Ok(());
+        if let Some(film) = self.film.as_deref() {
+            f.registration_film = match film {
+                "under" => Some(Film::Under),
+                "clip" => Some(Film::Clip),
+                _ => None,
+            };
         }
-        if f.registration_clearance_mm.is_none() {
-            return Err("Film grooves are cut into the registration frame: add --registration.".to_owned());
+        if let (Some(_), Some(film)) = (&self.film, f.registration_film) {
+            if f.registration_clearance_mm.is_none() {
+                return Err("Film is cut or clipped on the registration frame: add --registration.".to_owned());
+            }
+            let now =
+                (f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM), f.registration_extra_height_mm.unwrap_or_default());
+            let (rim, extra) = film.room(now.0, now.1, thickness);
+            if rim > now.0 {
+                f.registration_rim_mm = Some(rim);
+            }
+            if extra > now.1 {
+                f.registration_extra_height_mm = Some(extra);
+            }
         }
-        f.registration_groove_mm = Some(width);
-        let rim = f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM);
-        f.registration_rim_mm = Some(rim.max(grooved_rim_mm(width)));
-        let extra = f.registration_extra_height_mm.unwrap_or(GROOVED_EXTRA_MM);
-        f.registration_extra_height_mm = Some(extra.max(grooved_extra_height_mm(thickness)));
+        if let Some(clearance) = self.clip_clearance {
+            if f.registration_film != Some(Film::Clip) {
+                return Err("There is no film clip to set the clearance of: add --film clip.".to_owned());
+            }
+            f.registration_clip_clearance_mm = Some(clearance);
+        }
         Ok(())
     }
 
@@ -398,16 +414,22 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     if args.frame.is_some() && plate_settings.registration_clearance_mm.is_none() {
         return Err("Add --registration to make a registration frame.".to_owned());
     }
+    let clipped = plate_settings.registration_film == Some(Film::Clip);
+    if args.clip.is_some() && !(clipped && plate_settings.registration_clearance_mm.is_some()) {
+        return Err("Add --registration and --film clip to make a film clip.".to_owned());
+    }
     input.load(&mut project)?;
 
     let built = build(&project)?;
     let plates = &built.plates;
-    if plates.is_empty() && (args.three_mf.is_some() || args.stencils.is_some() || args.frame.is_some()) {
+    if plates.is_empty() && [&args.three_mf, &args.stencils, &args.frame, &args.clip].into_iter().any(Option::is_some) {
         return Err("Every paint is skipped, so there are no plates to make.".to_owned());
     }
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
-    for (flag, path) in [("--3mf", &args.three_mf), ("--frame", &args.frame), ("--save", &args.save)] {
+    for (flag, path) in
+        [("--3mf", &args.three_mf), ("--frame", &args.frame), ("--clip", &args.clip), ("--save", &args.save)]
+    {
         if let Some(path) = path {
             destinations.push((flag.to_owned(), path.clone()));
         }
@@ -417,6 +439,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
         destinations.extend(stencil_destinations(target, &names));
         if let Some(report) = built.frame_report.filter(|_| !is_zip(target)) {
             destinations.push(("the registration frame".to_owned(), target.join(report.file)));
+            if let Some(clip) = report.film.and_then(|film| film.clip) {
+                destinations.push(("the film clip".to_owned(), target.join(clip.file)));
+            }
         }
     }
     // Everything is computed before anything is written, so an error leaves no files.
@@ -427,6 +452,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     }
     if let (Some(path), Some(frame)) = (&args.frame, &built.frame) {
         outputs.push((path.clone(), frame.stl(thickness).map_err(|e| e.to_string())?));
+    }
+    if let (Some(path), Some(clip)) = (&args.clip, built.frame.as_ref().and_then(Frame::clip)) {
+        outputs.push((path.clone(), clip.stl().map_err(|e| e.to_string())?));
     }
     if let Some(path) = &args.save {
         outputs.push((path.clone(), project.to_json()));
@@ -461,9 +489,6 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     }
     Ok(())
 }
-
-/// How far a frame given film grooves stands above the plates unless it was set.
-const GROOVED_EXTRA_MM: f64 = 0.6;
 
 pub(crate) struct Built {
     map: LabelMap,
@@ -984,11 +1009,13 @@ impl Report<'_> {
                 "frame    {:.1} x {:.1} mm, {} mm clearance at each edge  {}",
                 frame.width_mm, frame.height_mm, frame.clearance_mm, frame.file
             );
-            if let Some(grooves) = frame.grooves {
-                println!(
-                    "         grooves {} mm deep: {} mm wide to hold film, {} mm to trim it along",
-                    grooves.depth_mm, grooves.hold_mm, grooves.trim_mm
-                );
+            match frame.film {
+                Some(FilmReport { clip: Some(clip), .. }) => println!(
+                    "clip     {:.1} x {:.1} mm, {} mm clearance at each side of its groove  {}",
+                    frame.width_mm, frame.height_mm, clip.clearance_mm, clip.file
+                ),
+                Some(_) => println!("         with a groove to cut film along, to go under the frame"),
+                None => {}
             }
         }
         for path in self.written {

@@ -613,7 +613,7 @@ impl Plates {
         self.part(index, fill)?.stl(project.project.stencils.thickness_mm).map_err(|e| error(&e))
     }
 
-    /// The plates and any registration frame as STL files in one zip.
+    /// The plates and any registration frame and film clip as STL files in one zip.
     ///
     /// # Errors
     ///
@@ -623,7 +623,7 @@ impl Plates {
         zip(&files).map_err(|e| error(&e))
     }
 
-    /// The plates and any registration frame in one 3MF file, side by side.
+    /// The plates and any registration frame and film clip in one 3MF file, side by side.
     ///
     /// # Errors
     ///
@@ -643,5 +643,16 @@ impl Plates {
         let frame =
             registration_frame(&self.built).ok_or_else(|| JsError::new("This set has no registration frame."))?;
         frame.stl(project.project.stencils.thickness_mm).map_err(|e| error(&e))
+    }
+
+    /// Just the clip that holds film over the frame, as binary STL.
+    ///
+    /// # Errors
+    ///
+    /// When there is no clip.
+    #[wasm_bindgen(js_name = clipStl)]
+    pub fn clip_stl(&self) -> Result<Vec<u8>, JsError> {
+        let clip = registration_frame(&self.built).and_then(|frame| frame.clip());
+        clip.ok_or_else(|| JsError::new("This set has no film clip."))?.stl().map_err(|e| error(&e))
     }
 }
