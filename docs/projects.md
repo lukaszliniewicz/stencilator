@@ -70,8 +70,9 @@ presses film laid over the frame into the outer groove, and the inner one guides
 the knife that trims it. That needs a rim at least 10.2 mm wide and a frame at
 least 2.4 mm high, counting the plate thickness and the extra height (1.2 mm for
 `"under"`). `registration_clip_clearance_mm` is the gap from the tongue to each
-wall of its groove (−0.2 to 0.3 mm, default 0.05); it changes only the clip. Like
-the other dimensions, both can be kept while the frame is off.
+wall of its groove (−0.2 to 0.3 mm, default −0.05). Below 0 the tongue is wider
+than its groove. It changes only the clip. Like the other dimensions, both can be
+kept while the frame is off.
 
 Paint lists use hex colours such as `"#1d2f5c"`. `stencils.merges` contains
 ordered `[from, to]` pairs and `stencils.skipped` lists paints with no plate.

@@ -183,11 +183,11 @@ const freeform = [
     settings: {
       freeform: {
         registration_clearance_mm: 0.3, registration_rim_mm: 10.2,
-        registration_extra_height_mm: 1.2, registration_film: "clip", registration_clip_clearance_mm: -0.05,
+        registration_extra_height_mm: 1.2, registration_film: "clip", registration_clip_clearance_mm: -0.1,
         finish: { mark_name: true },
       },
     },
-    args: [badge, "--registration", "--film", "clip", "--clip-clearance", "-0.05", "--mark-name"],
+    args: [badge, "--registration", "--film", "clip", "--clip-clearance", "-0.1", "--mark-name"],
   },
   {
     name: "badge with film cut on the frame",

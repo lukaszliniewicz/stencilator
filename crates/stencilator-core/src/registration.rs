@@ -26,8 +26,9 @@ pub const FRAME_EXTRA_HEIGHT_MM: RangeInclusive<f64> = 0.0..=3.0;
 /// How far the clip's tongue stays from each wall of its groove, in millimetres, before any
 /// film. Below nothing it is wider than the groove, for printers that leave parts loose.
 pub const CLIP_CLEARANCE_MM: RangeInclusive<f64> = -0.2..=0.3;
-/// The clip's clearance when nobody chooses another, in millimetres.
-pub const DEFAULT_CLIP_CLEARANCE_MM: f64 = 0.05;
+/// The clip's clearance when nobody chooses another, in millimetres. Of printed clips from
+/// 0.1 mm down to -0.1 mm, this one held film best and still went in by thumb.
+pub const DEFAULT_CLIP_CLEARANCE_MM: f64 = -0.05;
 
 /// Width of the groove that guides the knife: room for a blade, and wide enough to print.
 const TRIM_UM: i32 = 1_000;

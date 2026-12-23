@@ -161,7 +161,7 @@ pub(crate) struct FreeformArgs {
     #[arg(long, value_name = "WHERE", value_parser = ["under", "clip", "none"], help_heading = "Plates")]
     film: Option<String>,
     /// Gap from the film clip's tongue to each wall of its groove, before any film; lower is
-    /// tighter, down to -0.2. It changes only the clip [default: 0.05]
+    /// tighter, down to -0.2. It changes only the clip [default: -0.05]
     #[arg(long, value_name = "MM", allow_negative_numbers = true, help_heading = "Plates")]
     clip_clearance: Option<f64>,
     #[command(flatten)]

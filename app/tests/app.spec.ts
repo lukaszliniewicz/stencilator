@@ -3787,7 +3787,7 @@ test('film gets room on the frame and a clip to print, and named marks show what
   await expect(page.getByText(/needs a rim at least/)).toHaveCount(0);
 
   // The clip is a part of its own: an STL whose tongue follows the clearance, and a place on the bed.
-  await clearance.fill('-0.05');
+  await expect(clearance).toHaveValue('-0.05');
   const save = async (part: string) => {
     await exportButton(page).click();
     const download = page.waitForEvent('download');
@@ -3837,6 +3837,34 @@ test('film gets room on the frame and a clip to print, and named marks show what
   await expect(rim).toHaveValue('10.2');
   expect((await save('frame')).byteLength).toBeLessThan(frame.byteLength);
   expect(problems).toEqual([]);
+});
+
+test('a clip picked while it is being removed does not come back later', async ({ page }) => {
+  const build = await controlWorkerRequest(page, 'freeform');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await openSection(settings(page), 'Plate & registration');
+  await settings(page).getByLabel('Use a keyed frame').check();
+  const film = settings(page).getByRole('group', { name: 'Masking film' });
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await showView(page, 'Print bed');
+  const part = page.getByRole('combobox', { name: 'Part on the bed' });
+  const clip = part.locator('option[value="clip"]');
+  await expect(clip).toHaveCount(1);
+  const plate = await part.inputValue();
+
+  // The list still shows the last build's parts while the next one is made.
+  await build.hold();
+  await film.getByRole('button', { name: 'None' }).click();
+  await build.held();
+  await part.selectOption('clip');
+  await build.release();
+  await expect(clip).toHaveCount(0);
+  await expect(part).toHaveValue(plate);
+  await film.getByRole('button', { name: 'Clipped on top' }).click();
+  await expect(clip).toHaveCount(1);
+  await expect(part).toHaveValue(plate);
 });
 
 test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {

@@ -381,7 +381,7 @@ pub struct Freeform {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_film: Option<Film>,
     /// Gap from the film clip's tongue to each wall of its groove, in millimetres, before
-    /// any film (-0.2 to 0.3, default 0.05). Lower is tighter; it changes only the clip.
+    /// any film (-0.2 to 0.3, default -0.05). Lower is tighter; it changes only the clip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_clip_clearance_mm: Option<f64>,
     /// Trial raised connectors, when requested.

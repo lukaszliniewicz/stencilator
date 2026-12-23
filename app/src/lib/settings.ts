@@ -125,7 +125,7 @@ const DEFAULTS: Readonly<Settings> = {
   registrationRimMm: 5,
   registrationExtraHeightMm: null,
   film: 'none',
-  clipClearanceMm: 0.05,
+  clipClearanceMm: -0.05,
   paintOrder: [],
   coatOrder: 'lightest',
   mark: 'coat',

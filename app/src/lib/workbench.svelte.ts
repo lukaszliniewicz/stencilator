@@ -1313,6 +1313,8 @@ export class Workbench {
     if (part === 'frame' || part === 'clip') {
       this.cancelSupport();
       this.bedPart = part;
+      // The list shows the last build's parts, so one may be on its way out.
+      if (this.#bedPartGone()) this.bedPart = null;
     } else if (typeof part === 'string') {
       // A fill plate has no bridges, so none of its plate's stays chosen.
       this.cancelSupport();

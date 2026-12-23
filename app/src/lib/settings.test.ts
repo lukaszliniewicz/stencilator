@@ -58,7 +58,7 @@ describe('settings', () => {
       registrationRimMm: 5,
       registrationExtraHeightMm: null,
       film: 'none',
-      clipClearanceMm: 0.05,
+      clipClearanceMm: -0.05,
       paintOrder: [],
       coatOrder: 'lightest',
       mark: 'coat',
@@ -237,17 +237,17 @@ describe('settings', () => {
       ...defaults,
       registrationClearanceMm: 0.3,
       film: 'clip',
-      clipClearanceMm: -0.05,
+      clipClearanceMm: 0.1,
       markName: true
     });
     expect(project.freeform).toMatchObject({
       registration_film: 'clip',
-      registration_clip_clearance_mm: -0.05,
+      registration_clip_clearance_mm: 0.1,
       finish: { mark_name: true }
     });
     expect(fromProjectSettings(project)).toMatchObject({
       film: 'clip',
-      clipClearanceMm: -0.05,
+      clipClearanceMm: 0.1,
       markName: true
     });
     // The mark and the clip's fit are preferences to carry over; the frame belongs to its project.

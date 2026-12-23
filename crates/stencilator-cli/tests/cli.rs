@@ -483,7 +483,7 @@ fn film_gets_room_on_the_frame_and_a_clip_and_marks_can_name_the_colour() {
             "--film",
             "clip",
             "--clip-clearance",
-            "-0.05",
+            "-0.1",
             "--mark-name",
             "--clip",
             "clip.stl",
@@ -497,7 +497,7 @@ fn film_gets_room_on_the_frame_and_a_clip_and_marks_can_name_the_colour() {
         clipped["frame"]["film"],
         serde_json::json!({
             "mode": "clip", "depth_mm": 1.8,
-            "clip": { "clearance_mm": -0.05, "thickness_mm": 2.6, "file": "film-clip.stl" }
+            "clip": { "clearance_mm": -0.1, "thickness_mm": 2.6, "file": "film-clip.stl" }
         })
     );
     assert_eq!(size(&clipped), (111.0, Some(2.4)));
