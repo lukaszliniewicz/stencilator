@@ -103,7 +103,9 @@
               )}
               · {words.openings(plate.openings)}
             </p>
-            {#if plate.ral}<p class="note">{text.finishing.ral(plate.ral.code)}</p>{/if}
+            {#if plate.ral}<p class="note">
+                {text.finishing.ral(plate.ral.code, plate.ral.name)}
+              </p>{/if}
             <PlateIssues {plate} includeFit={false} />
             <button
               type="button"
@@ -161,6 +163,11 @@
       {#if frame}
         <p class="note">{text.registration.seat}</p>
         <p class="note">{text.registration.clearanceNote(frame.clearance_mm)}</p>
+        {#if frame.grooves}
+          <p class="note">
+            {text.registration.groovesUse(frame.grooves.hold_mm, frame.grooves.trim_mm)}
+          </p>
+        {/if}
       {/if}
     </section>
   {/if}

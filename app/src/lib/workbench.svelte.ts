@@ -44,8 +44,10 @@ import {
 import {
   equalSettings,
   fromProjectSettings,
+  grooveRoom,
   guessSizing,
   isSkipped,
+  NEW_FRAME_HEIGHT_MM,
   normaliseDefaults,
   raisedDimensions,
   raisedDimensionsFit,
@@ -546,11 +548,18 @@ export class Workbench {
     if (this.settings.registrationClearanceMm === null) {
       this.#changing();
       this.settings.registrationClearanceMm = 0.3;
-      this.settings.registrationExtraHeightMm ??= 0.6;
+      this.settings.registrationExtraHeightMm ??= NEW_FRAME_HEIGHT_MM;
     } else {
       this.change('registrationClearanceMm', null);
       this.settings.registrationExtraHeightMm ??= 0;
     }
+  };
+
+  /** Film grooves need a wider rim and some height, so make room for them as they go in. */
+  toggleFilmGrooves = (): void => {
+    this.#changing();
+    this.settings.filmGrooves = !this.settings.filmGrooves;
+    if (this.settings.filmGrooves) Object.assign(this.settings, grooveRoom(this.settings));
   };
 
   setSupportKind = (kind: 'none' | SupportKind): void => {
@@ -1107,6 +1116,8 @@ export class Workbench {
         this.settings.registrationClearanceMm = null;
         this.settings.registrationRimMm = 5;
         this.settings.registrationExtraHeightMm = null;
+        this.settings.filmGrooves = false;
+        this.settings.filmGrooveMm = 1.8;
         this.settings.paintOrder = [];
         this.settings.supportEdits = [];
         if (source.kind !== 'picture' && this.settings.sizeMode !== 'bed')

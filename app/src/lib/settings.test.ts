@@ -4,6 +4,7 @@ import {
   bedTileMm,
   equalSettings,
   fromProjectSettings,
+  grooveRoom,
   guessSizing,
   isSkipped,
   normaliseDefaults,
@@ -56,9 +57,12 @@ describe('settings', () => {
       registrationClearanceMm: null,
       registrationRimMm: 5,
       registrationExtraHeightMm: null,
+      filmGrooves: false,
+      filmGrooveMm: 1.8,
       paintOrder: [],
       coatOrder: 'lightest',
       mark: 'coat',
+      markName: false,
       chamferMm: 0,
       overlapMm: 0,
       matchRal: false,
@@ -193,6 +197,56 @@ describe('settings', () => {
     expect(toProjectSettings({ ...noFrame, registrationClearanceMm: 0.3 }).freeform).toMatchObject({
       registration_rim_mm: 3,
       registration_extra_height_mm: -1
+    });
+  });
+
+  it('makes room for film grooves and keeps what already has it', () => {
+    expect(grooveRoom(defaults)).toEqual({
+      registrationRimMm: 10,
+      registrationExtraHeightMm: 0.6
+    });
+    // A flush frame is raised only as far as the grooves need; more is left alone.
+    const flush = { ...defaults, registrationExtraHeightMm: 0, filmGrooveMm: 2.5 };
+    expect(grooveRoom(flush)).toEqual({ registrationRimMm: 10.7, registrationExtraHeightMm: 0.4 });
+    expect(grooveRoom({ ...flush, thicknessMm: 2, registrationRimMm: 15 })).toEqual({
+      registrationRimMm: 15,
+      registrationExtraHeightMm: 0
+    });
+    // An unfinished entry changes nothing; the engine explains it.
+    expect(grooveRoom({ ...flush, filmGrooveMm: Number.NaN, thicknessMm: Number.NaN })).toEqual({
+      registrationRimMm: 5,
+      registrationExtraHeightMm: 0
+    });
+  });
+
+  it('round-trips film grooves and named marks, and drops only a hidden bad width', () => {
+    const plain = toProjectSettings(defaults);
+    expect(plain.freeform).not.toHaveProperty('registration_groove_mm');
+    expect(plain.freeform).not.toHaveProperty('finish');
+    const project = toProjectSettings({
+      ...defaults,
+      filmGrooves: true,
+      filmGrooveMm: 2,
+      markName: true
+    });
+    expect(project.freeform).toMatchObject({
+      registration_groove_mm: 2,
+      finish: { mark: 'coat', mark_name: true }
+    });
+    expect(fromProjectSettings(project)).toMatchObject({
+      filmGrooves: true,
+      filmGrooveMm: 2,
+      markName: true
+    });
+    const wide = { ...defaults, filmGrooves: true, filmGrooveMm: 9 };
+    expect(toProjectSettings(wide).freeform).not.toHaveProperty('registration_groove_mm');
+    expect(
+      toProjectSettings({ ...wide, registrationClearanceMm: 0.3 }).freeform.registration_groove_mm
+    ).toBe(9);
+    // The mark is a preference to carry over; the frame belongs to its project.
+    expect(sanitise({ markName: true, filmGrooves: true })).toMatchObject({
+      markName: true,
+      filmGrooves: false
     });
   });
 

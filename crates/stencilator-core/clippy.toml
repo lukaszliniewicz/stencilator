@@ -2,7 +2,7 @@
 # environment belong to the shells (command line, MCP server, browser build).
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
-doc-valid-idents = ["NumPy", "SplitMix64", "CIELAB", "WebAssembly", ".."]
+doc-valid-idents = ["NumPy", "SplitMix64", "CIELAB", "OKLab", "WebAssembly", ".."]
 
 disallowed-types = [
     { path = "std::fs::File", reason = "the engine never touches the disk; take bytes, return bytes" },

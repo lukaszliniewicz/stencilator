@@ -60,13 +60,15 @@ fn multiply(matrix: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     matrix.map(|row| v[0] * row[0] + v[1] * row[1] + v[2] * row[2])
 }
 
+/// The linear light, 0 to 1, of an 8-bit sRGB value.
+pub(crate) fn linear(value: u8) -> f64 {
+    let c = f64::from(value) / 255.0;
+    if c <= SRGB_KNEE { c / 12.92 } else { libm::pow((c + 0.055) / 1.055, 2.4) }
+}
+
 /// Converts an 8-bit sRGB colour to CIELAB.
 pub fn srgb_to_lab(rgb: Rgb) -> Lab {
-    let linear = rgb.map(|v| {
-        let c = f64::from(v) / 255.0;
-        if c <= SRGB_KNEE { c / 12.92 } else { libm::pow((c + 0.055) / 1.055, 2.4) }
-    });
-    let xyz = multiply(&RGB_TO_XYZ, linear);
+    let xyz = multiply(&RGB_TO_XYZ, rgb.map(linear));
     let f = [0, 1, 2].map(|i| {
         let t = xyz[i] / WHITE[i];
         if t > EPSILON { libm::cbrt(t) } else { (KAPPA * t + 16.0) / 116.0 }

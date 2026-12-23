@@ -14,7 +14,8 @@
 //! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
 //! Lightest-first coats and coat marks need format 9: a project of an earlier format that
 //! says nothing of them keeps darkest-first coats and plain margins, as it was made.
-//! Spread supports need format 10, and fill plates format 11.
+//! Spread supports need format 10, fill plates format 11, and film grooves or colour names
+//! in marks format 12.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -43,7 +44,7 @@ use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = FILL_FORMAT;
+pub const FORMAT: u32 = GROOVE_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -57,6 +58,7 @@ const FRAME_DIMENSIONS_FORMAT: u32 = 8;
 const COAT_FORMAT: u32 = 9;
 const SPREAD_FORMAT: u32 = 10;
 const FILL_FORMAT: u32 = 11;
+const GROOVE_FORMAT: u32 = 12;
 /// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
 const EARLIER_CLEARANCE_MM: f64 = 4.0;
 
@@ -370,6 +372,13 @@ pub struct Freeform {
     /// Height above the plain plate, in millimetres (default 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_extra_height_mm: Option<f64>,
+    /// Cuts two grooves round the top of the frame's rim for masking film or foil that covers
+    /// the work around it: press the film into the outer groove, then trim it along the inner
+    /// one. This is the outer groove's width in millimetres (1 to 3; 1.8 suits a length of
+    /// 1.75 mm filament pressed in over the film). Needs a rim at least 8.2 mm wider than the
+    /// groove and a frame at least 1.6 mm high, extra height included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_groove_mm: Option<f64>,
     /// Trial raised connectors, when requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_connectors: Option<RaisedSettings>,
@@ -417,6 +426,7 @@ impl Default for Freeform {
             registration_clearance_mm: plates.registration_clearance_mm,
             registration_rim_mm: plates.registration_rim_mm,
             registration_extra_height_mm: plates.registration_extra_height_mm,
+            registration_groove_mm: plates.registration_groove_mm,
             raised_connectors: plates.raised_connectors,
             fill_overlap_mm: plates.fill_overlap_mm,
             inactive_bridge_width_mm: None,
@@ -676,6 +686,7 @@ impl Project {
             registration_clearance_mm: f.registration_clearance_mm,
             registration_rim_mm: f.registration_rim_mm,
             registration_extra_height_mm: f.registration_extra_height_mm,
+            registration_groove_mm: f.registration_groove_mm,
             raised_connectors: f.raised_connectors,
             fill_overlap_mm: f.fill_overlap_mm,
             support_edits: f.support_edits.clone(),
@@ -697,6 +708,7 @@ impl Project {
         self.freeform.registration_clearance_mm = settings.registration_clearance_mm;
         self.freeform.registration_rim_mm = settings.registration_rim_mm;
         self.freeform.registration_extra_height_mm = settings.registration_extra_height_mm;
+        self.freeform.registration_groove_mm = settings.registration_groove_mm;
         self.freeform.raised_connectors = settings.raised_connectors;
         self.freeform.fill_overlap_mm = settings.fill_overlap_mm;
         self.freeform.support_edits.clone_from(&settings.support_edits);
@@ -853,7 +865,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.fill_overlap_mm.is_some() {
+        if freeform.registration_groove_mm.is_some() || freeform.finish.mark_name {
+            (GROOVE_FORMAT, "film grooves or colour names in marks")
+        } else if freeform.fill_overlap_mm.is_some() {
             (FILL_FORMAT, "fill plates")
         } else if freeform.spread_supports {
             (SPREAD_FORMAT, "spread supports")
@@ -1195,8 +1209,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 12}"#),
-            "This project was saved by a newer version of Stencilator (format 12); this one opens up to format 11. \
+            message(r#"{"stencilator": 13}"#),
+            "This project was saved by a newer version of Stencilator (format 13); this one opens up to format 12. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1265,7 +1279,8 @@ mod tests {
             },
         ];
         settings.paint_order = vec![[8, 9, 10], [0; 3]];
-        settings.finish = FinishSettings { chamfer_mm: 0.4, overlap_mm: 0.2, mark: Mark::Ral, match_ral: true };
+        settings.finish =
+            FinishSettings { chamfer_mm: 0.4, overlap_mm: 0.2, mark: Mark::Ral, match_ral: true, mark_name: false };
         project.set_plate_settings(&settings);
         let bytes = project.to_json();
         let loaded = read_project(&bytes).unwrap();
@@ -1344,6 +1359,37 @@ mod tests {
         wide["freeform"]["fill_overlap_mm"] = 4.into();
         let refused = read_project(&serde_json::to_vec(&wide).unwrap()).unwrap_err().to_string();
         assert_eq!(refused, "The fill plate overlap must be between 0.1 and 3 mm.");
+    }
+
+    #[test]
+    fn film_grooves_and_colour_names_need_format_twelve() {
+        let mut project = Project::new(Source::text("Hi"));
+        assert_eq!(read_project(&project.to_json()).unwrap().stencilator, 10);
+        let (mut named, mut grooved) = (project.clone(), project.clone());
+        named.freeform.finish.mark_name = true;
+        grooved.freeform.registration_groove_mm = Some(1.8);
+        for changed in [&named, &grooved] {
+            let bytes = changed.to_json();
+            let opened = read_project(&bytes).unwrap();
+            assert_eq!((opened.stencilator, opened.plate_settings()), (12, changed.plate_settings()));
+            assert_eq!(opened.to_json(), bytes);
+            let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            older["stencilator"] = 11.into();
+            let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+            assert_eq!(refused, "A project with film grooves or colour names in marks needs format 12.");
+        }
+
+        // The grooves wait while there is no frame, and then need room in it.
+        let refused = |project: &Project| read_project(&project.to_json()).unwrap_err().to_string();
+        project = grooved;
+        project.freeform.registration_clearance_mm = Some(0.3);
+        assert!(refused(&project).contains("make the rim at least 10 mm"), "{}", refused(&project));
+        project.freeform.registration_rim_mm = Some(10.0);
+        assert!(refused(&project).contains("raise it by another 0.4 mm"), "{}", refused(&project));
+        project.freeform.registration_extra_height_mm = Some(0.4);
+        assert!(read_project(&project.to_json()).is_ok());
+        project.freeform.registration_groove_mm = Some(4.0);
+        assert_eq!(refused(&project), "The film groove width must be between 1 and 3 mm.");
     }
 
     #[test]

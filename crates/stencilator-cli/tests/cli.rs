@@ -465,6 +465,62 @@ fn keyed_plates_and_their_frame_export_and_reopen_together() {
 }
 
 #[test]
+fn film_grooves_make_room_in_the_frame_and_marks_can_name_the_colour() {
+    let dir = workspace("film-grooves");
+    let badge = fixture("svg/badge.svg");
+    let badge = badge.to_str().unwrap();
+    let grooved = report(
+        &dir,
+        &[
+            "freeform",
+            badge,
+            "--registration",
+            "--film-grooves",
+            "--mark-name",
+            "--frame",
+            "frame.stl",
+            "--save",
+            "grooved.stencilator",
+        ],
+    );
+    assert_eq!(grooved["frame"]["grooves"], serde_json::json!({ "hold_mm": 1.8, "trim_mm": 1.0, "depth_mm": 1.2 }));
+    assert_eq!(
+        (grooved["frame"]["width_mm"].as_f64(), grooved["frame"]["thickness_mm"].as_f64()),
+        (Some(110.6), Some(1.8))
+    );
+    let marks: Vec<_> = grooved["plates"].as_array().unwrap().iter().map(|p| p["mark"]["text"].clone()).collect();
+    assert_eq!(marks, ["1 P2 ORANGE", "2 P1 NAVY"]);
+    let saved =
+        |name: &str| -> serde_json::Value { serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap() };
+    let project = saved("grooved.stencilator");
+    assert_eq!(project["stencilator"], 12);
+    assert_eq!(project["freeform"]["registration_rim_mm"], 10.0);
+
+    // Matched to RAL, the marks take its names. Turning the grooves off leaves the rim.
+    let plain =
+        report(&dir, &["freeform", "grooved.stencilator", "--film-grooves=0", "--match-ral", "--frame", "plain.stl"]);
+    assert!(plain["frame"].get("grooves").is_none());
+    assert_eq!(plain["frame"]["width_mm"], grooved["frame"]["width_mm"]);
+    for plate in plain["plates"].as_array().unwrap() {
+        let name = plate["ral"]["name"].as_str().unwrap();
+        assert_eq!(plate["colour_name"], name);
+        assert!(plate["mark"]["text"].as_str().unwrap().ends_with(&name.to_uppercase()), "{plate}");
+    }
+    assert!(fs::read(dir.join("plain.stl")).unwrap().len() < fs::read(dir.join("frame.stl")).unwrap().len());
+
+    // Without the frame the grooves wait, and come back with it.
+    let off = report(&dir, &["freeform", "grooved.stencilator", "--registration=0", "--save", "off.stencilator"]);
+    assert!(off.get("frame").is_none());
+    assert_eq!(saved("off.stencilator")["freeform"]["registration_groove_mm"], 1.8);
+    let on = report(&dir, &["freeform", "off.stencilator", "--registration"]);
+    assert_eq!(on["frame"], grooved["frame"]);
+
+    let (ok, _, stderr) = run(&dir, &["freeform", badge, "--film-grooves"]);
+    assert!(!ok && stderr.contains("add --registration"), "{stderr}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_project_saved_without_an_extension_can_be_reopened() {
     let dir = workspace("project-name");
     let first = report(&dir, &["freeform", "--text", "AO", "--save", "design"]);

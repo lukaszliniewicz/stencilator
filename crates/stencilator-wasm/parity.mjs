@@ -178,6 +178,24 @@ const freeform = [
     args: [badge, "--flat-bridges", "--fill-plates=1.5", "--chamfer", "0.4", "--overlap", "0.4"],
   },
   {
+    name: "badge with film grooves and everyday names",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: {
+      freeform: {
+        registration_clearance_mm: 0.3, registration_rim_mm: 10.4,
+        registration_extra_height_mm: 0.6, registration_groove_mm: 2.2,
+        finish: { mark_name: true },
+      },
+    },
+    args: [badge, "--registration", "--film-grooves=2.2", "--mark-name"],
+  },
+  {
+    name: "badge with RAL names",
+    project: () => engine.Project.svg("badge.svg", readFileSync(badge)),
+    settings: { freeform: { bridge_width_mm: 1.2, fill_overlap_mm: 1, finish: { match_ral: true, mark_name: true } } },
+    args: [badge, "--flat-bridges", "--fill-plates", "--match-ral", "--mark-name"],
+  },
+  {
     name: "raised O with finishing",
     project: () => engine.Project.text("O"),
     settings: {

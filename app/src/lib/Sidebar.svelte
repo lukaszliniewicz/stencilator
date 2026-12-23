@@ -140,8 +140,10 @@
                       aria-hidden="true"
                       style:background={coat.plate.ral.colour}
                     ></span>
-                    {text.finishing.ral(coat.plate.ral.code)}
+                    {text.finishing.ral(coat.plate.ral.code, coat.plate.ral.name)}
                   </span>
+                {:else if coat && bench.settings.markName && bench.settings.mark !== 'none'}
+                  <span class="note">{coat.plate.colour_name}</span>
                 {/if}
               </span>
               <span class="count">
@@ -344,9 +346,8 @@
 
   .ral {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 4px;
-    white-space: nowrap;
   }
 
   .coat-actions {
@@ -508,6 +509,7 @@
   .count {
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .preview {

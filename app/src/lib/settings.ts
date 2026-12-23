@@ -59,10 +59,16 @@ export interface Settings {
   registrationClearanceMm: number | null;
   registrationRimMm: number;
   registrationExtraHeightMm: number | null;
+  /** Grooves in the frame's rim to tuck covering film into and trim it along. */
+  filmGrooves: boolean;
+  /** Width of the outer groove, which holds the film. */
+  filmGrooveMm: number;
   paintOrder: string[];
   /** The order of coats `paintOrder` leaves out: lightest first, or darkest first as made before. */
   coatOrder: CoatOrder;
   mark: Mark;
+  /** Add the colour's name to the mark. */
+  markName: boolean;
   chamferMm: number;
   overlapMm: number;
   matchRal: boolean;
@@ -115,9 +121,12 @@ const DEFAULTS: Readonly<Settings> = {
   registrationClearanceMm: null,
   registrationRimMm: 5,
   registrationExtraHeightMm: null,
+  filmGrooves: false,
+  filmGrooveMm: 1.8,
   paintOrder: [],
   coatOrder: 'lightest',
   mark: 'coat',
+  markName: false,
   chamferMm: 0,
   overlapMm: 0,
   matchRal: false,
@@ -221,6 +230,8 @@ export function sanitise(value: unknown): Settings {
     registrationClearanceMm: null,
     registrationRimMm: DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: null,
+    filmGrooves: false,
+    filmGrooveMm: DEFAULTS.filmGrooveMm,
     paintOrder: [],
     coatOrder: stored.coatOrder === 'darkest' ? 'darkest' : DEFAULTS.coatOrder,
     // Settings remembered before coat marks had no mark by default, not by choice.
@@ -231,6 +242,7 @@ export function sanitise(value: unknown): Settings {
       (stored.mark === 'none' && stored.coatOrder !== undefined)
         ? stored.mark
         : DEFAULTS.mark,
+    markName: stored.markName === true,
     chamferMm: number('chamferMm'),
     overlapMm: number('overlapMm'),
     matchRal: stored.matchRal === true,
@@ -259,6 +271,7 @@ const CONNECTOR_RANGES = {
 // Match the engine's frame ranges when retaining settings for a disabled frame.
 const FRAME_RIM_MM = [4, 20] as const;
 const FRAME_EXTRA_HEIGHT_MM = [0, 3] as const;
+const FILM_GROOVE_MM = [1, 3] as const;
 // The engine checks a fill overlap even while flat bridges are off.
 const FILL_OVERLAP_MM = [0.1, 3] as const;
 
@@ -318,6 +331,25 @@ function roundTiesEven(value: number): number {
   if (fraction < 0.5) return lower;
   if (fraction > 0.5) return lower + 1;
   return lower % 2 === 0 ? lower : lower + 1;
+}
+
+/** How far a new frame stands above the plates. */
+export const NEW_FRAME_HEIGHT_MM = 0.6;
+
+/**
+ * The rim and height a frame needs for its film grooves, as the engine works them out, or
+ * what it already has where that is more.
+ */
+export function grooveRoom(
+  s: Settings
+): Pick<Settings, 'registrationRimMm' | 'registrationExtraHeightMm'> {
+  const rim = Math.round((s.filmGrooveMm + 8.2) * 1_000) / 1_000;
+  const height = Math.round((1.6 - s.thicknessMm) * 1_000) / 1_000;
+  const now = s.registrationExtraHeightMm ?? NEW_FRAME_HEIGHT_MM;
+  return {
+    registrationRimMm: rim > s.registrationRimMm ? rim : s.registrationRimMm,
+    registrationExtraHeightMm: height > now ? height : now
+  };
 }
 
 const micrometres = (mm: number): number => roundTiesEven(mm * 1_000);
@@ -510,6 +542,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
   const keepHeight =
     frameHeight !== null &&
     (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
+  const keepGrooves = s.filmGrooves && (frameOn || inRange(s.filmGrooveMm, FILM_GROOVE_MM));
   // A hidden fill overlap falls back to the default rather than block other bridges.
   const fillOverlap =
     s.supportKind === 'flat' || inRange(s.fillOverlapMm, FILL_OVERLAP_MM)
@@ -544,16 +577,22 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       ...(frameOn ? { registration_clearance_mm: entered(frameClearance) } : {}),
       ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
       ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
+      ...(keepGrooves ? { registration_groove_mm: entered(s.filmGrooveMm) } : {}),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
       ...(s.spreadSupports ? {} : { spread_supports: false }),
-      ...(s.chamferMm !== 0 || s.overlapMm !== 0 || s.mark !== DEFAULTS.mark || s.matchRal
+      ...(s.chamferMm !== 0 ||
+      s.overlapMm !== 0 ||
+      s.mark !== DEFAULTS.mark ||
+      s.matchRal ||
+      s.markName
         ? {
             finish: {
               chamfer_mm: entered(s.chamferMm),
               overlap_mm: entered(s.overlapMm),
               mark: s.mark,
-              match_ral: s.matchRal
+              match_ral: s.matchRal,
+              ...(s.markName ? { mark_name: true } : {})
             }
           }
         : {})
@@ -609,9 +648,12 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     registrationClearanceMm: f.registration_clearance_mm ?? null,
     registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
     registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
+    filmGrooves: f.registration_groove_mm !== undefined,
+    filmGrooveMm: f.registration_groove_mm ?? DEFAULTS.filmGrooveMm,
     paintOrder: f.paint_order ?? [],
     coatOrder: f.coat_order ?? DEFAULTS.coatOrder,
     mark: f.finish?.mark ?? DEFAULTS.mark,
+    markName: f.finish?.mark_name ?? DEFAULTS.markName,
     chamferMm: f.finish?.chamfer_mm ?? DEFAULTS.chamferMm,
     overlapMm: f.finish?.overlap_mm ?? DEFAULTS.overlapMm,
     matchRal: f.finish?.match_ral ?? DEFAULTS.matchRal,

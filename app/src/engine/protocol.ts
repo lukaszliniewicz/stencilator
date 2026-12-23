@@ -78,11 +78,19 @@ export interface ProjectSettings {
     registration_clearance_mm?: number;
     registration_rim_mm?: number;
     registration_extra_height_mm?: number;
+    /** Film grooves in the frame's rim: the width of the outer one, which holds the film. */
+    registration_groove_mm?: number;
     support_edits?: SupportEdit[];
     paint_order?: string[];
     coat_order?: CoatOrder;
     spread_supports?: boolean;
-    finish?: { chamfer_mm: number; overlap_mm: number; mark: Mark; match_ral: boolean };
+    finish?: {
+      chamfer_mm: number;
+      overlap_mm: number;
+      mark: Mark;
+      match_ral: boolean;
+      mark_name?: boolean;
+    };
   };
   stencils: {
     thickness_mm: number;
@@ -187,6 +195,8 @@ interface Spot {
 export interface PlateReport {
   paint: number;
   colour: string;
+  /** What a person would call the colour: its RAL name when `ral` is given. */
+  colour_name: string;
   width_mm: number;
   height_mm: number;
   openings: number;
@@ -202,8 +212,13 @@ export interface PlateReport {
   height_with_supports_mm?: number;
   unplaced_supports?: number;
   unmatched_suggestions?: number;
-  mark?: { text: string; applied: boolean };
-  ral?: { code: number; colour: string };
+  mark?: {
+    text: string;
+    applied: boolean;
+    /** The colour's name, when it was wanted in the mark but did not fit. */
+    name_left_off?: string;
+  };
+  ral?: { code: number; name: string; colour: string };
   /** The plate's place in the coat order, from 1: which to spray first. */
   coat: number;
   chamfer_limited?: boolean;
@@ -252,6 +267,8 @@ export interface FrameReport {
   height_mm: number;
   thickness_mm?: number;
   clearance_mm: number;
+  /** The grooves for film in the rim, when requested. */
+  grooves?: { hold_mm: number; trim_mm: number; depth_mm: number };
   fits_bed: boolean;
   bed_fit: BedFit;
   file: string;

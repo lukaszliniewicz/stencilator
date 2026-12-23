@@ -260,6 +260,19 @@
           />
         </div>
         <p class="note">{text.registration.dimensionsNote}</p>
+        <label class="check-option">
+          <input type="checkbox" checked={s.filmGrooves} onchange={bench.toggleFilmGrooves} />
+          {text.registration.grooves}
+        </label>
+        {#if s.filmGrooves}
+          <NumberField
+            label={text.registration.grooveWidth}
+            value={s.filmGrooveMm}
+            step={0.1}
+            onchange={set('filmGrooveMm')}
+          />
+          <p class="note">{text.registration.groovesNote}</p>
+        {/if}
       {/if}
     {/if}
   </SidebarSection>
@@ -294,7 +307,21 @@
         value={s.mark}
         onpick={set('mark')}
         stretch
+        wrap
       />
+      {#if s.mark !== 'none'}
+        <label class="check-option">
+          <input
+            type="checkbox"
+            checked={s.markName}
+            onchange={(event) => {
+              bench.change('markName', event.currentTarget.checked);
+            }}
+          />
+          {text.finishing.markName}
+        </label>
+        {#if s.markName}<p class="note">{text.finishing.markNameNote}</p>{/if}
+      {/if}
       <div class="pair">
         <NumberField
           label={text.finishing.chamfer}

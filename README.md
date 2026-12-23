@@ -68,6 +68,14 @@ a wider rim makes the artwork smaller to keep the frame inside the bed. Keep
 the frame still on the work and seat each plate against the same corner. The
 frame comes with the plates in the 3MF or STL ZIP.
 
+To protect the work around the frame, tick **Add grooves for masking film**
+(`--film-grooves` on the command line). Lay film or foil over the work and the
+frame, press it into the outer groove, then run a knife round the inner groove
+and lift out the middle. The outer groove is 1.8 mm wide, meant for a length of
+1.75 mm filament pressed in over the film to hold it; you can change the width.
+The grooves need a rim at least 10 mm wide and a frame at least 1.6 mm high,
+which ticking the box sets for you.
+
 Coats go on lightest first, so each darker coat covers the edges of the
 lighter ones; change the order in the paint list and check **Spray preview**
 for the shapes the coats will cover, including gaps from flat bridges. This
@@ -79,9 +87,12 @@ cross, to spray straight after it. Each plate's margin carries its coat number,
 large, then `P` and its plate number; a fill plate's adds `F`. Under **Detail &
 finishing**, you can widen the spray side of the openings, overlap neighbouring
 coats so lighter paint tucks under darker, add an approximate RAL paint code to
-the mark, or change the mark.
+the mark, or change the mark. **Add the colour’s name** (`--mark-name`) cuts
+the name after the numbers: the RAL name when paints are matched to RAL,
+otherwise an everyday one such as `NAVY`. A name too long for the margin is
+left off, and the plate's check says so.
 
-The raised connector dimensions and frame clearance are starting points.
+The raised connector dimensions, frame clearance and film grooves are starting points.
 Print and spray a small sample to check strength, fit and coverage before
 making a full set.
 

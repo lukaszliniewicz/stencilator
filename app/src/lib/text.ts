@@ -684,12 +684,15 @@ export const text = {
     chamfer: 'Chamfer (mm)',
     overlap: 'Overlap (mm)',
     note: 'Marks go in the margin, the coat number largest. Chamfers widen openings on the spray side. Overlap tucks earlier coats under later ones.',
+    markName: 'Add the colour’s name',
+    markNameNote:
+      'Its RAL name when paints are matched to RAL, otherwise an everyday one such as NAVY. Left off where the margin is too short.',
     markSkipped: (mark: string) => `No room to deboss ${mark} in the solid margin.`,
     chamferLimited: 'Chamfer limited to keep the stencil intact.',
     overlapLimited: 'Paint overlap limited to keep the stencil intact.',
     palette: 'Paint matches',
     palettes: { source: 'Source colours', ral: 'RAL Classic' },
-    ral: (code: number) => `RAL ${String(code)} (approx.)`,
+    ral: (code: number, name: string) => `RAL ${String(code)} ${name} (approx.)`,
     ralNote: 'Screen matches are approximate. Check against a physical fan deck.'
   },
 
@@ -722,6 +725,12 @@ export const text = {
     extraHeight: 'Height above plate (mm)',
     dimensionsNote:
       'With Fit to bed, a wider rim leaves less room for the artwork. Use 0 mm above the plate for a flush frame.',
+    grooves: 'Add grooves for masking film',
+    grooveWidth: 'Outer groove width (mm)',
+    groovesNote:
+      'Lay film or foil over the work and the frame, press it into the outer groove, then trim it along the inner one. At 1.8 mm, a length of 1.75 mm filament pressed in on top should hold it.',
+    groovesUse: (hold: number, trim: number) =>
+      `Press the film into the outer groove (${num(hold, 2)} mm), then run a knife round the inner one (${num(trim, 2)} mm) and lift out the middle.`,
     clearanceNote: (mm: number) => `${num(mm, 2)} mm nominal clearance per edge`,
     save: 'Save frame STL',
     lift: 'Lift at the key. Leave the frame in place for the next plate.',

@@ -1,4 +1,8 @@
 //! An optional key on the plate and a separate frame that holds it against the work.
+//!
+//! The frame's rim can have two grooves for film that covers the work around it. The film
+//! is laid over the frame and pressed into the outer groove, which holds it, then trimmed
+//! along the inner one, which guides the knife and keeps its tip off the work.
 
 use serde::Serialize;
 use std::ops::RangeInclusive;
@@ -18,6 +22,60 @@ pub const FRAME_RIM_MM: RangeInclusive<f64> = 4.0..=20.0;
 /// Accepted heights above the top of the plain plate, in millimetres.
 pub const FRAME_EXTRA_HEIGHT_MM: RangeInclusive<f64> = 0.0..=3.0;
 
+/// Accepted widths of the groove that holds film, in millimetres.
+pub const FRAME_GROOVE_MM: RangeInclusive<f64> = 1.0..=3.0;
+/// The holding groove's width when nobody chooses another, in millimetres: a push fit for
+/// thin film with a length of 1.75 mm printer filament over it.
+pub const DEFAULT_GROOVE_MM: f64 = 1.8;
+/// The least height of a frame with grooves, in millimetres.
+pub const GROOVED_HEIGHT_MM: f64 = 1.6;
+
+/// Width of the groove that guides the knife: room for a blade, and wide enough to print.
+const TRIM_UM: i32 = 1_000;
+/// Rim left outside the holding groove, and between the two grooves.
+const GROOVE_WALL_UM: i32 = 1_500;
+/// Least rim between the trimming groove and the grip above the key.
+const GRIP_WALL_UM: i32 = 1_200;
+/// Frame left under the grooves.
+const GROOVE_FLOOR_UM: i32 = 600;
+/// Deep enough for filament to lie flush; deeper only weakens the rim.
+const GROOVE_DEPTH_UM: i32 = 2_000;
+
+fn grooved_rim_um(groove_um: i32) -> i32 {
+    2 * GROOVE_WALL_UM + groove_um + TRIM_UM + GRIP_WALL_UM + GRIP_DEPTH_UM
+}
+
+/// The narrowest rim, in millimetres, that takes a holding groove this wide and the
+/// trimming groove inside it, clear of the grip above the key.
+#[must_use]
+pub fn grooved_rim_mm(groove_mm: f64) -> f64 {
+    // Shells ask before the width is checked; an absurd one is refused later.
+    mm(grooved_rim_um(um(groove_mm.clamp(0.0, *FRAME_RIM_MM.end()))))
+}
+
+/// Checks that a rim this wide and a frame this high have room for the grooves.
+pub(crate) fn check_grooves(groove_um: i32, rim_um: i32, height_um: i32) -> Result<(), Error> {
+    let least = grooved_rim_um(groove_um);
+    if rim_um < least {
+        return Err(Error::Settings(format!(
+            "Film grooves need a wider frame: make the rim at least {} mm, or the groove narrower.",
+            mm(least)
+        )));
+    }
+    groove_depth(height_um).map(|_| ())
+}
+
+fn groove_depth(height_um: i32) -> Result<i32, Error> {
+    let short = um(GROOVED_HEIGHT_MM) - height_um;
+    if short > 0 {
+        return Err(Error::Settings(format!(
+            "Film grooves need a frame at least {GROOVED_HEIGHT_MM} mm high: raise it by another {} mm.",
+            mm(short)
+        )));
+    }
+    Ok((height_um - GROOVE_FLOOR_UM).min(GROOVE_DEPTH_UM))
+}
+
 pub(crate) fn frame_allowance_um(clearance_um: i32, rim_um: i32) -> (i32, i32) {
     let rim = 2 * (rim_um + clearance_um);
     (rim, rim + KEY_DEPTH_UM)
@@ -35,6 +93,7 @@ pub(crate) struct Registration {
     clearance: i32,
     rim: i32,
     extra_height: i32,
+    groove: Option<i32>,
 }
 
 impl Registration {
@@ -44,12 +103,18 @@ impl Registration {
         rim_um: i32,
         extra_height_um: i32,
     ) -> Result<Self, Error> {
-        let registration = Self { body: body_um, clearance: clearance_um, rim: rim_um, extra_height: extra_height_um };
+        let registration =
+            Self { body: body_um, clearance: clearance_um, rim: rim_um, extra_height: extra_height_um, groove: None };
         let (w, h) = registration.frame_size_um();
         if w.max(h) >= 1 << 30 {
             return Err(Error::Geometry("The registration frame would be too large to work with.".to_owned()));
         }
         Ok(registration)
+    }
+
+    /// The same frame with film grooves, the holding one this wide.
+    pub(crate) fn with_groove(self, groove_um: Option<i32>) -> Self {
+        Self { groove: groove_um, ..self }
     }
 
     pub(crate) fn plate_size_um(self) -> (i32, i32) {
@@ -104,8 +169,25 @@ impl Registration {
         let outer = vec![vec![rectangle(0, 0, size_um.0, size_um.1)]];
         let shift = self.rim + self.clearance;
         let solid = difference(&outer, &translate(&self.pocket(), shift, shift));
-        Frame { size_um, solid, clearance_um: self.clearance, extra_height_um: self.extra_height }
+        let grooves = self.groove.map_or_else(Shapes::new, |width| {
+            let trim = 2 * GROOVE_WALL_UM + width;
+            [ring(size_um, GROOVE_WALL_UM, width), ring(size_um, trim, TRIM_UM)].concat()
+        });
+        Frame {
+            size_um,
+            solid,
+            grooves,
+            groove_um: self.groove,
+            clearance_um: self.clearance,
+            extra_height_um: self.extra_height,
+        }
     }
+}
+
+/// A band `width` wide all round a rectangle of `size`, `inset` from its edges.
+fn ring((w, h): (i32, i32), inset: i32, width: i32) -> Shapes {
+    let within = |gap: i32| vec![vec![rectangle(gap, gap, w - gap, h - gap)]];
+    difference(&within(inset), &within(inset + width))
 }
 
 /// The reusable frame for a set of keyed plates.
@@ -115,8 +197,23 @@ pub struct Frame {
     pub size_um: (i32, i32),
     /// Frame material, in micrometres from its bottom-left corner.
     pub solid: Shapes,
+    /// Grooves cut into the top of the rim, the one that holds film first, then the one it
+    /// is trimmed along; none unless requested.
+    pub grooves: Shapes,
+    groove_um: Option<i32>,
     clearance_um: i32,
     extra_height_um: i32,
+}
+
+/// The grooves for film in a frame's rim, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct GrooveReport {
+    /// Width of the outer groove, which holds the film.
+    pub hold_mm: f64,
+    /// Width of the inner groove, which guides the knife.
+    pub trim_mm: f64,
+    /// Depth of both.
+    pub depth_mm: f64,
 }
 
 /// The frame's size and its fit on the print bed.
@@ -131,6 +228,9 @@ pub struct FrameReport {
     pub thickness_mm: Option<f64>,
     /// Gap from the plate to the frame at each edge, in millimetres.
     pub clearance_mm: f64,
+    /// The grooves for film, when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grooves: Option<GrooveReport>,
     /// Whether the frame fits the bed, turned if need be.
     pub fits_bed: bool,
     /// How the frame fits the bed: as drawn, after a quarter-turn, or not at all.
@@ -151,11 +251,19 @@ impl Frame {
     ///
     /// # Errors
     ///
-    /// [`Error::Stencil`] for an out-of-range thickness, or [`Error::Geometry`] if
-    /// the mesh cannot be closed.
+    /// [`Error::Stencil`] for an out-of-range thickness, [`Error::Settings`] if the frame
+    /// is too low for its grooves, or [`Error::Geometry`] if the mesh cannot be closed.
     pub fn mesh(&self, thickness_mm: f64) -> Result<Mesh, Error> {
         check_thickness(thickness_mm)?;
-        mesh_slabs(&[Slab { z0: 0, z1: um(thickness_mm) + self.extra_height_um, shapes: self.solid.clone() }])
+        let height = um(thickness_mm) + self.extra_height_um;
+        if self.grooves.is_empty() {
+            return mesh_slabs(&[Slab { z0: 0, z1: height, shapes: self.solid.clone() }]);
+        }
+        let floor = height - groove_depth(height)?;
+        mesh_slabs(&[
+            Slab { z0: 0, z1: floor, shapes: self.solid.clone() },
+            Slab { z0: floor, z1: height, shapes: difference(&self.solid, &self.grooves) },
+        ])
     }
 
     /// The frame as binary STL in millimetres.
@@ -171,11 +279,17 @@ impl Frame {
     pub fn report(&self, bed_mm: (f64, f64), plate_thickness_mm: f64) -> FrameReport {
         let (width_mm, height_mm) = (mm(self.size_um.0), mm(self.size_um.1));
         let fit = bed_fit((width_mm, height_mm), bed_mm);
+        let depth = groove_depth(um(plate_thickness_mm) + self.extra_height_um).ok();
         FrameReport {
             width_mm,
             height_mm,
             thickness_mm: (self.extra_height_um != 0).then(|| mm(um(plate_thickness_mm) + self.extra_height_um)),
             clearance_mm: mm(self.clearance_um),
+            grooves: self.groove_um.zip(depth).map(|(width, depth)| GrooveReport {
+                hold_mm: mm(width),
+                trim_mm: mm(TRIM_UM),
+                depth_mm: mm(depth),
+            }),
             fits_bed: fit.fits(),
             bed_fit: fit,
             file: FRAME_FILE,
@@ -186,7 +300,7 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{area_mm2, bounds, intersection};
+    use crate::geometry::{Corners, area_mm2, bounds, intersection, offset};
     use crate::mesh::inspect;
 
     #[test]
@@ -229,6 +343,53 @@ mod tests {
             assert_eq!(mesh.max_mm, [mm(90_000 + 2 * shift), mm(73_000 + 2 * shift), 1.8]);
             assert_eq!(frame.report((120.0, 120.0), 1.2).thickness_mm, Some(1.8));
         }
+    }
+
+    #[test]
+    fn grooves_run_all_round_the_rim_clear_of_the_pocket() {
+        // At the narrowest rim, on a large frame and on one so small that the grip
+        // reaches almost across it.
+        for (body, groove) in [((90_000, 70_000), 1_800), ((4_050, 4_050), 3_000)] {
+            let rim = grooved_rim_um(groove);
+            let plain = Registration::new(body, 300, rim, 600).unwrap();
+            let frame = plain.with_groove(Some(groove)).frame();
+            assert_eq!((&frame.solid, frame.size_um), (&plain.frame().solid, plain.frame().size_um));
+            let [hold, trim] = frame.grooves.as_slice() else { panic!("{:?}", frame.grooves) };
+            assert_eq!(bounds(std::slice::from_ref(hold)).unwrap().0, Point::new(1_500, 1_500));
+            assert_eq!(bounds(std::slice::from_ref(trim)).unwrap().0, Point::new(3_000 + groove, 3_000 + groove));
+            // Neither groove breaks into the pocket: 1.2 mm of rim is left at the grip.
+            let shift = rim + 300;
+            let grown = |by| offset(&translate(&plain.pocket(), shift, shift), by, Corners::Sharp).unwrap();
+            assert_eq!(intersection(&frame.grooves, &grown(GRIP_WALL_UM - 1)), Shapes::new());
+            assert_ne!(intersection(&frame.grooves, &grown(GRIP_WALL_UM + 1)), Shapes::new());
+
+            let mesh = inspect(&frame.mesh(1.2).unwrap());
+            assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+            // 1.8 mm high with 0.6 mm left under the grooves.
+            assert!((mesh.max_mm[2] - 1.8).abs() < 1e-9, "{mesh:?}");
+            let volume = area_mm2(&frame.solid) * 1.8 - area_mm2(&frame.grooves) * 1.2;
+            assert!((mesh.volume_mm3 - volume).abs() < 1e-6, "{mesh:?}");
+            let report = frame.report((120.0, 120.0), 1.2).grooves.unwrap();
+            assert_eq!((report.hold_mm, report.trim_mm, report.depth_mm), (mm(groove), 1.0, 1.2));
+            assert_eq!(plain.frame().report((120.0, 120.0), 1.2).grooves, None);
+        }
+        // A thick frame's grooves stop at 2 mm.
+        let thick = Registration::new((90_000, 70_000), 300, 10_000, 0).unwrap().with_groove(Some(1_800)).frame();
+        assert_eq!(thick.report((120.0, 120.0), 5.0).grooves.unwrap().depth_mm, 2.0);
+    }
+
+    #[test]
+    fn grooves_say_what_they_need_when_there_is_no_room() {
+        assert_eq!((grooved_rim_mm(DEFAULT_GROOVE_MM), grooved_rim_mm(3.0)), (10.0, 11.2));
+        assert!(check_grooves(1_800, 10_000, 1_600).is_ok());
+        assert_eq!(
+            check_grooves(1_800, 9_999, 1_800).unwrap_err().to_string(),
+            "Film grooves need a wider frame: make the rim at least 10 mm, or the groove narrower."
+        );
+        assert_eq!(
+            check_grooves(1_800, 10_000, 1_200).unwrap_err().to_string(),
+            "Film grooves need a frame at least 1.6 mm high: raise it by another 0.4 mm."
+        );
     }
 
     #[test]

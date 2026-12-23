@@ -3760,6 +3760,69 @@ test('a disabled keyed frame remembers its rim and flush height after reopening'
   await expect(result('60.4 × 60.4')).toBeVisible();
 });
 
+test('film grooves make room in the frame, and named marks show what will be cut', async ({
+  page
+}) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Free-form', exact: true }).click();
+  await page.getByRole('button', { name: 'Try the badge' }).click();
+  await openSection(settings(page), 'Plate & registration');
+  await settings(page).getByLabel('Use a keyed frame').check();
+  const rim = settings(page).getByLabel('Rim width (mm)');
+  await expect(rim).toHaveValue('5');
+  const saveFrame = page.getByRole('button', { name: 'Save frame STL' });
+  // A binary STL's triangle count: grooves add faces a plain rim does not have.
+  const frameTriangles = async () => {
+    await exportButton(page).click();
+    const download = page.waitForEvent('download');
+    await saveFrame.click();
+    const file = await readFile(await (await download).path());
+    await backToWorkbench(page).click();
+    return file.readUInt32LE(80);
+  };
+
+  const grooves = settings(page).getByLabel('Add grooves for masking film');
+  await grooves.check();
+  await expect(rim).toHaveValue('10');
+  await expect(settings(page).getByLabel('Height above plate (mm)')).toHaveValue('0.6');
+  await rim.fill('8');
+  await expect(page.getByText(/make the rim at least 10 mm/).first()).toBeVisible();
+  await rim.fill('10');
+  await expect(page.getByText(/make the rim at least 10 mm/)).toHaveCount(0);
+
+  await openSection(settings(page), 'Detail & finishing');
+  await settings(page).getByLabel('Add the colour’s name').check();
+  await artworkPaints(page);
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C,/ })).toContainText('Navy');
+  await page.getByRole('button', { name: 'RAL Classic', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Paint 1, #1D2F5C,/ })).toContainText(
+    /RAL \d{4} [A-Z][a-z ]+ \(approx\.\)/
+  );
+  // Long names and the mark's buttons keep to the panel instead of being cut off.
+  const tooWide = await page
+    .locator('.panel section')
+    .evaluateAll((sections) =>
+      sections
+        .filter((section) => section.scrollWidth > section.clientWidth)
+        .map((section) => section.querySelector('h2, h3')?.textContent.trim())
+    );
+  expect(tooWide).toEqual([]);
+
+  await exportButton(page).click();
+  await expect(page.getByText(/Press the film into the outer groove \(1\.8 mm\)/)).toBeVisible();
+  await backToWorkbench(page).click();
+  const grooved = await frameTriangles();
+  await saved(page);
+  await page.reload();
+  await openSection(settings(page), 'Plate & registration');
+  await expect(grooves).toBeChecked();
+  await grooves.uncheck();
+  await expect(rim).toHaveValue('10');
+  expect(await frameTriangles()).toBeLessThan(grooved);
+  expect(problems).toEqual([]);
+});
+
 test('the print bed retains the fit verdict while Tiles thickness is invalid', async ({ page }) => {
   await page.goto('/');
   await openPicture(page);

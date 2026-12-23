@@ -9,6 +9,7 @@ use crate::geometry::{
     Corners, Point, Shapes, clean, difference, intersection, offset, rectangle, translate, um, union,
 };
 use crate::mesh::{Slab, first_pinched_section};
+use crate::names;
 use crate::ral;
 use crate::stencil::RECOMMENDED_MIN_WEB_MM;
 
@@ -49,13 +50,17 @@ pub struct FinishSettings {
     pub mark: Mark,
     /// Report approximate RAL matches without changing the source palette.
     pub match_ral: bool,
+    /// Add the colour's name to the mark, after everything else: its RAL name when matched
+    /// or marked with its RAL code, otherwise an everyday one such as "Navy".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mark_name: bool,
 }
 
 impl FinishSettings {
     /// No chamfer, overlap, mark or paint match: what projects saved before coat marks
     /// took when they said nothing about finishing.
     pub const BARE: FinishSettings =
-        FinishSettings { chamfer_mm: 0.0, overlap_mm: 0.0, mark: Mark::None, match_ral: false };
+        FinishSettings { chamfer_mm: 0.0, overlap_mm: 0.0, mark: Mark::None, match_ral: false, mark_name: false };
 
     pub(crate) fn is_plain(&self) -> bool {
         *self == Self::default()
@@ -92,6 +97,9 @@ pub struct MarkReport {
     pub text: String,
     /// Whether there was room and thickness for the mark.
     pub applied: bool,
+    /// The colour's name, when it was wanted in the mark but there was no room for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_left_off: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -215,7 +223,9 @@ impl Plate {
                 }
             }
             let applied = !self.finish.engraving.is_empty();
-            self.finish.mark = Some(MarkReport { text, applied });
+            let name =
+                options.mark_name.then(|| self.mark_name()).filter(|name| applied && !text.ends_with(name.as_str()));
+            self.finish.mark = Some(MarkReport { text, applied, name_left_off: name });
             if applied {
                 let i = levels.partition_point(|(level, _)| *level > MARK_DEPTH_UM);
                 if levels.get(i).is_none_or(|(level, _)| *level != MARK_DEPTH_UM) {
@@ -238,25 +248,45 @@ impl Plate {
         Ok(())
     }
 
+    /// What a person would call the plate's colour: its RAL name when it is matched to one,
+    /// otherwise an everyday name.
+    pub fn colour_name(&self) -> &'static str {
+        self.finish.ral.map_or_else(|| names::plain(self.colour), |matched| matched.name)
+    }
+
+    /// The colour's name in the capitals it is cut in.
+    fn mark_name(&self) -> String {
+        self.colour_name().to_ascii_uppercase()
+    }
+
     /// The marks to try, the one asked for first, then shorter or smaller ones.
     fn mark_choices(&self, options: FinishSettings) -> Vec<Vec<Label>> {
         let plate = format!("P{}", self.paint + 1);
         let fill = if self.is_fill { "F" } else { "" };
         let ral = self.finish.ral.map(|matched| matched.code.to_string());
+        let name = options.mark_name.then(|| self.mark_name());
+        // `first` with as many of `rest` as `most` allows, then ever fewer.
+        let shorter = |first: Label, rest: &[String], most: usize| -> Vec<Vec<Label>> {
+            let with = |n: usize| {
+                std::iter::once(first.clone()).chain(rest[..n].iter().cloned().map(Label::small)).collect::<Vec<_>>()
+            };
+            (0..=most).rev().map(with).collect()
+        };
         match options.mark {
             Mark::None => Vec::new(),
-            Mark::Number => vec![vec![Label::small(format!("{}{fill}", self.paint + 1))]],
-            Mark::Ral => ral.map(|code| vec![vec![Label::small(format!("{code}{fill}"))]]).unwrap_or_default(),
+            Mark::Number | Mark::Ral => {
+                let id = if options.mark == Mark::Ral { ral } else { Some((self.paint + 1).to_string()) };
+                let name = Vec::from_iter(name);
+                id.map(|id| shorter(Label::small(format!("{id}{fill}")), &name, name.len())).unwrap_or_default()
+            }
             Mark::Coat => {
                 let coat = format!("{}{fill}", self.coat);
-                let mut choices = Vec::new();
-                if let Some(code) = ral.filter(|_| options.match_ral) {
-                    choices.push(vec![Label::large(&coat), Label::small(plate.clone()), Label::small(code)]);
-                }
-                choices.push(vec![Label::large(&coat), Label::small(plate.clone())]);
-                choices.push(vec![Label::large(&coat)]);
-                choices.push(vec![Label::small(coat.clone()), Label::small(plate)]);
-                choices.push(vec![Label::small(coat)]);
+                // A small mark has only ever carried the plate number, unless it is to be named.
+                let small = if name.is_some() { usize::MAX } else { 1 };
+                let rest: Vec<String> =
+                    std::iter::once(plate).chain(ral.filter(|_| options.match_ral)).chain(name).collect();
+                let mut choices = shorter(Label::large(&coat), &rest, rest.len());
+                choices.extend(shorter(Label::small(coat), &rest, small.min(rest.len())));
                 choices
             }
         }
@@ -331,8 +361,7 @@ impl Label {
     }
 
     fn length(&self) -> i32 {
-        let glyphs = i32::try_from(self.text.len()).unwrap_or(i32::MAX / (GLYPH_WIDTH + GLYPH_SPACE));
-        (glyphs * (GLYPH_WIDTH + GLYPH_SPACE) - GLYPH_SPACE) * self.scale
+        (self.text.bytes().map(|byte| glyph_width(byte) + GLYPH_SPACE).sum::<i32>() - GLYPH_SPACE) * self.scale
     }
 }
 
@@ -357,16 +386,80 @@ fn engraving(labels: &[Label], width: i32, margin: i32, gap: i32, openings: &Sha
     let mut shapes = Vec::new();
     let mut x = anchor + gap;
     for label in labels {
-        for (i, byte) in (0..).zip(label.text.bytes()) {
-            let left = x + i * (GLYPH_WIDTH + GLYPH_SPACE) * label.scale;
+        let mut left = x;
+        for byte in label.text.bytes() {
             shapes.extend(translate(&glyph(byte, label.scale), left, gap));
+            left += (glyph_width(byte) + GLYPH_SPACE) * label.scale;
         }
         x += label.length() + LABEL_SPACE;
     }
     clean(&shapes)
 }
 
-/// A digit, `P` or `F` as seven segments, `scale` times the base size.
+/// How wide a glyph is at the base size. A space has no width of its own, so words stand
+/// closer together than labels do.
+fn glyph_width(value: u8) -> i32 {
+    match value {
+        b' ' => 0,
+        b'I' => 500,
+        b'N' => 2_300,
+        b'M' | b'W' => 2_700,
+        _ => GLYPH_WIDTH,
+    }
+}
+
+/// A stroke of a letter: the left ends of its bottom and top edges, both level, and how wide
+/// it is. All run counter-clockwise, so that overlapping strokes join.
+type Stroke = ((i32, i32), (i32, i32), i32);
+
+/// The strokes of a capital letter, at the base size. As with the digits, strokes overlap
+/// where they meet, so a cut never contacts another cut at a single point.
+#[rustfmt::skip]
+fn strokes(letter: u8) -> &'static [Stroke] {
+    const TOP: Stroke = ((0, 2600), (0, 3100), 1900);
+    const MIDDLE: Stroke = ((0, 1300), (0, 1800), 1900);
+    const BOTTOM: Stroke = ((0, 0), (0, 500), 1900);
+    const LEFT: Stroke = ((0, 0), (0, 3100), 500);
+    const RIGHT: Stroke = ((1400, 0), (1400, 3100), 500);
+    // Bars that end where a cut corner takes over, and those corners.
+    const TOP_BAR: Stroke = ((0, 2600), (0, 3100), 1300);
+    const BOTTOM_BAR: Stroke = ((0, 0), (0, 500), 1300);
+    const TOP_CORNER: Stroke = ((1400, 2400), (900, 3100), 500);
+    const BOTTOM_CORNER: Stroke = ((900, 0), (1400, 700), 500);
+    match letter {
+        b'A' => &[LEFT, RIGHT, TOP, MIDDLE],
+        b'B' => &[
+            LEFT, TOP_BAR, TOP_CORNER, ((1400, 1700), (1400, 2500), 500), ((0, 1300), (0, 1800), 1650),
+            ((1400, 600), (1400, 1400), 500), BOTTOM_CORNER, BOTTOM_BAR,
+        ],
+        b'C' => &[LEFT, TOP, BOTTOM],
+        b'D' => &[LEFT, TOP_BAR, TOP_CORNER, ((1400, 600), (1400, 2500), 500), BOTTOM_CORNER, BOTTOM_BAR],
+        b'E' => &[LEFT, TOP, ((0, 1300), (0, 1800), 1500), BOTTOM],
+        b'G' => &[LEFT, TOP, BOTTOM, ((1400, 0), (1400, 1700), 500), ((900, 1200), (900, 1700), 1000)],
+        b'H' => &[LEFT, RIGHT, MIDDLE],
+        b'I' => &[LEFT],
+        b'J' => &[RIGHT, BOTTOM, ((0, 0), (0, 1100), 500)],
+        b'K' => &[LEFT, ((300, 1350), (1400, 3100), 500), ((1400, 0), (300, 1750), 500)],
+        b'L' => &[LEFT, BOTTOM],
+        b'M' => &[LEFT, ((1100, 1100), (100, 3100), 500), ((1100, 1100), (2100, 3100), 500), ((2200, 0), (2200, 3100), 500)],
+        b'N' => &[LEFT, ((1800, 0), (0, 3100), 500), ((1800, 0), (1800, 3100), 500)],
+        b'O' => &[LEFT, RIGHT, TOP, BOTTOM],
+        b'Q' => &[LEFT, RIGHT, TOP, BOTTOM, ((1400, 0), (900, 1100), 500)],
+        b'R' => &[LEFT, TOP, MIDDLE, ((1400, 1300), (1400, 3100), 500), ((1400, 0), (700, 1500), 500)],
+        b'S' => &[TOP, ((0, 1300), (0, 3100), 500), MIDDLE, ((1400, 0), (1400, 1800), 500), BOTTOM],
+        b'T' => &[TOP, ((700, 0), (700, 3100), 500)],
+        b'U' => &[LEFT, RIGHT, BOTTOM],
+        b'V' => &[((700, 0), (0, 3100), 500), ((700, 0), (1400, 3100), 500)],
+        b'W' => &[LEFT, ((100, 0), (1100, 2000), 500), ((2100, 0), (1100, 2000), 500), ((2200, 0), (2200, 3100), 500)],
+        b'X' => &[((0, 0), (1400, 3100), 500), ((1400, 0), (0, 3100), 500)],
+        b'Y' => &[((700, 0), (700, 1500), 500), ((700, 1300), (0, 3100), 500), ((700, 1300), (1400, 3100), 500)],
+        b'Z' => &[TOP, ((0, 300), (1400, 2800), 500), BOTTOM],
+        _ => &[],
+    }
+}
+
+/// A digit, `P` or `F` as seven segments, or another capital letter from its strokes,
+/// `scale` times the base size. Anything else is a space.
 fn glyph(value: u8, scale: i32) -> Shapes {
     // Seven segments, deliberately overlapped where they meet so a cut never
     // contacts another cut at a single point. Strokes are 0.5 mm wide at the base size.
@@ -386,7 +479,16 @@ fn glyph(value: u8, scale: i32) -> Shapes {
     let selected = match value {
         b'P' => 0b111_0011,
         b'F' => 0b111_0001,
-        digit => bits[usize::from(digit - b'0')],
+        b'0'..=b'9' => bits[usize::from(value - b'0')],
+        letter => {
+            let corner = |x: i32, y: i32| Point::new(x * scale, y * scale);
+            return strokes(letter)
+                .iter()
+                .map(|&((x0, y0), (x1, y1), width)| {
+                    vec![vec![corner(x0, y0), corner(x0 + width, y0), corner(x1 + width, y1), corner(x1, y1)]]
+                })
+                .collect();
+        }
     };
     segments
         .into_iter()
@@ -399,8 +501,32 @@ fn glyph(value: u8, scale: i32) -> Shapes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::area_mm2;
+    use crate::geometry::{area_mm2, bounds};
     use crate::mesh::{inspect, mesh_slabs};
+
+    #[test]
+    fn every_letter_of_every_colour_name_can_be_cut() {
+        let letters = b'A'..=b'Z';
+        let mut seen = BTreeSet::new();
+        for value in letters.chain(b'0'..=b'9') {
+            let shapes = clean(&glyph(value, 1));
+            let name = char::from(value);
+            assert_eq!(shapes.len(), 1, "{name} is one cut");
+            assert!(boundary_contacts(&shapes).is_empty(), "{name} touches itself at a point");
+            let (lo, hi) = bounds(&shapes).unwrap();
+            assert_eq!((lo.y, hi.y), (0, GLYPH_HEIGHT), "{name}");
+            // The digit 1 has always stood at the right of its space.
+            assert!(hi.x == glyph_width(value) && (lo.x == 0 || value == b'1'), "{name}: {lo:?} {hi:?}");
+            seen.insert(shapes);
+        }
+        // Only the digits 0 and 5 share a shape with a letter, O and S.
+        assert_eq!(seen.len(), 34);
+        let names = ral::names().chain(names::all());
+        for name in names {
+            let cut = name.to_ascii_uppercase();
+            assert!(cut.bytes().all(|b| b == b' ' || !glyph(b, 1).is_empty()), "{name}");
+        }
+    }
 
     #[test]
     fn overlap_does_not_cut_a_gap_at_a_traced_boundary_loose() {

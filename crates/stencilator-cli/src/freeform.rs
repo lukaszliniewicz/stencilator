@@ -14,7 +14,7 @@ use stencilator_core::plate::{
     build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
-use stencilator_core::registration::{Frame, FrameReport};
+use stencilator_core::registration::{DEFAULT_RIM_MM, Frame, FrameReport, GROOVED_HEIGHT_MM, grooved_rim_mm};
 use stencilator_core::{source, zip};
 
 use crate::sources::{Input, embed_fonts, font_data};
@@ -151,6 +151,19 @@ pub(crate) struct FreeformArgs {
         help_heading = "Plates"
     )]
     registration: Option<f64>,
+    /// Cut two grooves into the frame's rim for film that covers the work around it: tuck
+    /// the film into the outer one, 1.8 mm wide, and trim it along the inner one. Widens
+    /// the rim to 10 mm and raises the frame 0.6 mm above the plate if they are less.
+    /// Pass =MM to change the outer groove's width, or =0 for a plain rim.
+    #[arg(
+        long,
+        value_name = "MM",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "1.8",
+        help_heading = "Plates"
+    )]
+    film_grooves: Option<f64>,
     #[command(flatten)]
     finishing: FinishingArgs,
 
@@ -191,6 +204,10 @@ struct FinishingArgs {
     /// number, ral, none]
     #[arg(long, value_name = "MARK", value_parser = ["coat", "number", "ral", "none"], help_heading = "Finishing")]
     mark: Option<String>,
+    /// Add the colour's name to the mark, as room allows: its RAL name with --match-ral or
+    /// --mark ral, otherwise an everyday one such as NAVY. Pass =false to leave it off.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Finishing")]
+    mark_name: Option<bool>,
     /// Show approximate RAL Classic paint matches. Pass =false to turn these off.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Finishing")]
     match_ral: Option<bool>,
@@ -213,6 +230,7 @@ impl FinishingArgs {
         finish.chamfer_mm = self.chamfer.unwrap_or(finish.chamfer_mm);
         finish.overlap_mm = self.overlap.unwrap_or(finish.overlap_mm);
         finish.match_ral = self.match_ral.unwrap_or(finish.match_ral);
+        finish.mark_name = self.mark_name.unwrap_or(finish.mark_name);
         finish.mark = match self.mark.as_deref() {
             Some("coat") => Mark::Coat,
             Some("number") => Mark::Number,
@@ -287,6 +305,25 @@ impl FreeformArgs {
         self.finishing.apply(f);
         self.colours.apply(project);
         self.stencil_settings.apply(project);
+        self.apply_grooves(project)
+    }
+
+    fn apply_grooves(&self, project: &mut Project) -> Result<(), String> {
+        let Some(width) = self.film_grooves else { return Ok(()) };
+        let thickness = project.stencils.thickness_mm;
+        let f = &mut project.freeform;
+        if width == 0.0 {
+            f.registration_groove_mm = None;
+            return Ok(());
+        }
+        if f.registration_clearance_mm.is_none() {
+            return Err("Film grooves are cut into the registration frame: add --registration.".to_owned());
+        }
+        f.registration_groove_mm = Some(width);
+        let rim = f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM);
+        f.registration_rim_mm = Some(rim.max(grooved_rim_mm(width)));
+        let extra = f.registration_extra_height_mm.unwrap_or(GROOVED_EXTRA_MM);
+        f.registration_extra_height_mm = Some(extra.max(um(GROOVED_HEIGHT_MM - thickness)));
         Ok(())
     }
 
@@ -422,6 +459,9 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// How far a frame given film grooves stands above the plates unless it was set.
+const GROOVED_EXTRA_MM: f64 = 0.6;
 
 pub(crate) struct Built {
     map: LabelMap,
@@ -738,6 +778,9 @@ impl Report<'_> {
 
     fn shaping_warnings(report: &PlateReport, name: &str, detail: Detail, is_fill: bool) -> Vec<String> {
         let mut warnings = Vec::new();
+        if let Some(left_off) = report.mark.as_ref().and_then(|mark| mark.name_left_off.as_ref()) {
+            warnings.push(format!("{name}: there is no room in the margin to deboss {left_off}."));
+        }
         if let Some(raised) = &report.raised_connectors {
             let single = &raised.single_support_islands;
             if !single.is_empty() {
@@ -908,8 +951,9 @@ impl Report<'_> {
             let supports = r.raised_connectors.as_ref().map_or(supports, |raised| {
                 format!(", {}", count(raised.count, "trial raised connector", "trial raised connectors"))
             });
-            let matched =
-                r.ral.map_or_else(String::new, |ral| format!(", RAL {} (approx. {})", ral.code, hex(ral.colour)));
+            let matched = r.ral.map_or_else(String::new, |ral| {
+                format!(", RAL {} {} (approx. {})", ral.code, ral.name, hex(ral.colour))
+            });
             println!(
                 "  coat {}, plate {}  {}  {}, {}, {}, {}{supports}{matched}",
                 r.coat,
@@ -938,6 +982,12 @@ impl Report<'_> {
                 "frame    {:.1} x {:.1} mm, {} mm clearance at each edge  {}",
                 frame.width_mm, frame.height_mm, frame.clearance_mm, frame.file
             );
+            if let Some(grooves) = frame.grooves {
+                println!(
+                    "         grooves {} mm deep: {} mm wide to hold film, {} mm to trim it along",
+                    grooves.depth_mm, grooves.hold_mm, grooves.trim_mm
+                );
+            }
         }
         for path in self.written {
             println!("wrote    {}", path.display());
