@@ -719,19 +719,11 @@ impl Supports {
             }
             let beam = beam_of(bridge);
             let shape = if spec.raised.is_some_and(|r| !r.roof.is_flat()) { beam.outline() } else { bridge.shape() };
-            // One placed by hand takes the room, unless the two can stand on one pillar.
-            let Some(by_hand) = supports.joints(beam, bridge.pieces, surface, |other| other.edit.is_some()) else {
-                continue;
-            };
-            // The original placement never shared pillars, and its projects keep their plates.
-            if !spread && by_hand.iter().any(Option::is_some) {
-                continue;
-            }
+            let Some(joints) = supports.joints_of_suggestion(beam, bridge.pieces, surface, spread) else { continue };
             if kind == SupportKind::Raised && !(0..2).all(|end| surface.takes_foot(beam, end, 0)) {
                 continue;
             }
             let gap = if kind == SupportKind::Raised { beam.span(beam.depth) } else { bridge.gap };
-            let joints = supports.joints(beam, bridge.pieces, surface, |_| true).unwrap_or(by_hand);
             supports.add(Placed {
                 beam,
                 shape,
@@ -772,6 +764,25 @@ impl Supports {
             }
         }
         self.placed.push(placed);
+    }
+
+    /// The pillars a suggested support shares, or `None` when it gives way to one placed by
+    /// hand.
+    fn joints_of_suggestion(
+        &self,
+        beam: Beam,
+        pieces: [usize; 2],
+        surface: &Surface<'_>,
+        spread: bool,
+    ) -> Option<[Option<Joint>; 2]> {
+        let shares = self.joints(beam, pieces, surface, |other| other.edit.is_some())?.iter().any(Option::is_some);
+        // The original placement never shared pillars, and its projects keep their plates.
+        if shares && !spread {
+            return None;
+        }
+        // Another suggestion may already have carried on from the same end. Suggestions that
+        // only meet each other were chosen to go together.
+        self.joints(beam, pieces, surface, |_| true).or_else(|| (!shares).then_some([None, None]))
     }
 
     /// The pillars a support shares with those of the `others` it meets, or `None` when it
@@ -1014,14 +1025,19 @@ impl Supports {
     }
 
     pub(super) fn drawing(&self, height: i32) -> Vec<SupportDrawing> {
+        let feet = |p: &Placed, stand: &Stand| {
+            [0, 1].map(|end| match &p.joints[end] {
+                Some(joint) if stand.roofed => joint.pillar.clone(),
+                _ => foot_at(p, end, 0),
+            })
+        };
         self.placed
             .iter()
-            .map(|p| SupportDrawing {
+            .zip(&self.stands())
+            .map(|(p, stand)| SupportDrawing {
                 ends: p.beam.ends,
                 path: svg_path(std::slice::from_ref(&p.shape), height),
-                feet_path: p
-                    .raised
-                    .map_or_else(String::new, |_| svg_path(&[0, 1].map(|end| foot_at(p, end, 0)), height)),
+                feet_path: p.raised.map_or_else(String::new, |_| svg_path(&feet(p, stand), height)),
                 foot_flares_mm: (p.flares != [0; 2]).then(|| p.flares.map(mm)),
                 span_mm: mm(p.free_span()),
                 gap_mm: p.raised.map(|_| mm(p.gap)),
@@ -1664,6 +1680,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_end_carries_on_into_one_other_support() {
+        // Two pieces with an opening between them, and one to the right across another.
+        let plate = [[0, 8_000], [12_000, 20_000], [24_000, 32_000]];
+        let plate: Shapes = plate.into_iter().map(|[from, to]| vec![rectangle(from, 0, to, 20_000)]).collect();
+        let surface = Surface { base: &plate, top: &plate, size: (32_000, 20_000) };
+        let raised = RaisedSettings { width_mm: 5.0, ..RaisedSettings::default() };
+        let spec = Spec { width: 5_000, raised: Some(raised) };
+        let mut supports = Supports { spec: Some(spec), thickness: 1_200, ..Supports::default() };
+        supports.add(supports.manual(spec, &surface, [[2_000, 10_000], [18_000, 10_000]], Some(0)).unwrap());
+        // Each of these could carry on from the wide foot of the one placed by hand.
+        let suggested = |y| Beam::new([[16_500, y], [26_000, y]], 1_200);
+        let joints =
+            |supports: &Supports, y, spread| supports.joints_of_suggestion(suggested(y), [1, 2], &surface, spread);
+        assert_eq!(joints(&supports, 9_000, false), None, "the original placement does not share");
+        let first = joints(&supports, 9_000, true).unwrap();
+        assert!(first[0].is_some() && first[1].is_none());
+        let beam = suggested(9_000);
+        supports.add(Placed {
+            beam,
+            shape: beam.outline(),
+            pieces: [1, 2],
+            along: vec![1, 2],
+            gap: beam.span(beam.depth),
+            edit: None,
+            raised: Some(RaisedSettings { width_mm: 1.2, ..raised }),
+            flares: [0; 2],
+            joints: first,
+        });
+        // The second gives way, and the two that share go on pointing at each other.
+        assert_eq!(joints(&supports, 11_000, true), None);
+        for (i, end) in [(0, 1), (1, 0)] {
+            let (j, other) = supports.placed[i].joints[end].as_ref().unwrap().with;
+            assert_eq!(supports.placed[j].joints[other].as_ref().unwrap().with, (i, end));
+        }
+        assert_eq!(supports.roofed().collect::<Vec<_>>(), [[(0, 1), (1, 1)]]);
+        // The top view shows the pillar they share, which is not the foot of either.
+        let drawn = supports.drawing(20_000);
+        let pillar = svg_path(&[supports.placed[0].joints[1].as_ref().unwrap().pillar.clone()], 20_000);
+        assert!(drawn.iter().all(|support| support.feet_path.contains(&pillar)), "{drawn:?}");
     }
 
     #[test]
