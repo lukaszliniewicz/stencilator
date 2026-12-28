@@ -9,6 +9,10 @@ export type Foot = [Point, Point, Point, Point];
 
 /** A larger hit area for the lone end, without changing its visible size. */
 export const LONE_END_RADIUS_PX = 22;
+/** How near the pointer has to be to an end of a built bridge to drag it. */
+export const GRIP_RADIUS_PX = 10;
+/** The most of a bridge's length that each grip takes, which leaves its middle to click. */
+export const GRIP_SHARE = 0.3;
 /** A press can drift by up to five screen pixels and still count as a tap. */
 export const withinDragSlop = (event: MouseEvent, [x, y]: Point): boolean =>
   Math.hypot(event.clientX - x, event.clientY - y) <= 5;

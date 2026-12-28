@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { Ends, PlateDrawing, PlateReport, Point, SupportDrawing } from '../engine/client';
+  import BridgeHint from './BridgeHint.svelte';
   import BridgePopover from './BridgePopover.svelte';
   import {
     feet,
     type Foot,
+    GRIP_RADIUS_PX,
+    GRIP_SHARE,
     landingDepth,
     LONE_END_RADIUS_PX,
     Material,
@@ -27,7 +30,9 @@
   ];
   let svg: SVGSVGElement | undefined = $state();
   let previewWidth = $state<number>();
-  /** An end being dragged: of the selected bridge, or of the draft if `support` is unset. */
+  /** The bridge under a mouse or pen. */
+  let hovered = $state.raw<SupportDrawing>();
+  /** An end being dragged: of a bridge, or of the draft if `support` is unset. */
   let drag = $state.raw<{
     end: 0 | 1;
     start: Ends;
@@ -56,11 +61,14 @@
       : bench.settings.bridgeWidthMm;
   /** The drag, while what it moves is still on show. */
   const dragging = $derived(
-    drag &&
-      (drag.support ? drag.support === selected && canSelect : !!draft && !bench.checkingSupport)
+    drag && (drag.support ? canMove(drag.support) : !!draft && !bench.checkingSupport)
       ? drag
       : undefined
   );
+  /** A hovered bridge offers its ends without its editor, unless another one is open. */
+  const offered = $derived(!drag && !selected && hovered && canMove(hovered) ? hovered : undefined);
+  /** The bridge whose ends can be dragged. */
+  const movable = $derived(selected ?? dragging?.support ?? offered);
   const held = $derived(!!dragging);
   /** A bridge being moved, and where to: while dragged, checked, and the plate rebuilt. */
   const shifted = $derived.by(() => {
@@ -75,15 +83,34 @@
   const draftFeet = $derived(
     draft && placedEnds.length === 2 ? landings(draft.ends, bridgeWidth(draft.support)) : undefined
   );
-  const selectedFeet = $derived(
-    selected &&
+  const movableFeet = $derived(
+    movable &&
       feet(
-        selected.ends,
-        bridgeWidth(selected),
-        landingDepth(bridgeWidth(selected), raised),
-        selected.foot_flares_mm
+        movable.ends,
+        bridgeWidth(movable),
+        landingDepth(bridgeWidth(movable), raised),
+        movable.foot_flares_mm
       )
   );
+
+  function canMove(support: SupportDrawing): boolean {
+    return (
+      canSelect &&
+      !support.issue &&
+      supports.includes(support) &&
+      (!selected || selected === support)
+    );
+  }
+
+  /** One event for whatever is now under the pointer, so the ends do not flicker between two. */
+  function hover(event: PointerEvent): void {
+    if (drag) return;
+    const over =
+      event.pointerType !== 'touch' && event.target instanceof Element
+        ? event.target.closest('[data-support]')
+        : undefined;
+    hovered = over ? supports[Number(over.getAttribute('data-support'))] : undefined;
+  }
 
   function landings(ends: Ends, widthMm: number): { foot: Foot; holds: boolean }[] | undefined {
     return feet(ends, widthMm, landingDepth(widthMm, raised))?.map((foot) => ({
@@ -167,7 +194,9 @@
   function pull(event: PointerEvent): void {
     const current = dragging;
     if (current?.pointer !== event.pointerId) return;
-    if (current.tapToPlace && !current.moved && withinDragSlop(event, current.pressedAt)) return;
+    // A press on a bridge that is not selected yet may turn out to be a click.
+    const mayClick = current.tapToPlace || (current.support && current.support !== selected);
+    if (mayClick && !current.moved && withinDragSlop(event, current.pressedAt)) return;
     const point = pointAt(event);
     if (!point) return;
     point[0] += current.offset[0];
@@ -190,7 +219,11 @@
       return;
     }
     const { support, ends, moved } = current;
-    if (!moved || !support) return;
+    if (!support) return;
+    if (!moved) {
+      if (support !== selected) bench.selectSupport(support);
+      return;
+    }
     settling = { support, ends, on: drawing };
     void bench.moveSupport(support, ends).finally(() => {
       // A refused move goes back at once; a kept one stays until the plate is redrawn.
@@ -215,9 +248,11 @@
     }
   }
 
-  function anchor(): DOMRectReadOnly {
+  function anchor(support: SupportDrawing): DOMRectReadOnly {
     return (
-      svg?.querySelector('.support.selected')?.getBoundingClientRect() ??
+      svg
+        ?.querySelector(`.support[data-support="${String(supports.indexOf(support))}"]`)
+        ?.getBoundingClientRect() ??
       new DOMRectReadOnly(window.innerWidth / 2, window.innerHeight / 2)
     );
   }
@@ -261,11 +296,21 @@
     class:invalid={landing?.holds === false}
     class:dragging={dragging?.end === end}
     data-no-pan
+    data-support={support && supports.indexOf(support)}
     aria-hidden="true"
     onpointerdown={(event) => {
       grab(event, end, ends, support);
     }}
   >
+    {#if support}
+      {@const length = Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]) / 1000}
+      <circle
+        class="grip"
+        cx={x}
+        cy={y}
+        r={Math.min(GRIP_RADIUS_PX * mmPerScreenPixel, GRIP_SHARE * length)}
+      />
+    {/if}
     {#if landing}
       <path class="knob" d={footPath(landing.foot)} />
     {:else}
@@ -293,6 +338,14 @@
   viewBox="0 0 {drawing.width_mm} {drawing.height_mm}"
   role={supports.length ? 'group' : 'img'}
   aria-label={text.freeform.plateFor(plate.paint, plate.colour)}
+  onpointerover={hover}
+  onpointerleave={() => {
+    hovered = undefined;
+  }}
+  onpointerdown={() => {
+    // The canvas may be about to move under the hint.
+    hovered = undefined;
+  }}
   onpointermove={pull}
   onpointerup={release}
   onpointercancel={(event) => {
@@ -320,6 +373,7 @@
     {@const editing = selected === support}
     <g
       role="button"
+      data-support={i}
       tabindex={canSelect ? 0 : -1}
       aria-label={text.supports.item(i, bench.supportKind === 'raised')}
       aria-haspopup="dialog"
@@ -388,20 +442,27 @@
         {@render handle(point, end as 0 | 1, draft.ends, undefined, draftFeet?.[end])}
       {/if}
     {/each}
-  {:else if selected && !selected.issue && canSelect}
-    {@const ends = dragging?.ends ?? selected.ends}
+  {:else if movable && canMove(movable)}
+    {@const ends = dragging?.ends ?? movable.ends}
     {#each ends as point, end (end)}
-      {@const foot = selectedFeet?.[end]}
+      {@const foot = movableFeet?.[end]}
       {@render handle(
         point,
         end as 0 | 1,
         ends,
-        selected,
+        movable,
         shiftedFeet?.[end] ?? (foot ? { foot } : undefined)
       )}
     {/each}
   {/if}
 </svg>
+
+{#if offered}
+  {#key [offered, mmPerScreenPixel]}
+    {@const support = offered}
+    <BridgeHint anchor={() => anchor(support)} />
+  {/key}
+{/if}
 
 {#if selected && index >= 0 && !draft}
   {#key selected}
@@ -410,7 +471,7 @@
       {bench}
       {support}
       {index}
-      {anchor}
+      anchor={() => anchor(support)}
       dimmed={held}
       returnTo={() => svg?.closest<HTMLElement>('[role="application"]')}
       preview={(width: number) => {
@@ -554,8 +615,12 @@
     vector-effect: non-scaling-stroke;
   }
 
-  .handle > .knob {
+  .handle > :is(.knob, .grip) {
     pointer-events: all;
+  }
+
+  .grip {
+    fill: none;
   }
 
   .handle:hover .knob,

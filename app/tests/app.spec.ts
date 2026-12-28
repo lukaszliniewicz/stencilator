@@ -433,6 +433,7 @@ async function observePrintCanvas(page: Page) {
       let count = 0;
       let x = 0;
       let y = 0;
+      let leftmost: [number, number] = [Infinity, 0];
       for (let i = 0; i < pixels.length; i += 4) {
         const [r, g, b] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
         // Saturated blue handles and amber island highlights stand out from the plate and bed.
@@ -442,12 +443,18 @@ async function observePrintCanvas(page: Page) {
             : r >= 170 && r - g >= 35 && g - b >= 35;
         if (!matches) continue;
         count++;
-        x += (i / 4) % width;
-        y += height - 1 - Math.floor(i / 4 / width);
+        const [column, row] = [(i / 4) % width, height - 1 - Math.floor(i / 4 / width)];
+        x += column;
+        y += row;
+        if (column < leftmost[0]) leftmost = [column, row];
       }
       const box = node.getBoundingClientRect();
       return {
         count,
+        left: {
+          x: box.left + (leftmost[0] / width) * box.width,
+          y: box.top + (leftmost[1] / height) * box.height
+        },
         x: box.left + (x / count / width) * box.width,
         y: box.top + (y / count / height) * box.height
       };
@@ -1393,7 +1400,7 @@ test('a resize that fails after its editor is closed is reported on the plate', 
   await expect(bench(page).getByRole('status')).toHaveText('Checking landings…');
   await check.release();
   await expect(alert).toHaveText(
-    'Raised bridge 1 was not changed. The bridge must cross one opening between two separate pieces of the plate.'
+    'Raised bridge 1 was not changed. The bridge must reach across an opening, with room for a whole foot on each side.'
   );
   // The bridge kept its dimensions, and opening it again starts afresh.
   await first.click();
@@ -1537,6 +1544,87 @@ test('dragging an end of the selected bridge on the plate moves it at once and c
   await expect(two).toBeVisible();
   expect(problems).toEqual([]);
 });
+
+for (const angle of ['Top', '3D']) {
+  test(`${angle} offers a hovered bridge's ends to drag without opening its editor`, async ({
+    page
+  }) => {
+    const problems = watchForProblems(page);
+    const preview = await observePrintCanvas(page);
+    await page.goto('/');
+    await showRaisedPlate(page);
+    await showView(page, angle);
+    await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
+    const restore = settings(page).getByRole('button', { name: 'Restore suggestions' });
+    const listed = settings(page)
+      .getByRole('region', { name: 'Bridges' })
+      .getByRole('button', { name: /^1 · Raised bridge/ });
+    const popover = bridgeDialog(page);
+    const hint = page.getByText('Drag an end to move it, or click to edit', { exact: true });
+    const knobs = bench(page).locator('svg.plate .handle .knob');
+    const box = async (index: number) => {
+      const found = await knobs.nth(index).boundingBox();
+      if (!found) throw new Error('The end is not visible.');
+      return { x: found.x + found.width / 2, y: found.y + found.height / 2 };
+    };
+
+    // Open the bridge once to learn where its ends are, then close it again.
+    await listed.click();
+    await expect(popover).toBeVisible();
+    let end: { x: number; y: number };
+    let middle: { x: number; y: number };
+    if (angle === '3D') {
+      await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(0);
+      const seen = await preview.handles();
+      [end, middle] = [{ x: seen.left.x + 2, y: seen.left.y }, seen];
+    } else {
+      const [a, b] = [await box(0), await box(1)];
+      [end, middle] = [a.x < b.x ? a : b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }];
+    }
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+    await expect(hint).toHaveCount(0);
+
+    await page.mouse.move(middle.x, middle.y);
+    await expect(hint).toBeVisible();
+    if (angle === 'Top') await expect(knobs).toHaveCount(2);
+    await page.mouse.move(end.x, end.y);
+    await expect(hint).toBeVisible();
+
+    // A click there, even an unsteady one, opens the editor and moves nothing.
+    await page.mouse.down();
+    await page.mouse.move(end.x - 2, end.y + 1);
+    await page.mouse.up();
+    await expect(popover).toBeVisible();
+    await expect(hint).toHaveCount(0);
+    await expect(restore).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+
+    // Dragging it moves the bridge, further onto solid plate, and opens nothing.
+    await page.mouse.move(middle.x, middle.y);
+    await expect(hint).toBeVisible();
+    await page.mouse.move(end.x, end.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x - 8, end.y, { steps: 4 });
+    await expect(hint).toHaveCount(0);
+    await page.mouse.up();
+    await expect(restore).toBeVisible();
+    await expect(popover).toHaveCount(0);
+    await expect(bench(page).getByRole('alert')).toHaveCount(0);
+
+    // An end dropped off the plate's solid part is refused, by name, and goes back.
+    await page.mouse.move(middle.x, middle.y);
+    await expect(hint).toBeVisible();
+    await page.mouse.move(end.x - 8, end.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x - 4, middle.y, { steps: 4 });
+    await page.mouse.up();
+    await expect(bench(page).getByRole('alert')).toContainText('Raised bridge 1 was not changed.');
+    await expect(popover).toHaveCount(0);
+    expect(problems).toEqual([]);
+  });
+}
 
 test('a bridge is chosen and removed with the Delete key in the 3D view', async ({ page }) => {
   const problems = watchForProblems(page);
