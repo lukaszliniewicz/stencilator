@@ -218,8 +218,10 @@ A saved edit that no longer fits has an `issue` code instead of a
 set by an edit, made narrower for want of room, or widened because it is all that
 holds an island and no edit sets its width. Two
 suggestions in line that meet on a small island share one pillar there, and so
-hold it from both sides. A design from a project saved before format 10 keeps
-the original placement; set `"freeform": {"spread_supports": true}` to spread it.
+hold it from both sides. Either can be resized, or turned up to 60 degrees by moving
+its far end, and they go on sharing the pillar. A design from a project saved before
+format 10 keeps the original placement; set `"freeform": {"spread_supports": true}`
+to spread it.
 The spots in a report (islands, thin webs, narrow openings) are in the same
 frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's box, and the
 `warnings` name its centre.
@@ -264,8 +266,10 @@ once in a request; the numbers of the edited design come back in the report.
 `beam_mm` and `roof`. `restore` drops every saved edit for the plate's paint and
 kind of support. A bridge needs both feet on solid plate and an opening to cross. It
 may cross several, and may join two parts of the same piece to stiffen it. A flat
-bridge holds any island it runs through; a raised one passes over it. Changes are
-made in order, and each placement is checked on the
+bridge holds any island it runs through; a raised one passes over it. Two bridges may
+stand on one pillar where one carries on from the other. Otherwise a bridge that
+touches another placed by hand is refused, and a suggestion that it touches gives way.
+Changes are made in order, and each placement is checked on the
 plate as the earlier changes leave it. If one cannot be made, none is: the
 result says which one (`"ok": false`), with an `issue` code (`landings`, `span`,
 `conflict`, `clearance` or `suggestion`) and the sentence the app shows, and
