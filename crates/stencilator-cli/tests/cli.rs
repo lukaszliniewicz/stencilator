@@ -260,7 +260,7 @@ fn supports_are_spread_unless_the_project_keeps_the_original_placement() {
     let saved =
         |name: &str| -> serde_json::Value { serde_json::from_slice(&fs::read(dir.join(name)).unwrap()).unwrap() };
     assert!(saved("spread.stencilator")["freeform"].get("spread_supports").is_none());
-    assert_eq!(saved("spread.stencilator")["stencilator"], 10);
+    assert_eq!(saved("spread.stencilator")["stencilator"], 13);
     assert_eq!(saved("original.stencilator")["freeform"]["spread_supports"], false);
     assert_ne!(stl("spread"), stl("original"));
     // Reopened, a project keeps its placement until told otherwise.
@@ -268,6 +268,28 @@ fn supports_are_spread_unless_the_project_keeps_the_original_placement() {
     assert_eq!(stl("again"), stl("original"));
     report(&dir, &["freeform", "original.stencilator", "--spread-supports", "--stencils", "opted-in"]);
     assert_eq!(stl("opted-in"), stl("spread"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn raised_connectors_fit_their_room_unless_told_otherwise() {
+    let dir = workspace("room");
+    let saved = |args: &[&str]| -> serde_json::Value {
+        report(&dir, &[args, &["--save", "saved.stencilator"]].concat());
+        let project: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("saved.stencilator")).unwrap()).unwrap();
+        project["freeform"]["raised_connectors"].clone()
+    };
+    let new = saved(&["freeform", "--text", "O", "--raised-connectors"]);
+    assert_eq!((&new["width_mm"], &new["beam_mm"], &new["roof"]), (&1.6.into(), &1.4.into(), &"triangular".into()));
+    assert_eq!(new["fit_to_room"], true);
+    // A project keeps the choice until told otherwise.
+    let fixed = saved(&["freeform", "saved.stencilator", "--fit-to-room=false", "--connector-roof", "flat"]);
+    assert!(fixed.get("fit_to_room").is_none() && fixed.get("roof").is_none());
+    assert_eq!(saved(&["freeform", "saved.stencilator", "--raised-connectors=2"]).get("fit_to_room"), None);
+    assert_eq!(saved(&["freeform", "saved.stencilator", "--fit-to-room"])["fit_to_room"], true);
+    let (ok, _, stderr) = run(&dir, &["freeform", "--text", "O", "--fit-to-room"]);
+    assert!(!ok && stderr.contains("Add --raised-connectors"), "{stderr}");
     fs::remove_dir_all(&dir).unwrap();
 }
 

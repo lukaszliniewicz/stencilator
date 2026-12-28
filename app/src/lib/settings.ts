@@ -52,6 +52,8 @@ export interface Settings {
   normalRoof: boolean;
   chamferFeet: boolean;
   smoothJoins: boolean;
+  /** Size each raised bridge to its surroundings; off keeps an older project's one size. */
+  fitToRoom: boolean;
   /** Spread suggested bridges round each island; off keeps an older project's placement. */
   spreadSupports: boolean;
   /** A fill plate after each plate with flat bridges, open only where its bridges lie. */
@@ -109,14 +111,15 @@ const DEFAULTS: Readonly<Settings> = {
   minOpeningMm: 0.5,
   supportKind: 'none',
   bridgeWidthMm: 1.2,
-  connectorWidthMm: 1.2,
+  connectorWidthMm: 1.6,
   connectorClearanceMm: 5,
-  beamMm: 1,
+  beamMm: 1.4,
   warnSpanMm: 40,
-  connectorRoof: 'flat',
+  connectorRoof: 'triangular',
   normalRoof: true,
   chamferFeet: true,
   smoothJoins: true,
+  fitToRoom: true,
   spreadSupports: true,
   fillPlates: false,
   fillOverlapMm: 1,
@@ -178,6 +181,9 @@ export function sanitise(value: unknown): Settings {
     const v = stored[key];
     return typeof v === 'number' && Number.isFinite(v) ? v : DEFAULTS[key];
   };
+  /** Settings remembered from before bridges fitted their room had these sizes by default. */
+  const raised = (key: 'connectorWidthMm' | 'beamMm', earlier: number): number =>
+    stored.fitToRoom === undefined && stored[key] === earlier ? DEFAULTS[key] : number(key);
   const colour = (key: ColourKey): string => {
     const v = stored[key];
     return isHex(v) ? v : DEFAULTS[key];
@@ -215,17 +221,20 @@ export function sanitise(value: unknown): Settings {
         ? supportKind
         : savedKind,
     bridgeWidthMm: number('bridgeWidthMm'),
-    connectorWidthMm: number('connectorWidthMm'),
+    connectorWidthMm: raised('connectorWidthMm', 1.2),
     connectorClearanceMm: number('connectorClearanceMm'),
-    beamMm: number('beamMm'),
+    beamMm: raised('beamMm', 1),
     warnSpanMm: number('warnSpanMm'),
     connectorRoof:
-      stored.connectorRoof === 'triangular' || stored.connectorRoof === 'teardrop'
+      stored.connectorRoof === 'triangular' ||
+      stored.connectorRoof === 'teardrop' ||
+      (stored.connectorRoof === 'flat' && stored.fitToRoom !== undefined)
         ? stored.connectorRoof
         : DEFAULTS.connectorRoof,
     normalRoof: stored.normalRoof !== false,
     chamferFeet: stored.chamferFeet !== false,
     smoothJoins: stored.smoothJoins !== false,
+    fitToRoom: stored.fitToRoom !== false,
     spreadSupports: stored.spreadSupports !== false,
     fillPlates: stored.fillPlates === true,
     fillOverlapMm: number('fillOverlapMm'),
@@ -528,6 +537,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
     ...(s.normalRoof ? { normal_roof: true } : {}),
     ...(s.chamferFeet ? { chamfer_feet: true } : {}),
     ...(s.smoothJoins ? { smooth_joins: true } : {}),
+    ...(s.fitToRoom ? { fit_to_room: true } : {}),
     ...(s.connectorRoof !== 'flat' ? { roof: s.connectorRoof } : {})
   };
   const customFlat = Number.isFinite(s.bridgeWidthMm) && s.bridgeWidthMm !== DEFAULTS.bridgeWidthMm;
@@ -540,7 +550,8 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       s.connectorRoof !== DEFAULTS.connectorRoof ||
       !s.normalRoof ||
       !s.chamferFeet ||
-      !s.smoothJoins);
+      !s.smoothJoins ||
+      !s.fitToRoom);
   const frameClearance = s.registrationClearanceMm;
   const frameOn = frameClearance !== null;
   const frameHeight = s.registrationExtraHeightMm;
@@ -651,10 +662,11 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     connectorClearanceMm: raised?.clearance_mm ?? DEFAULTS.connectorClearanceMm,
     beamMm: raised?.beam_mm ?? DEFAULTS.beamMm,
     warnSpanMm: raised?.warn_mm ?? DEFAULTS.warnSpanMm,
-    connectorRoof: raised?.roof ?? DEFAULTS.connectorRoof,
+    connectorRoof: raised ? (raised.roof ?? 'flat') : DEFAULTS.connectorRoof,
     normalRoof: raised ? raised.normal_roof === true : DEFAULTS.normalRoof,
     chamferFeet: raised ? raised.chamfer_feet === true : DEFAULTS.chamferFeet,
     smoothJoins: raised ? raised.smooth_joins === true : DEFAULTS.smoothJoins,
+    fitToRoom: raised ? raised.fit_to_room === true : DEFAULTS.fitToRoom,
     spreadSupports: f.spread_supports ?? DEFAULTS.spreadSupports,
     fillPlates: f.fill_overlap_mm !== undefined,
     fillOverlapMm: f.fill_overlap_mm ?? DEFAULTS.fillOverlapMm,

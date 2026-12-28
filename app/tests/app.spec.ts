@@ -1079,7 +1079,7 @@ test('raised support edits validate both ends, persist and undo', async ({ page 
 
   const design = await downloadProject(page);
   const buffer = await readFile(await design.path());
-  expect(buffer.toString('utf8')).toContain('"stencilator": 10');
+  expect(buffer.toString('utf8')).toContain('"stencilator": 13');
   expect(buffer.toString('utf8')).toContain('"support_edits": [');
   await page.getByLabel('Stencilator project file', { exact: true }).setInputFiles({
     name: 'Restored raised endpoints.stencilator',
@@ -1159,20 +1159,22 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await first.click();
   await popover.getByLabel('Width (mm)').fill('0.9');
   await expect(first.locator('path.guide')).toBeVisible();
-  await popover.getByLabel('Roof profile').selectOption('triangular');
+  await popover.getByLabel('Roof profile').selectOption('flat');
   await popover.getByRole('button', { name: 'Apply to this bridge', exact: true }).click();
   await expect(popover).toHaveCount(0);
   await expect(feet).not.toHaveAttribute('d', before ?? '');
 
   await expect(second).toBeEnabled();
   await second.press('Enter');
-  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.2');
-  await expect(popover.getByLabel('Roof profile')).toHaveValue('flat');
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.6');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('triangular');
   await page.keyboard.press('Escape');
   const file = await downloadProject(page);
   const buffer = await readFile(await file.path());
-  expect(buffer.toString()).toContain('"stencilator": 10');
+  expect(buffer.toString()).toContain('"stencilator": 13');
+  expect(buffer.toString()).toContain('"fit_to_room": true');
   expect(buffer.toString()).toContain('"roof": "triangular"');
+  expect(buffer.toString()).toContain('"roof": "flat"');
   expect(buffer.toString()).toContain('"normal_roof": true');
   expect(buffer.toString()).toContain('"chamfer_feet": true');
   expect(buffer.toString()).toContain('"smooth_joins": true');
@@ -1181,7 +1183,7 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await expect(first).toBeEnabled();
   await first.press('Enter');
   await expect(popover.getByLabel('Width (mm)')).toHaveValue('0.9');
-  await expect(popover.getByLabel('Roof profile')).toHaveValue('triangular');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('flat');
   await popover.getByLabel('Roof profile').selectOption('teardrop');
   await popover.getByRole('button', { name: 'Apply to all raised bridges', exact: true }).click();
   await expect(popover).toHaveCount(0);
@@ -1194,7 +1196,7 @@ test('the canvas shows the bridge feet and applies dimensions to one or all brid
   await page.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
   await expect(first).toBeEnabled();
   await first.press('Enter');
-  await expect(popover.getByLabel('Roof profile')).toHaveValue('triangular');
+  await expect(popover.getByLabel('Roof profile')).toHaveValue('flat');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)', exact: true }).click();
 
@@ -1381,6 +1383,28 @@ test('placing a bridge hands focus back when it ends', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test('raised bridges fit their room until told to keep one size', async ({ page }) => {
+  await page.goto('/');
+  await showRaisedPlate(page);
+  const supports = settings(page).getByRole('region', { name: 'Bridges', exact: true });
+  await supports.getByText('Raised bridge defaults', { exact: true }).click();
+  await expect(supports.getByLabel('Width, up to (mm)')).toHaveValue('1.6');
+  const feet = bench(page)
+    .getByRole('button', { name: '1 · Raised bridge', exact: true })
+    .locator('path.feet');
+  const fitted = (await feet.getAttribute('d')) ?? '';
+  const fit = supports.getByLabel('Fit each bridge to its room');
+  await expect(fit).toBeChecked();
+  await fit.uncheck();
+  await expect(supports.getByLabel('Width (mm)', { exact: true })).toHaveValue('1.6');
+  await expect(supports.getByText(/^Every bridge has the same width/)).toBeVisible();
+  await expect(feet).not.toHaveAttribute('d', fitted);
+  const file = await downloadProject(page);
+  expect((await readFile(await file.path())).toString()).not.toContain('fit_to_room');
+  await fit.check();
+  await expect(feet).toHaveAttribute('d', fitted);
+});
+
 test('a resize that fails after its editor is closed is reported on the plate', async ({
   page
 }) => {
@@ -1400,11 +1424,11 @@ test('a resize that fails after its editor is closed is reported on the plate', 
   await expect(bench(page).getByRole('status')).toHaveText('Checking landings…');
   await check.release();
   await expect(alert).toHaveText(
-    'Raised bridge 1 was not changed. The bridge must reach across an opening, with room for a whole foot on each side.'
+    'Raised bridge 1 was not changed. Each end needs room for its full landing on solid material.'
   );
   // The bridge kept its dimensions, and opening it again starts afresh.
   await first.click();
-  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.2');
+  await expect(popover.getByLabel('Width (mm)')).toHaveValue('1.6');
   await expect(alert).toHaveCount(0);
 });
 
@@ -1825,7 +1849,7 @@ test('3D move mode keeps the customised bridge’s landing width', async ({ page
   await model.press('+');
   await model.press('+');
   await first.click();
-  await expect(editor.getByLabel('Width (mm)')).toHaveValue('1.2');
+  await expect(editor.getByLabel('Width (mm)')).toHaveValue('1.6');
   await expect.poll(handles).toBeGreaterThan(20);
   const defaultCount = await handles();
   await editor.getByLabel('Width (mm)').fill('0.9');

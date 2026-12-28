@@ -439,9 +439,9 @@ mod tests {
         let mut edited = drawing(A, Some(0));
         edited.raised = Some(RaisedSettings { width_mm: 2.0, clearance_mm: 6.0, ..RaisedSettings::default() });
         let stored = run(&stored, &[BridgeChange::Resize(&edited, narrow)]);
-        let own = RaisedOverrides { width_mm: Some(1.2), ..clearance };
+        let own = RaisedOverrides { width_mm: Some(1.6), ..clearance };
         assert_eq!(stored, vec![SupportEdit { raised: Some(own), ..edit(Some(A), Some(A)) }]);
-        edited.raised = Some(RaisedSettings { width_mm: 1.2, clearance_mm: 6.0, ..RaisedSettings::default() });
+        edited.raised = Some(RaisedSettings { width_mm: 1.6, clearance_mm: 6.0, ..RaisedSettings::default() });
         let mut lower = narrow;
         lower.clearance_mm = 5.5;
         let stored = run(&stored, &[BridgeChange::Resize(&edited, lower)]);

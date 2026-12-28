@@ -42,16 +42,17 @@ describe('settings', () => {
       minOpeningMm: 0.5,
       supportKind: 'none',
       bridgeWidthMm: 1.2,
-      connectorWidthMm: 1.2,
+      connectorWidthMm: 1.6,
       connectorClearanceMm: 5,
-      connectorRoof: 'flat',
+      connectorRoof: 'triangular',
       normalRoof: true,
       chamferFeet: true,
       smoothJoins: true,
+      fitToRoom: true,
       spreadSupports: true,
       fillPlates: false,
       fillOverlapMm: 1,
-      beamMm: 1,
+      beamMm: 1.4,
       warnSpanMm: 40,
       supportEdits: [],
       registrationClearanceMm: null,
@@ -279,8 +280,10 @@ describe('settings', () => {
     expect(project.freeform.raised_connectors).toMatchObject({
       normal_roof: true,
       chamfer_feet: true,
-      smooth_joins: true
+      smooth_joins: true,
+      fit_to_room: true
     });
+    delete project.freeform.raised_connectors?.fit_to_room;
     delete project.freeform.raised_connectors?.normal_roof;
     delete project.freeform.raised_connectors?.chamfer_feet;
     delete project.freeform.raised_connectors?.smooth_joins;
@@ -289,9 +292,37 @@ describe('settings', () => {
       connectorRoof: 'teardrop',
       normalRoof: false,
       chamferFeet: false,
-      smoothJoins: false
+      smoothJoins: false,
+      fitToRoom: false
     });
     expect(toProjectSettings(restored)).toEqual(project);
+  });
+
+  it('reads a flat beam from a project and keeps it apart from the triangular default', () => {
+    const flat = { ...defaults, supportKind: 'raised' as const, connectorRoof: 'flat' as const };
+    const project = toProjectSettings(flat);
+    expect(project.freeform.raised_connectors).not.toHaveProperty('roof');
+    expect(fromProjectSettings(project).connectorRoof).toBe('flat');
+    // Turned off, a flat beam is remembered as a choice.
+    const off = toProjectSettings({ ...flat, supportKind: 'none' });
+    expect(fromProjectSettings(off).connectorRoof).toBe('flat');
+  });
+
+  it('gives remembered settings the new bridge sizes unless they were chosen', () => {
+    const { fitToRoom, ...rest } = defaults;
+    expect(fitToRoom).toBe(true);
+    const earlier = { ...rest, connectorWidthMm: 1.2, beamMm: 1, connectorRoof: 'flat' };
+    expect(sanitise(earlier)).toEqual(defaults);
+    const chosen = { ...rest, connectorWidthMm: 2, beamMm: 0.8, connectorRoof: 'teardrop' };
+    expect(sanitise(chosen)).toMatchObject({
+      connectorWidthMm: 2,
+      beamMm: 0.8,
+      connectorRoof: 'teardrop',
+      fitToRoom: true
+    });
+    // Chosen since, the old values stay.
+    const since = { ...earlier, fitToRoom: false };
+    expect(sanitise(since)).toMatchObject(since);
   });
 
   it('preserves format-6 joins even when raised bridges are temporarily turned off', () => {

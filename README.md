@@ -52,15 +52,18 @@ stencil once you lift it off the print bed. Under **Bridges**, try
 or click it for its editor. The suggestions hold each island
 from two sides where they can: a second bridge from another side, one to a
 neighbouring island, or, on an island too small for two feet, one beam on a
-single pillar reaching across to both sides. Raised feet stand up to 1 mm back
-from the opening, nearer where the landing is short, so spray reaches the edge
-under the beam. A raised bridge that is all that holds an island is made wider
-where it fits, unless you set its width. Raised bridges can have a flat, triangular
-or teardrop roof. You can place a bridge anywhere that both its feet rest on solid
-plate and it crosses an opening: over several openings at once, or between two parts
-of the same piece, to stiffen a long tongue or a corner where two openings meet.
-Chamfered feet spread the join where there is room on the
-plate. For lettering, you can also try the built-in **Allerta Stencil** font,
+single pillar reaching across to both sides.
+
+Each raised bridge fits the room it has: 1.6 mm wide where it can be, and down to
+1.2 mm between tight openings. Its feet stand up to 1.5 mm back from the opening, so
+spray reaches the edge under the beam, and spread out where they meet the plate to
+hold better. A bridge that is all that holds an island is made wider still where it
+fits, unless you set its width. Raised bridges have a triangular roof, which prints
+without a flat span over the opening; a teardrop or a lower flat beam is there too.
+
+You can place a bridge anywhere that both its feet rest on solid plate and it crosses
+an opening: over several openings at once, or between two parts of the same piece, to
+stiffen a long tongue or a corner where two openings meet. For lettering, you can also try the built-in **Allerta Stencil** font,
 which has bridges drawn into the letters.
 
 ### Line up the colours

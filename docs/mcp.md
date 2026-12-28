@@ -180,7 +180,8 @@ keep their saved values or the default for new artwork. Arrays such as `skipped`
 and `paint_order` replace the whole list if supplied. Use `null` to clear an
 optional value such as `bridge_width_mm` or `registration_clearance_mm`. To
 switch from flat to raised supports, clear the flat width and set
-`"raised_connectors": {}` for the trial dimensions. To keep a custom flat width
+`"raised_connectors": {}` for the trial dimensions: triangular roofs, up to 1.6 mm wide
+where there is room. To keep a custom flat width
 for later when doing this, set `inactive_bridge_width_mm` to that width.
 
 `design.settings` is an open object in the tool list, to keep the list short;
@@ -194,7 +195,8 @@ Free-form plates with flat bridges or raised connectors list their bridges in
 the check report as `bridges`, in the order the web app numbers them:
 
 ```json
-{"id": 3, "ends_mm": [[7.8, 26.25], [19.3, 26.25]], "source": "suggested", "span_mm": 9.1}
+{"id": 3, "ends_mm": [[6.9, 26.25], [20.2, 26.25]], "source": "suggested", "span_mm": 0.0,
+ "gap_mm": 10.1, "foot_flares_mm": [0.8, 0.8]}
 ```
 
 Plates are numbered from 1 by their paint, as "Plate N" in the web app, and so
@@ -211,8 +213,8 @@ bridges, `gap_mm` measures between the pillars and `foot_flares_mm` lists the
 extra landing at each end, in the same order as `ends_mm`; 0 means plain.
 A saved edit that no longer fits has an `issue` code instead of a
 `span_mm`. A bridge with its own dimensions has `raised` with the ones it uses:
-set by an edit, or widened because it is all that holds an island and no edit
-sets its width. Two
+set by an edit, made narrower for want of room, or widened because it is all that
+holds an island and no edit sets its width. Two
 suggestions in line that meet on a small island share one pillar there, and so
 hold it from both sides. A design from a project saved before format 10 keeps
 the original placement; set `"freeform": {"spread_supports": true}` to spread it.

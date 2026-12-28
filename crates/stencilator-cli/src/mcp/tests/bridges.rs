@@ -102,7 +102,7 @@ fn saved_edits(folder: &Path, name: &str) -> Value {
     project["freeform"].get("support_edits").cloned().unwrap_or_else(|| json!([]))
 }
 
-const ORIGINAL: [[f64; 2]; 2] = [[7.8, 26.25], [19.3, 26.25]];
+const ORIGINAL: [[f64; 2]; 2] = [[6.9, 26.25], [20.2, 26.25]];
 
 async fn within<T>(work: impl Future<Output = T>) -> T {
     tokio::time::timeout(WAIT * 3, work).await.unwrap()
@@ -195,12 +195,12 @@ async fn bridges_are_numbered_with_their_ends_and_where_they_came_from() {
         assert_eq!(
             *bridges(&report),
             vec![
-                json!({"id": 1, "ends_mm": [[25.0, 34.6], [25.0, 44.6]], "source": "suggested", "span_mm": 7.6,
-                    "gap_mm": 7.6, "foot_flares_mm": [0.4, 0.4]}),
-                json!({"id": 2, "ends_mm": [[25.0, 7.8], [25.0, 17.9]], "source": "suggested", "span_mm": 7.7,
-                    "gap_mm": 7.7, "foot_flares_mm": [0.4, 0.4]}),
-                json!({"id": 3, "ends_mm": ORIGINAL, "source": "suggested", "span_mm": 9.1,
-                    "gap_mm": 9.1, "foot_flares_mm": [0.4, 0.4]}),
+                json!({"id": 1, "ends_mm": [[25.0, 33.7], [25.0, 45.5]], "source": "suggested", "span_mm": 0.0,
+                    "gap_mm": 8.6, "foot_flares_mm": [0.8, 0.8]}),
+                json!({"id": 2, "ends_mm": [[25.0, 6.9], [25.0, 18.8]], "source": "suggested", "span_mm": 0.0,
+                    "gap_mm": 8.7, "foot_flares_mm": [0.8, 0.8]}),
+                json!({"id": 3, "ends_mm": ORIGINAL, "source": "suggested", "span_mm": 0.0,
+                    "gap_mm": 10.1, "foot_flares_mm": [0.8, 0.8]}),
             ]
         );
         // Without supports there is no list; with flat bridges there is one too.
@@ -234,7 +234,7 @@ async fn removing_moving_adding_and_restoring_survive_saving_and_opening_again()
         assert_eq!(bridges(&result["report"]).len(), 2);
         assert_eq!(
             saved_edits(temp.path(), "removed.stencilator"),
-            json!([{"paint": "#000000", "kind": "raised", "original": [[7800, 26250], [19300, 26250]]}])
+            json!([{"paint": "#000000", "kind": "raised", "original": [[6900, 26250], [20200, 26250]]}])
         );
         let again = client.call("check_stencil", json!({"design": project("removed.stencilator")})).await;
         let again = &again["structuredContent"];
@@ -247,7 +247,7 @@ async fn removing_moving_adding_and_restoring_survive_saving_and_opening_again()
         assert_eq!(
             saved_edits(temp.path(), "moved.stencilator"),
             json!([{"paint": "#000000", "kind": "raised",
-                    "original": [[7800, 26250], [19300, 26250]], "ends": [[8500, 26250], [18600, 26250]]}])
+                    "original": [[6900, 26250], [20200, 26250]], "ends": [[8500, 26250], [18600, 26250]]}])
         );
         let again = client.call("check_stencil", json!({"design": project("moved.stencilator")})).await;
         let moved_bridge = &bridges(&again["structuredContent"])[0];
@@ -273,18 +273,18 @@ async fn removing_moving_adding_and_restoring_survive_saving_and_opening_again()
         assert_eq!(saved_edits(temp.path(), "forgotten.stencilator"), json!([]));
 
         // A connector's own dimensions are stored against the project's.
-        let beam = json!([{"resize": 2, "beam_mm": 1.5, "roof": "triangular"}]);
+        let beam = json!([{"resize": 2, "beam_mm": 1.5, "roof": "teardrop"}]);
         client.call("edit_bridges", edit(&letter(), beam, "resized.stencilator")).await;
         assert_eq!(
             saved_edits(temp.path(), "resized.stencilator"),
-            json!([{"paint": "#000000", "kind": "raised", "original": [[25000, 7800], [25000, 17900]],
-                    "ends": [[25000, 7800], [25000, 17900]], "raised": {"beam_mm": 1.5, "roof": "triangular"}}])
+            json!([{"paint": "#000000", "kind": "raised", "original": [[25000, 6900], [25000, 18800]],
+                    "ends": [[25000, 6900], [25000, 18800]], "raised": {"beam_mm": 1.5, "roof": "teardrop"}}])
         );
         let again = client.call("check_stencil", json!({"design": project("resized.stencilator")})).await;
         let resized = &bridges(&again["structuredContent"])[0];
         assert_eq!(
             resized["raised"],
-            json!({"width_mm": 1.2, "clearance_mm": 5.0, "beam_mm": 1.5, "roof": "triangular"})
+            json!({"width_mm": 1.6, "clearance_mm": 5.0, "beam_mm": 1.5, "roof": "teardrop"})
         );
         assert_eq!(bridges(&again["structuredContent"]).len(), 3);
 
