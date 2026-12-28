@@ -8,53 +8,56 @@
 use std::collections::BTreeSet;
 
 use super::Plate;
+use super::supports::{near, overlap};
 use crate::Error;
-use crate::geometry::{Corners, Point, Shape, Shapes, bounds, intersection, offset};
+use crate::geometry::{Corners, Point, Shape, Shapes, bounds, offset};
 
 /// The pieces of `plate` that would come loose if every part narrower than `limit` broke,
 /// given its solid shrunk by half of that. Islands that are loose anyway are left out.
 pub(super) fn weakly_held(plate: &Plate, shrunk: &Shapes, limit: i32) -> Result<Shapes, Error> {
     let solid = &plate.solid;
     let raised = plate.supports.raised().is_some();
+    let loose = |piece: usize| piece > 0 && (!raised || plate.supports.loose.contains(&piece));
     let mut cores: Vec<Vec<usize>> = vec![Vec::new(); solid.len()];
     for (i, core) in shrunk.iter().enumerate() {
         cores[home(solid, core)].push(i);
     }
-    let loose = |piece: usize| piece > 0 && (!raised || plate.supports.loose.contains(&piece));
-    if (0..solid.len()).all(|piece| cores[piece].len() < 2 || loose(piece)) {
+    // The part of the rim that runs all the way round holds the rest.
+    let rim = cores.first().and_then(|cores| cores.iter().copied().max_by_key(|&i| extent(&shrunk[i])));
+    let Some(rim) = rim.filter(|_| cores[0].len() > 1 || (1..solid.len()).any(|piece| !loose(piece))) else {
         return Ok(Shapes::new());
-    }
+    };
 
-    // What supports join, from the piece of the rim that runs all the way round.
     let mut links = vec![Vec::new(); shrunk.len()];
     if raised {
         for feet in plate.supports.feet() {
-            let stood_on = feet.map(|(piece, foot)| {
-                let on = cores[piece].iter().copied();
-                on.clone().find(|&i| contains(&shrunk[i], foot)).or_else(|| largest(shrunk, on))
-            });
-            if let [Some(a), Some(b)] = stood_on {
-                links[a].push(b);
-                links[b].push(a);
+            let mut joined = Vec::new();
+            for (piece, foot) in feet {
+                // A foot holds on to what is left of the plate under it, if anything is.
+                let reach = offset(&vec![foot], limit / 2, Corners::Round)?;
+                let under = |&i: &usize| overlap(&reach, &near(std::slice::from_ref(&shrunk[i]), &reach));
+                joined.extend(cores[piece].iter().copied().filter(under));
+            }
+            for pair in joined.windows(2) {
+                links[pair[0]].push(pair[1]);
+                links[pair[1]].push(pair[0]);
             }
         }
     }
-    let mut queue: Vec<usize> = largest(shrunk, cores[0].iter().copied()).into_iter().collect();
-    let mut held: BTreeSet<usize> = queue.iter().copied().collect();
+    let mut queue = vec![rim];
+    let mut held = BTreeSet::from([rim]);
     while let Some(core) = queue.pop() {
         queue.extend(links[core].iter().copied().filter(|&next| held.insert(next)));
     }
 
     let mut pieces = Shapes::new();
-    for piece in (0..solid.len()).filter(|&piece| cores[piece].len() > 1 && !loose(piece)) {
-        for &i in cores[piece].iter().filter(|i| !held.contains(i)) {
-            let core = vec![shrunk[i].clone()];
-            // A wide spot in a thin line is part of the line.
-            if !offset(&core, -limit / 2, Corners::Sharp)?.is_empty() {
-                let whole = offset(&core, limit / 2, Corners::Sharp)?;
-                let whole = intersection(&whole, &vec![solid[piece].clone()]);
-                pieces.extend(largest(&whole, 0..whole.len()).map(|i| whole[i].clone()));
-            }
+    for &i in (0..solid.len()).filter(|&piece| !loose(piece)).flat_map(|piece| &cores[piece]) {
+        let core = vec![shrunk[i].clone()];
+        // A wide spot in a thin line is part of the line.
+        if !held.contains(&i) && !offset(&core, -limit / 2, Corners::Sharp)?.is_empty() {
+            // Round corners keep it inside the plate, where sharp ones would run on past a
+            // neck. Cutting them off again takes minutes on a plate with thousands of pieces.
+            pieces.extend(offset(&core, limit / 2, Corners::Round)?);
         }
     }
     Ok(pieces)
@@ -67,11 +70,8 @@ fn home(solid: &Shapes, part: &Shape) -> usize {
     (1..solid.len()).find(|&i| contains(&solid[i], point)).unwrap_or(0)
 }
 
-fn largest(shapes: &Shapes, among: impl Iterator<Item = usize>) -> Option<usize> {
-    let extent = |i: usize| {
-        bounds(std::slice::from_ref(&shapes[i])).map_or(0, |(lo, hi)| i64::from(hi.x - lo.x) * i64::from(hi.y - lo.y))
-    };
-    among.max_by_key(|&i| (extent(i), std::cmp::Reverse(i)))
+fn extent(shape: &Shape) -> i64 {
+    bounds(std::slice::from_ref(shape)).map_or(0, |(lo, hi)| i64::from(hi.x - lo.x) * i64::from(hi.y - lo.y))
 }
 
 /// Whether a point lies in a shape, by how often a line from it crosses the outline.
@@ -143,14 +143,7 @@ mod tests {
     #[test]
     fn a_bridge_to_firm_plate_holds_such_a_piece() {
         let art = square_on_necks(2);
-        let ends = [[19_000, 27_000], [28_000, 27_000]];
-        let edit = SupportEdit {
-            paint: Colour(INK),
-            kind: SupportKind::Raised,
-            original: None,
-            ends: Some(ends),
-            raised: None,
-        };
+        let edit = bridge([[19_000, 27_000], [28_000, 27_000]]);
         let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..settings() };
         assert_eq!(report(&art, &raised).weakly_held.len(), 1);
         let bridged = PlateSettings { support_edits: vec![edit], ..raised };
@@ -160,6 +153,58 @@ mod tests {
         let bridged = PlateSettings { bridge_width_mm: Some(1.2), support_edits: vec![flat], ..settings() };
         let after = report(&art, &bridged);
         assert_eq!((after.unplaced_supports, after.weakly_held.len()), (0, 0), "{after:?}");
+    }
+
+    /// `settings` without the suggested supports that `drop` picks.
+    fn without(art: &LabelMap, settings: &PlateSettings, drop: impl Fn(&SupportDrawing) -> bool) -> PlateSettings {
+        let suggested = build_plates(art, settings, &[PAPER]).unwrap()[0].support_drawings();
+        let removed = suggested.iter().filter(|support| drop(support)).map(|support| SupportEdit {
+            paint: Colour(INK),
+            kind: SupportKind::Raised,
+            original: Some(support.ends),
+            ends: None,
+            raised: None,
+        });
+        PlateSettings { support_edits: removed.collect(), ..settings.clone() }
+    }
+
+    fn bridge(ends: [[i32; 2]; 2]) -> SupportEdit {
+        SupportEdit { paint: Colour(INK), kind: SupportKind::Raised, original: None, ends: Some(ends), raised: None }
+    }
+
+    #[test]
+    fn an_island_goes_with_the_piece_that_holds_it() {
+        // A 4 mm island in a hole of the hanging square: bridges join it to that square alone.
+        let square = square_on_necks(2);
+        let art = art(|x, y| {
+            let within = |lo: u32, hi: u32| (lo..hi).contains(&x) && (lo..hi).contains(&y);
+            square.labels[(y * 400 + x) as usize] == 1 && (!within(150, 250) || within(180, 220))
+        });
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..settings() };
+        let hanging = report(&art, &raised);
+        assert_eq!((hanging.islands.len(), hanging.weakly_held.len()), (0, 2), "{hanging:?}");
+        let bridged = PlateSettings { support_edits: vec![bridge([[19_000, 24_000], [24_000, 24_000]])], ..raised };
+        let held = report(&art, &bridged);
+        assert_eq!((held.unplaced_supports, held.islands.len(), held.weakly_held.len()), (0, 0, 0), "{held:?}");
+    }
+
+    #[test]
+    fn a_foot_on_a_neck_breaks_off_with_it() {
+        // A 5 mm island beside a neck 1.5 mm wide, bridged to the middle of that neck only.
+        let art = art(|x, y| {
+            let within = |lo: u32, hi: u32| (lo..hi).contains(&x) && (lo..hi).contains(&y);
+            let neck = (193..208).contains(&y) && x < 200;
+            let island = (70..120).contains(&x) && (120..170).contains(&y);
+            within(150, 250) || !within(50, 350) || neck || island
+        });
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..settings() };
+        let mut bridged = without(&art, &raised, |_| true);
+        bridged.support_edits.push(bridge([[19_500, 29_300], [19_500, 35_500]]));
+        for (min_web_mm, found) in [(0.6, 0), (2.0, 2)] {
+            let report = report(&art, &PlateSettings { min_web_mm, ..bridged.clone() });
+            assert_eq!((report.unplaced_supports, report.islands.len()), (0, 0), "{report:?}");
+            assert_eq!(report.weakly_held.len(), found, "webs of {min_web_mm} mm: {report:?}");
+        }
     }
 
     #[test]
@@ -189,19 +234,10 @@ mod tests {
         let loose = report(&dumbbell, &settings());
         assert_eq!((loose.islands.len(), loose.weakly_held.len()), (1, 0), "{loose:?}");
         let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..settings() };
-        let suggested = build_plates(&dumbbell, &raised, &[PAPER]).unwrap()[0].support_drawings();
-        let on_the_right = |support: &SupportDrawing| {
+        let one_side = without(&dumbbell, &raised, |support| {
             support.ends.iter().any(|end| (29_800..36_200).contains(&end[0]) && (26_800..33_200).contains(&end[1]))
-        };
-        let removed = suggested.iter().filter(|support| on_the_right(support)).map(|support| SupportEdit {
-            paint: Colour(INK),
-            kind: SupportKind::Raised,
-            original: Some(support.ends),
-            ends: None,
-            raised: None,
         });
-        let one_side = PlateSettings { support_edits: removed.collect(), ..raised.clone() };
         let after = report(&dumbbell, &one_side);
-        assert_eq!((after.islands.len(), after.weakly_held.len()), (0, 1), "{suggested:?} {after:?}");
+        assert_eq!((after.islands.len(), after.weakly_held.len()), (0, 1), "{after:?}");
     }
 }
