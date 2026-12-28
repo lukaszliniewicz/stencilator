@@ -19,11 +19,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use stencilator_core::VERSION;
-use stencilator_core::chart::TileChart;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::plate::{plate_files, plates_3mf};
 use stencilator_core::project::{Mode, Project};
-use stencilator_core::stencil::stencil_files;
 use stencilator_core::zip::zip;
 use tokio::sync::Mutex;
 
@@ -205,7 +203,8 @@ impl ServerHandler for Server {
                  only where the bridges cover the opening; spray it straight after its plate. All tool \
                  paths are relative to the workspace chosen at launch; no tool overwrites a file. Tile mode \
                  takes pictures and pixel-art SVGs (filled squares on one grid); free-form also takes any SVG \
-                 and text. describe_settings lists every setting.",
+                 and text. tiles.margin puts a numbered margin round each tile stencil, with a keyed frame if \
+                 asked. describe_settings lists every setting.",
             )
     }
 }
@@ -270,7 +269,7 @@ fn build(
     let project = design.project(workspace)?;
     active(context)?;
     let built = match project.mode {
-        Mode::Tiles => Built::Tiles(tiles::build(&project)?),
+        Mode::Tiles => Built::Tiles(Box::new(tiles::build(&project)?)),
         Mode::Freeform => Built::Freeform(Box::new(freeform::build(&project)?)),
     };
     Ok((project, built))
@@ -318,7 +317,7 @@ impl ExportFormat {
 }
 
 enum Built {
-    Tiles(TileChart),
+    Tiles(Box<tiles::Built>),
     Freeform(Box<freeform::Built>),
 }
 
@@ -326,7 +325,7 @@ impl Built {
     /// The full report, as the `.json` export and the command line have it.
     fn report(&self, project: &Project, written: &[&Path]) -> Value {
         match self {
-            Self::Tiles(chart) => tiles::Summary::new(chart, project, &project.stencil_skip(), written).json(),
+            Self::Tiles(built) => tiles::Summary::new(built, project, written).json(),
             Self::Freeform(built) => {
                 let report = built.report(project, written);
                 report.json(&report.warnings())
@@ -364,12 +363,10 @@ impl Built {
                 bytes.push(b'\n');
                 return Ok(bytes);
             }
-            (Self::Tiles(chart), ExportFormat::Chart(format)) => {
-                encode_chart(chart, format, project.tiles.grid_colour.0, true)
+            (Self::Tiles(built), ExportFormat::Chart(format)) => {
+                encode_chart(&built.chart, format, project.tiles.grid_colour.0, true)
             }
-            (Self::Tiles(chart), ExportFormat::StlZip) => {
-                stencil_files(chart, thickness, &project.stencil_skip()).and_then(|files| zip(&files))
-            }
+            (Self::Tiles(built), ExportFormat::StlZip) => built.stencils(thickness).and_then(|files| zip(&files)),
             (Self::Freeform(built), ExportFormat::ThreeMf | ExportFormat::StlZip) if built.plates.is_empty() => {
                 return Err("Every paint is skipped, so there are no plates to make.".to_owned());
             }

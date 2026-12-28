@@ -1650,6 +1650,64 @@ for (const angle of ['Top', '3D']) {
   });
 }
 
+test('3D offers the bridge under a resting pointer once the plate is rebuilt', async ({ page }) => {
+  const mesh = await controlWorkerRequest(page, 'plateFile');
+  const preview = await observePrintCanvas(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await showView(page, '3D');
+  await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
+  const popover = bridgeDialog(page);
+  const hint = page.getByText('Drag an end to move it, or click to edit', { exact: true });
+  await settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ })
+    .click();
+  await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(0);
+  const middle = await preview.handles();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Drag an end, and leave the pointer on the bridge while its new mesh is made.
+  await page.mouse.move(middle.x, middle.y);
+  await expect(hint).toBeVisible();
+  await page.mouse.move(middle.left.x + 2, middle.left.y);
+  await mesh.hold();
+  await page.mouse.down();
+  await page.mouse.move(middle.left.x - 6, middle.left.y, { steps: 4 });
+  await page.mouse.up();
+  await mesh.held();
+  await page.mouse.move(middle.x, middle.y);
+  await expect(hint).toHaveCount(0);
+  await mesh.release();
+  await expect(hint).toBeVisible();
+
+  // With its button held down, the pointer is busy and gets no offer.
+  const model = bench(page).getByRole('application', { name: 'Print bed' });
+  await mesh.hold();
+  await page.keyboard.press('Control+z');
+  await mesh.held();
+  await expect(hint).toHaveCount(0);
+  await page.mouse.down();
+  await mesh.release();
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)))
+  );
+  await expect(hint).toHaveCount(0);
+  await page.mouse.up();
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Once it has left the view, there is nothing to offer.
+  await mesh.hold();
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
+  await mesh.held();
+  await mesh.release();
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  await expect(hint).toHaveCount(0);
+});
+
 test('a bridge is chosen and removed with the Delete key in the 3D view', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
@@ -4047,6 +4105,91 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   await expect(
     settings(page).getByRole('button', { name: 'Tile sizing', exact: true })
   ).toBeFocused();
+});
+
+test('tile stencils get a margin with a number, a keyed frame and film grooves', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  await showBedTop(page);
+  const panel = settings(page);
+  const parts = bench(page).getByRole('combobox').first().locator('option');
+  const plain = await parts.count();
+
+  // From the bed, a frame brings the margin it needs.
+  await bench(page).getByRole('button', { name: 'Add to print' }).click();
+  await bench(page).getByRole('button', { name: 'Add keyed frame' }).click();
+  await openSection(panel, 'Stencils');
+  const margin = panel.getByRole('checkbox', { name: 'Solid margin round the grid' });
+  await expect(margin).toBeChecked();
+  await expect(panel.getByRole('checkbox', { name: 'Use a keyed frame' })).toBeChecked();
+  await expect(parts).toHaveCount(plain + 1);
+  await panel.getByRole('button', { name: 'Clipped on top', exact: true }).click();
+  await expect(panel.getByLabel('Rim width (mm)', { exact: true })).toHaveValue('10.2');
+  await expect(parts).toHaveCount(plain + 2);
+  await expect(panel.getByText(/^Each stencil: 2\d\d/)).toBeVisible();
+  // The tiles made room, so everything still fits the bed.
+  await expect(
+    bench(page)
+      .getByRole('region', { name: 'Print-bed fit' })
+      .getByText('Fits as drawn', { exact: true })
+  ).toBeVisible();
+
+  await saved(page);
+  await exportButton(page).click();
+  await expect(page.getByRole('button', { name: 'Save frame STL' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save clip STL' })).toBeVisible();
+  await expect(page.getByText('The zip has the frame and film clip too.')).toBeVisible();
+  const zip = page.getByRole('button', { name: 'Save all stencils' });
+  expect(await zipEntries(page, () => zip.click())).toBe(plain + 2);
+
+  // It is all kept with the project, and goes again with the margin.
+  await page.reload();
+  await openSection(panel, 'Stencils');
+  await expect(margin).toBeChecked();
+  await margin.uncheck();
+  await expect(panel.getByRole('checkbox', { name: 'Use a keyed frame' })).toHaveCount(0);
+  await exportButton(page).click();
+  await expect(page.getByRole('button', { name: 'Save all stencils' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Save frame STL' })).toHaveCount(0);
+  expect(await zipEntries(page, () => zip.click())).toBe(plain);
+});
+
+test('a tile frame shows on the thickest plate, and the next picture keeps its clip fit', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  const panel = settings(page);
+  const margin = panel.getByRole('checkbox', { name: 'Solid margin round the grid' });
+  const clearance = panel.getByLabel('Clip clearance per side (mm)');
+  const addClip = async () => {
+    await openSection(panel, 'Stencils');
+    await margin.check();
+    await panel.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
+    await panel.getByRole('button', { name: 'Clipped on top', exact: true }).click();
+  };
+  await addClip();
+  await expect(clearance).toHaveValue('-0.05');
+  await clearance.fill('0.1');
+
+  // The frame stands above a 20 mm plate, which is as thick as plates go.
+  await panel.getByLabel('Thickness (mm)').fill('20');
+  await showBedTop(page);
+  await bench(page).getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
+  await expect(bench(page).getByText(/· 21\.2 mm tall/)).toBeVisible();
+  await expect(bench(page).getByText(/^Set Thickness between/)).toHaveCount(0);
+
+  await page.getByLabel('Picture file', { exact: true }).setInputFiles(RESAMPLED_FOX);
+  await page
+    .getByRole('dialog', { name: 'Open “fox-resampled”' })
+    .getByRole('button', { name: 'Replace artwork', exact: true })
+    .click();
+  await openSection(panel, 'Stencils');
+  await expect(margin).not.toBeChecked();
+  await addClip();
+  await expect(clearance).toHaveValue('0.1');
 });
 
 test('a Tiles recovery download uses the committed bed after a later save fails', async ({

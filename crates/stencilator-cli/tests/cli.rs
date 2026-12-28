@@ -676,6 +676,65 @@ fn tiles_report_bed_fit_alongside_fits_bed() {
 }
 
 #[test]
+fn tile_stencils_take_a_margin_a_frame_and_a_number() {
+    let dir = workspace("tile-frame");
+    let fox = fixture("pixel-art/fox.png");
+    let fox = fox.to_str().unwrap();
+    let grid = ["tiles", fox, "--pixels", "--tile", "3"];
+    let plain = report(&dir, &grid);
+    assert!(plain.get("frame").is_none() && plain.get("margin_mm").is_none());
+
+    // A frame brings the margin, and film the room its grooves need.
+    let args =
+        ["--registration", "--film", "clip", "--stencils", "set", "--clip", "clip.stl", "--save", "a.stencilator"];
+    let framed = report(&dir, &[&grid[..], &args].concat());
+    assert_eq!(framed["size_mm"], plain["size_mm"], "the grid stays the same");
+    assert_eq!(framed["margin_mm"], 10.0);
+    let side = |report: &serde_json::Value, key: &str| report[key][0].as_f64().unwrap();
+    assert!((side(&framed, "stencil_mm") - side(&plain, "size_mm") - 20.0).abs() < 0.002);
+    assert_eq!(framed["frame"]["film"]["mode"], "clip");
+    let files = names(&dir.join("set"));
+    assert_eq!(files[..2], ["film-clip.stl", "registration-frame.stl"]);
+    assert_eq!(
+        files[2..].len(),
+        framed["palette"].as_array().unwrap().iter().filter(|p| !p["stencil"].is_null()).count()
+    );
+    assert!(files[2..].iter().all(|name| name.starts_with("stencil-")));
+    assert_eq!(fs::read(dir.join("clip.stl")).unwrap(), fs::read(dir.join("set/film-clip.stl")).unwrap());
+
+    // The project keeps it all, and gives the plain grid back when asked.
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("a.stencilator")).unwrap()).unwrap();
+    assert_eq!(saved["stencilator"], 14);
+    let reopened = report(&dir, &["tiles", "a.stencilator"]);
+    assert_eq!((&reopened["frame"], &reopened["stencil_mm"]), (&framed["frame"], &framed["stencil_mm"]));
+    let without = report(&dir, &["tiles", "a.stencilator", "--margin", "0", "--stencils", "without.zip"]);
+    assert!(without.get("frame").is_none());
+    report(&dir, &[&grid[..], &["--stencils", "plain.zip"]].concat());
+    assert_eq!(fs::read(dir.join("without.zip")).unwrap(), fs::read(dir.join("plain.zip")).unwrap());
+
+    // Fitted to the bed, the frame fits too.
+    let fitted = report(&dir, &["tiles", fox, "--fit-to-bed", "--bed", "150x150", "--registration", "--margin", "6"]);
+    assert_eq!((&fitted["bed_fit"], &fitted["frame"]["bed_fit"]), (&"as-drawn".into(), &"as-drawn".into()));
+    assert!(fitted["frame"]["height_mm"].as_f64().unwrap() > 145.0, "{fitted}");
+
+    for (args, problem) in [
+        (&["--film", "clip"][..], "add --registration"),
+        (&["--margin", "0", "--registration"], "need a margin"),
+        (&["--frame", "f.stl", "--margin", "8"], "Add --registration"),
+        (&["--margin", "1"], "between 2 and 100"),
+        (
+            &["--registration", "--frame", "f.stl", "--skip", "2b2320", "--skip", "9c3d17", "--skip", "e8772e"],
+            "Every colour is skipped",
+        ),
+    ] {
+        let (ok, _, stderr) = run(&dir, &[&grid[..], args].concat());
+        assert!(!ok && stderr.contains(problem), "{args:?}: {stderr}");
+    }
+    assert!(!dir.join("f.stl").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn tiles_too_small_to_paint_through_are_warned_about() {
     let dir = workspace("small-tiles");
     let fox = fixture("pixel-art/fox.png");

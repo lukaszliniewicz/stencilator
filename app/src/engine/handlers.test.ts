@@ -186,6 +186,37 @@ describe('the engine in WebAssembly', () => {
     expect((await build([-1, 500])).bedFit).toBeUndefined();
   });
 
+  it('frames tile stencils, and forgets the frame with the margin', async () => {
+    await picture('pixel-art/fox.png');
+    const margin = { ...sanitise(undefined).tileMargin, on: true, registrationClearanceMm: 0.3 };
+    const settings = (changes: Partial<typeof margin>) =>
+      toProjectSettings({
+        ...sanitise(undefined),
+        sizing: 'bed',
+        bedWidthMm: 150,
+        bedDepthMm: 150,
+        tileMargin: { ...margin, ...changes }
+      });
+    const framed = await ask({ kind: 'chart', settings: settings({}) });
+    expect(framed.margin).toMatchObject({ bed_fit: 'as-drawn', frame: { bed_fit: 'as-drawn' } });
+    // The frame is what fills the bed, and it goes round the stencils.
+    expect(framed.margin?.frame?.height_mm).toBeGreaterThan(145);
+    expect(framed.margin?.width_mm).toBeLessThan(framed.margin?.frame?.width_mm ?? 0);
+    const zip = await ask({ kind: 'stencilsZip', thicknessMm: 1.2, skip: [0xffffff] });
+    expect(entries(zip)).toBe(framed.stencilNames.length);
+    expect((await ask({ kind: 'frameFile' })).byteLength).toBeGreaterThan(84);
+    await expect(ask({ kind: 'clipFile' })).rejects.toThrow();
+
+    // Film grooves need more of a frame than this one has.
+    await expect(ask({ kind: 'chart', settings: settings({ film: 'clip' }) })).rejects.toThrow(
+      '10.2 mm wide'
+    );
+    const plain = await ask({ kind: 'chart', settings: settings({ on: false }) });
+    expect(plain.margin).toBeUndefined();
+    expect(plain.tileMm).toBeGreaterThan(framed.tileMm);
+    await expect(ask({ kind: 'frameFile' })).rejects.toThrow();
+  });
+
   it('passes on the engine messages, and forgets the old chart', async () => {
     await expect(
       ask({

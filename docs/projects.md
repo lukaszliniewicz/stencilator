@@ -54,7 +54,13 @@ example, `freeform.size` can be `"natural"`, `{"width_mm": 100}`,
 `{"height_mm": 100}`, `{"within_mm": [100, 80]}` or `"bed"`. Bed sizing leaves
 room for the margins and, if enabled, the entire registration frame.
 `tiles.sizing: "bed"` preserves the artwork’s pixel grid and sizes the tiles to
-fit the printer bed, including the outer lines.
+fit the printer bed, including the outer lines and any margin and frame.
+
+`tiles.margin` puts a solid margin round each stencil's grid. Its `width_mm` is 10
+when omitted (2–100 mm). Its `mark` debosses the margin with the stencil's `number`
+(the default) or nearest `ral` code, and `none` leaves it plain; `mark_name` adds the
+colour's name. It takes the same `registration_…` settings as `freeform`, below, for a keyed frame and
+film. Without `margin`, tile stencils are plain grids.
 
 `freeform.registration_clearance_mm` enables a keyed frame. Optional
 `registration_rim_mm` sets its border width (4–20 mm; 5 mm by default), and
@@ -149,6 +155,7 @@ may be widened when it is all that holds an island, or narrowed by `fit_to_room`
 | 11     | Fill plates                                                                                     |
 | 12     | Film round the registration frame, or colour names in marks                                     |
 | 13     | Raised connectors fitted to their room, the default for new ones                                |
+| 14     | A margin round tile stencils, with or without a frame                                           |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

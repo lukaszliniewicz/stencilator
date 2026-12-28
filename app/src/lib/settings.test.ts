@@ -4,7 +4,6 @@ import {
   bedTileMm,
   equalSettings,
   fromProjectSettings,
-  filmRoom,
   guessSizing,
   isSkipped,
   normaliseDefaults,
@@ -12,7 +11,9 @@ import {
   resizedOverrides,
   sanitise,
   toProjectSettings,
+  toggledFrame,
   toggledStencil,
+  withFilm,
   type Settings
 } from './settings';
 
@@ -28,6 +29,17 @@ describe('settings', () => {
       tileMm: 5,
       lineMm: 0.8,
       dpi: 300,
+      tileMargin: {
+        on: false,
+        widthMm: 10,
+        registrationClearanceMm: null,
+        registrationRimMm: 5,
+        registrationExtraHeightMm: null,
+        film: 'none',
+        clipClearanceMm: -0.05,
+        mark: 'number',
+        markName: false
+      },
       mode: 'colour',
       colours: 16,
       background: '#ffffff',
@@ -202,31 +214,74 @@ describe('settings', () => {
   });
 
   it('makes room for film and keeps what already has it', () => {
-    expect(filmRoom(defaults, 'under')).toEqual({
+    expect(withFilm(defaults, 'under', 1.2)).toEqual({
+      film: 'under',
       registrationRimMm: 8,
       registrationExtraHeightMm: 0.6
     });
-    expect(filmRoom(defaults, 'clip')).toEqual({
+    expect(withFilm(defaults, 'clip', 1.2)).toEqual({
+      film: 'clip',
       registrationRimMm: 10.2,
       registrationExtraHeightMm: 1.2
     });
     // A flush frame stays flush for film under it; a rim that is wide enough stays too.
     const flush = { ...defaults, registrationRimMm: 7, registrationExtraHeightMm: 0 };
-    expect(filmRoom(flush, 'under')).toEqual({
+    expect(withFilm(flush, 'under', 1.2)).toEqual({
+      film: 'under',
       registrationRimMm: 7,
       registrationExtraHeightMm: 0
     });
     // A thickness between micrometres rounds as the engine rounds it.
-    expect(filmRoom({ ...flush, thicknessMm: 1.4305 }, 'clip')).toEqual({
+    expect(withFilm(flush, 'clip', 1.4305)).toEqual({
+      film: 'clip',
       registrationRimMm: 10.2,
       registrationExtraHeightMm: 0.97
     });
     // An unfinished entry changes nothing; the engine explains it.
-    expect(
-      filmRoom({ ...flush, registrationRimMm: Number.NaN, thicknessMm: Number.NaN }, 'clip')
-    ).toEqual({
+    expect(withFilm({ ...flush, registrationRimMm: Number.NaN }, 'clip', Number.NaN)).toEqual({
+      film: 'clip',
       registrationRimMm: Number.NaN,
       registrationExtraHeightMm: 0
+    });
+  });
+
+  it('reopens a level frame as level, so that film leaves it so', () => {
+    const level = { registrationClearanceMm: 0.3, registrationExtraHeightMm: 0 };
+    const project = toProjectSettings({
+      ...defaults,
+      ...level,
+      tileMargin: { ...defaults.tileMargin, ...level, on: true }
+    });
+    const reopened = fromProjectSettings(project);
+    expect(reopened).toMatchObject({ ...level, tileMargin: level });
+    expect(withFilm(reopened, 'under', 1.2).registrationExtraHeightMm).toBe(0);
+    expect(withFilm(reopened.tileMargin, 'under', 1.2).registrationExtraHeightMm).toBe(0);
+  });
+
+  it('keeps a margin for tile stencils apart from the free-form frame', () => {
+    const margin = { ...defaults.tileMargin, on: true, widthMm: 8, mark: 'ral', markName: true };
+    const framed: Settings = {
+      ...defaults,
+      tileMargin: { ...margin, ...toggledFrame(defaults.tileMargin) } as Settings['tileMargin']
+    };
+    const project = toProjectSettings(framed);
+    expect(project.tiles.margin).toEqual({
+      width_mm: 8,
+      registration_clearance_mm: 0.3,
+      registration_extra_height_mm: 0.6,
+      mark: 'ral',
+      mark_name: true
+    });
+    expect(project.freeform).toEqual(toProjectSettings(defaults).freeform);
+    expect(fromProjectSettings(project)).toEqual(framed);
+    expect(equalSettings(framed, fromProjectSettings(project))).toBe(true);
+    expect(equalSettings(framed, defaults)).toBe(false);
+    // Turned off, it leaves the project as plain as before, and no new picture inherits it.
+    const off = { ...framed, tileMargin: { ...framed.tileMargin, on: false } };
+    expect(toProjectSettings(off)).toEqual(toProjectSettings(defaults));
+    expect(sanitise({ ...framed, clipClearanceMm: 0.1 }).tileMargin).toEqual({
+      ...defaults.tileMargin,
+      clipClearanceMm: 0.1
     });
   });
 
@@ -511,6 +566,7 @@ describe('settings', () => {
       bridgeWidthMm: 1.4,
       connectorRoof: 'teardrop',
       registrationClearanceMm: 0.35,
+      registrationExtraHeightMm: 0,
       bedDepthMm: 210,
       skipped: ['#202030']
     } as const;

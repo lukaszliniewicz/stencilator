@@ -1,6 +1,7 @@
 // Runs the browser build under Node and the command line on the same work, and checks
 // that every file they write is identical, byte for byte: tile charts and stencils for
-// the reference charts, pixel art with merged and skipped paints, pixel art resampled to
+// the reference charts, pixel art with merged and skipped paints or a margin, frame and
+// film clip, pixel art resampled to
 // an odd size as a JPEG, and a photo with a 64-bit seed; free-form plates, 3MF files, reports and projects for SVG, text and pictures.
 // Usage: node parity.mjs <wasm-pkg-dir> <stencilator-binary> <repo-root>
 import { execFileSync } from "node:child_process";
@@ -41,6 +42,19 @@ const cases = [
     image: join(root, "fixtures/pixel-art/fox.png"),
     settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
     bed: [73.12, 116.34],
+    merges: [],
+    skip: [[255, 255, 255]],
+  },
+  {
+    name: "fox with a margin, frame and clip",
+    image: join(root, "fixtures/pixel-art/fox.png"),
+    settings: { sizing: "bed", tile_mm: 5, line_mm: 0.8, dpi: 300, mode: "colour", n_colours: 16, background: [255, 255, 255] },
+    bed: [150, 180],
+    margin: {
+      width_mm: 7, registration_clearance_mm: 0.25, registration_rim_mm: 10.2, registration_extra_height_mm: 1.2,
+      registration_film: "clip", mark: "ral", mark_name: true,
+    },
+    options: ["--margin", "7", "--registration=0.25", "--film", "clip", "--mark", "ral", "--mark-name"],
     merges: [],
     skip: [[255, 255, 255]],
   },
@@ -88,7 +102,7 @@ for (const [n, fixture] of cases.entries()) {
     colours: { mode: s.mode, count: s.n_colours, background: colour(s.background) },
     tiles: {
       sizing: s.sizing ?? "canvas", canvas_mm: s.canvas_mm, tile_mm: s.tile_mm, line_mm: s.line_mm,
-      dpi: s.dpi, grid_colour: colour(GRID),
+      dpi: s.dpi, grid_colour: colour(GRID), ...(fixture.margin ? { margin: fixture.margin } : {}),
     },
     stencils: {
       merges: fixture.merges.map((pair) => pair.map(colour)), skipped: fixture.skip.map(colour),
@@ -113,6 +127,10 @@ for (const [n, fixture] of cases.entries()) {
     const skipped = new Set(fixture.skip.map(hex));
     const painted = names.map((name, i) => [name, i]).filter(([name]) => !skipped.has(name.slice(-10, -4)));
     for (const [name, i] of [painted[0], painted.at(-1)]) browser[`stencils/${name}`] = chart.stencil(i, 1.2);
+    if (fixture.margin) {
+      browser["stencils/registration-frame.stl"] = chart.frameStl();
+      browser["stencils/film-clip.stl"] = chart.clipStl();
+    }
   }
 
   const dir = join(work, String(n));
@@ -126,6 +144,7 @@ for (const [n, fixture] of cases.entries()) {
     "--mode", s.mode, "--colours", String(s.n_colours),
     "--background", hex(s.background), "--grid-colour", hex(GRID),
     ...(fixture.seed ? ["--seed", fixture.seed] : []),
+    ...(fixture.options ?? []),
     ...fixture.merges.flatMap(([from, to]) => ["--merge", `${hex(from)}=${hex(to)}`]),
     ...fixture.skip.flatMap((colour) => ["--skip", hex(colour)]),
   ];

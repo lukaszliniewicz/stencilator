@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Error;
-use crate::geometry::{Contour, Point, Shapes, UM_PER_MM, clean, difference};
+use crate::geometry::{Contour, Point, Shape, Shapes, UM_PER_MM, clean, difference, intersection, rectangle};
 use crate::stencil::Triangle;
 
 /// Shapes between two heights, in micrometres.
@@ -70,7 +70,9 @@ pub(crate) struct Attachment {
 
 /// Largest distance, in micrometres, at which a vertex counts as lying on an edge. Points
 /// where edges cross are snapped to the grid and can sit one unit off the edge.
-const ON_EDGE_TOLERANCE: i128 = 1;
+const ON_EDGE_TOLERANCE: i32 = 1;
+/// About how many holes a face keeps in one part when it is cut up to be triangulated.
+const BAND_HOLES: usize = 200;
 
 /// Largest distance, in micrometres, by which outlines are moved to meet each other. Far
 /// below what any printer resolves, and above the polygon engine's rounding.
@@ -294,7 +296,7 @@ fn walls(shapes: &Shapes, z0: i32, z1: i32, out: &mut Vec<Corners>) {
 }
 
 fn cap(shapes: &Shapes, z: i32, facing_up: bool, out: &mut Vec<Corners>) -> Result<(), Error> {
-    for shape in shapes {
+    for shape in shapes.iter().flat_map(bands) {
         let mut coords = Vec::new();
         let mut holes = Vec::new();
         let mut points = Vec::new();
@@ -319,6 +321,38 @@ fn cap(shapes: &Shapes, z: i32, facing_up: bool, out: &mut Vec<Corners>) -> Resu
         }
     }
     Ok(())
+}
+
+/// A shape cut from side to side between its holes, so that each part has few enough to
+/// triangulate quickly: the time grows with their square. The cuts leave T-junctions on
+/// the outline, which the repair closes.
+fn bands(shape: &Shape) -> Shapes {
+    let Some((outline, holes)) = shape.split_first().filter(|(_, holes)| holes.len() >= 2 * BAND_HOLES) else {
+        return vec![shape.clone()];
+    };
+    let extent =
+        |contour: &Contour| contour.iter().fold((i32::MAX, i32::MIN), |(low, high), p| (low.min(p.y), high.max(p.y)));
+    let (left, right) = outline.iter().fold((i32::MAX, i32::MIN), |(left, right), p| (left.min(p.x), right.max(p.x)));
+    let mut holes: Vec<_> = holes.iter().map(|hole| (extent(hole), hole)).collect();
+    holes.sort_by_key(|&(extent, _)| extent);
+    let (mut bottom, end) = extent(outline);
+    let mut parts = Shapes::new();
+    let mut part = vec![outline.clone()];
+    let mut reached = bottom;
+    let mut take = |part: Shape, from: i32, to: i32| {
+        parts.extend(intersection(&vec![part], &vec![vec![rectangle(left, from, right, to)]]));
+    };
+    for ((low, high), hole) in holes {
+        if part.len() > BAND_HOLES && low - reached > 2 * ALIGN_UM {
+            let cut = reached.midpoint(low);
+            take(std::mem::replace(&mut part, vec![outline.clone()]), bottom, cut);
+            bottom = cut;
+        }
+        part.push(hole.clone());
+        reached = reached.max(high);
+    }
+    take(part, bottom, end);
+    parts
 }
 
 fn cross(a: Point, b: Point, c: Point) -> i64 {
@@ -375,7 +409,34 @@ fn position_on_edge(start: [i32; 3], end: [i32; 3], vertex: [i32; 3]) -> Option<
     }
     let off = [edge[1] * to[2] - edge[2] * to[1], edge[2] * to[0] - edge[0] * to[2], edge[0] * to[1] - edge[1] * to[0]];
     let off2 = off[0] * off[0] + off[1] * off[1] + off[2] * off[2];
-    (off2 <= ON_EDGE_TOLERANCE * ON_EDGE_TOLERANCE * length2).then_some(along)
+    let tolerance = i128::from(ON_EDGE_TOLERANCE);
+    (off2 <= tolerance * tolerance * length2).then_some(along)
+}
+
+/// Vertices sorted along each axis, to look only at those that can lie on an edge.
+struct Nearby([Vec<(i32, u32)>; 3]);
+
+impl Nearby {
+    fn new(mesh: &Mesh, vertices: &BTreeSet<u32>) -> Self {
+        Self([0, 1, 2].map(|axis| {
+            let mut sorted: Vec<(i32, u32)> = vertices.iter().map(|&v| (mesh.vertex(v)[axis], v)).collect();
+            sorted.sort_unstable();
+            sorted
+        }))
+    }
+
+    /// The vertices level with edge `a`-`b`, along the axis that leaves the fewest.
+    fn around(&self, a: [i32; 3], b: [i32; 3]) -> &[(i32, u32)] {
+        let level = |axis: usize| {
+            let sorted = &self.0[axis];
+            let from = sorted.partition_point(|&(at, _)| at < a[axis].min(b[axis]) - ON_EDGE_TOLERANCE);
+            let to = sorted.partition_point(|&(at, _)| at <= a[axis].max(b[axis]) + ON_EDGE_TOLERANCE);
+            &sorted[from..to]
+        };
+        [level(1), level(2)]
+            .into_iter()
+            .fold(level(0), |least, next| if next.len() < least.len() { next } else { least })
+    }
 }
 
 /// Splits edges without a partner at the vertices that lie on them, until every edge has a
@@ -391,7 +452,7 @@ fn repair_t_junctions(mesh: &mut Mesh) -> Result<(), Error> {
             }
             return Ok(());
         }
-        let candidates: BTreeSet<u32> = unmatched.iter().flat_map(|&(a, b)| [a, b]).collect();
+        let candidates = Nearby::new(mesh, &unmatched.iter().flat_map(|&(a, b)| [a, b]).collect());
         let mut changed = false;
         let mut repaired = Vec::with_capacity(mesh.triangles.len());
         for t in &mesh.triangles {
@@ -403,8 +464,9 @@ fn repair_t_junctions(mesh: &mut Mesh) -> Result<(), Error> {
                 }
                 let (va, vb) = (mesh.vertex(a), mesh.vertex(b));
                 let mut on: Vec<(i128, u32)> = candidates
+                    .around(va, vb)
                     .iter()
-                    .filter_map(|&v| position_on_edge(va, vb, mesh.vertex(v)).map(|s| (s, v)))
+                    .filter_map(|&(_, v)| position_on_edge(va, vb, mesh.vertex(v)).map(|s| (s, v)))
                     .collect();
                 if !on.is_empty() {
                     on.sort_unstable();

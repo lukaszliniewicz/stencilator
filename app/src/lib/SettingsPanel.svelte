@@ -1,7 +1,8 @@
 <script lang="ts">
   // The right column: the mode and the settings that shape its results.
-  import type { Settings, SizeMode } from './settings';
+  import type { Settings, SizeMode, TileMargin, TileMark } from './settings';
   import ColourField from './ColourField.svelte';
+  import FrameControls from './FrameControls.svelte';
   import NumberField from './NumberField.svelte';
   import Segmented from './Segmented.svelte';
   import SidebarSection from './SidebarSection.svelte';
@@ -38,14 +39,27 @@
   const result = $derived(bench.isFreeform ? bench.freeform : chart);
   const source = $derived(bench.source);
   const free = text.freeform;
+  const margin = $derived(s.tileMargin);
+  /** What had no room in the margin, once however many stencils it is missing from. */
+  const unmarked = $derived([
+    ...new Set(
+      (bench.current && chart?.margin?.marks ? chart.margin.marks : []).flatMap((mark) =>
+        mark && (!mark.applied || mark.name_left_off) ? [mark.name_left_off ?? mark.text] : []
+      )
+    )
+  ]);
   const marks = (['none', 'coat', 'number', 'ral'] as const).map((value) => ({
     value,
     label: text.finishing.marks[value]
   }));
-  const films = (['none', 'under', 'clip'] as const).map((value) => ({
-    value,
-    label: text.registration.films[value]
-  }));
+  const setMargin =
+    <K extends keyof TileMargin>(key: K) =>
+    (value: TileMargin[K]): void => {
+      bench.setMargin({ [key]: value });
+    };
+  const tileMarks = marks.filter(
+    (option): option is typeof option & { value: TileMark } => option.value !== 'coat'
+  );
   const projectModes = $derived([
     {
       value: 'tiles' as const,
@@ -218,7 +232,7 @@
 
   <SidebarSection
     title={bench.isFreeform ? text.help.plateDetails : text.settings.stencils}
-    help={bench.isFreeform ? text.help.frame : undefined}
+    help={text.help.frame}
     bind:heading={frameHeading}
     bind:open={frameOpen}
   >
@@ -234,58 +248,58 @@
       {/if}
     </div>
     {#if bench.isFreeform}
+      <FrameControls {bench} />
+    {:else}
       <label class="check-option">
         <input
           type="checkbox"
-          checked={s.registrationClearanceMm !== null}
-          onchange={bench.toggleFrame}
+          checked={margin.on}
+          onchange={(event) => {
+            bench.setMargin({ on: event.currentTarget.checked });
+          }}
         />
-        {text.registration.enable}
+        {text.tileMargin.enable}
       </label>
-      {#if s.registrationClearanceMm !== null}
+      {#if margin.on}
         <NumberField
-          label={text.registration.clearance}
-          value={s.registrationClearanceMm}
-          step={0.05}
-          onchange={set('registrationClearanceMm')}
+          label={text.tileMargin.width}
+          value={margin.widthMm}
+          step={0.5}
+          onchange={setMargin('widthMm')}
         />
-        <div class="pair">
-          <NumberField
-            label={text.registration.rim}
-            value={s.registrationRimMm}
-            step={0.5}
-            onchange={set('registrationRimMm')}
-          />
-          <NumberField
-            label={text.registration.extraHeight}
-            value={s.registrationExtraHeightMm ?? 0}
-            step={0.1}
-            onchange={set('registrationExtraHeightMm')}
-          />
-        </div>
-        <p class="note">{text.registration.dimensionsNote}</p>
-        <h2 class="label">{text.registration.film}</h2>
+        {#if bench.current && bench.valid && chart?.margin}
+          <p class="note">
+            {text.tileMargin.size(chart.margin.width_mm, chart.margin.height_mm)}
+          </p>
+        {/if}
+        <h2 class="label">{text.finishing.mark}</h2>
         <Segmented
-          label={text.registration.film}
-          options={films}
-          value={s.film}
-          onpick={bench.setFilm}
+          label={text.finishing.mark}
+          options={tileMarks}
+          value={margin.mark}
+          onpick={setMargin('mark')}
           stretch
           wrap
         />
-        {#if s.film !== 'none'}
-          <p class="note">{text.registration.filmUse[s.film]}</p>
+        {#if margin.mark !== 'none'}
+          <label class="check-option">
+            <input
+              type="checkbox"
+              checked={margin.markName}
+              onchange={(event) => {
+                bench.setMargin({ markName: event.currentTarget.checked });
+              }}
+            />
+            {text.finishing.markName}
+          </label>
+          {#if margin.markName}<p class="note">{text.finishing.markNameNote}</p>{/if}
+          {#each unmarked as mark (mark)}
+            <p class="notice">{text.finishing.markSkipped(mark)}</p>
+          {/each}
         {/if}
-        {#if s.film === 'clip'}
-          <NumberField
-            label={text.registration.clipClearance}
-            value={s.clipClearanceMm}
-            step={0.05}
-            signed
-            onchange={set('clipClearanceMm')}
-          />
-          <p class="note">{text.registration.clipClearanceNote}</p>
-        {/if}
+        <FrameControls {bench} />
+      {:else}
+        <p class="note">{text.tileMargin.note}</p>
       {/if}
     {/if}
   </SidebarSection>

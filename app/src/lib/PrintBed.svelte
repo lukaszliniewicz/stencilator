@@ -87,10 +87,11 @@
       .join('\n')
   );
   const [minThickness, maxThickness] = THICKNESS_MM;
+  // The setting itself: a frame may stand higher than any plate.
   const invalidThickness = $derived(
     !bench.isFreeform &&
       part !== undefined &&
-      !(part.height >= minThickness && part.height <= maxThickness)
+      !(bench.settings.thicknessMm >= minThickness && bench.settings.thicknessMm <= maxThickness)
   );
   const bedW = $derived(bench.settings.bedWidthMm);
   const bedD = $derived(bench.settings.bedDepthMm);
@@ -319,12 +320,12 @@
     >
       {#snippet corners()}
         <div class="corner">
-          {#if bench.isFreeform && !bench.supportDraft}
+          {#if !bench.supportDraft}
             <BedAdd
               bridge={!!part.plate &&
                 part.plate === bench.selectedPlate &&
                 bench.supportKind !== 'none'}
-              frame={bench.settings.registrationClearanceMm !== null}
+              frame={bench.frameSettings.registrationClearanceMm !== null}
               busy={!bench.ready || bench.checkingSupport}
               addBridge={() => {
                 bench.editSupport();

@@ -147,6 +147,11 @@
   /** Places the bridge editor beside its bridge again, as the view turns. */
   let placeEditor: (() => void) | undefined;
   let hoverFrame = 0;
+  /** The pointer's last event over the view, unless it is a finger, which cannot hover. */
+  let resting: PointerEvent | undefined;
+  const rest = (event: PointerEvent): void => {
+    resting = event.pointerType === 'touch' ? undefined : event;
+  };
   const geometryCurrent = $derived(
     bench.current && bench.valid && !bench.opening && parts?.part === part
   );
@@ -388,6 +393,11 @@
 
   $effect(() => {
     rig?.showCurrent(geometryCurrent);
+  });
+
+  // A rebuilt plate may have a bridge under a pointer that has not moved since.
+  $effect(() => {
+    if (editable) untrack(hover);
   });
 
   // A drag whose bridge has been closed, or replaced by an undo, ends there.
@@ -998,6 +1008,7 @@
   }
 
   function pointerDown(event: PointerEvent): void {
+    rest(event);
     if (dragging) {
       // Another finger, while an end is dragged, must not turn the view under it.
       event.stopPropagation();
@@ -1039,8 +1050,27 @@
     press = undefined;
   }
 
+  /** Offers what is under the resting pointer, if it can be edited now. */
+  function hover(): void {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => {
+      if (drag || !resting || resting.buttons) return;
+      const hit = editable ? rig?.pick(resting) : undefined;
+      if (hit?.kind !== 'handle') hovered = hit?.kind === 'bridge' ? hit.support : undefined;
+      cursor =
+        hit?.kind === 'handle'
+          ? 'grab'
+          : hit?.kind === 'bridge'
+            ? 'pointer'
+            : draft && hit?.kind === 'plate'
+              ? 'crosshair'
+              : '';
+    });
+  }
+
   function pointerMove(event: PointerEvent): void {
     if (!rig) return;
+    rest(event);
     const current = dragging;
     if (current) {
       event.stopPropagation();
@@ -1063,23 +1093,11 @@
     }
     // A press that travels turns the view, and is no click even if it comes back.
     if (press?.pointer === event.pointerId && !withinDragSlop(event, press.at)) press = undefined;
-    if (event.buttons) return;
-    cancelAnimationFrame(hoverFrame);
-    hoverFrame = requestAnimationFrame(() => {
-      const hit = editable ? rig?.pick(event) : undefined;
-      if (hit?.kind !== 'handle') hovered = hit?.kind === 'bridge' ? hit.support : undefined;
-      cursor =
-        hit?.kind === 'handle'
-          ? 'grab'
-          : hit?.kind === 'bridge'
-            ? 'pointer'
-            : draft && hit?.kind === 'plate'
-              ? 'crosshair'
-              : '';
-    });
+    if (!event.buttons) hover();
   }
 
   function pointerUp(event: PointerEvent): void {
+    rest(event);
     if (dragging) pointerMove(event);
     const current = dragging;
     if (current) {
@@ -1177,6 +1195,7 @@
       onpointermovecapture={pointerMove}
       onpointerupcapture={pointerUp}
       onpointercancel={(event) => {
+        resting = undefined;
         if (drag?.pointer === event.pointerId) cancelDrag();
         else if (press?.pointer === event.pointerId) press = undefined;
       }}
@@ -1185,6 +1204,7 @@
       }}
       onpointerleave={() => {
         cancelAnimationFrame(hoverFrame);
+        resting = undefined;
         hovered = undefined;
         if (!dragging) cursor = '';
       }}

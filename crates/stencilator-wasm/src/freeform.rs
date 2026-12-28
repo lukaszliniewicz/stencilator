@@ -227,7 +227,8 @@ impl Project {
             return Err(JsError::new("Tile mode takes pictures and pixel-art drawings, not typed text."));
         }
         let chart = picture.build_chart(&self.project.chart_settings())?;
-        Ok(Chart { chart: merge_paints(&chart, &self.project.merges()) })
+        let chart = merge_paints(&chart, &self.project.merges());
+        Ok(Chart { chart, margin: self.project.tile_plate_settings() })
     }
 
     /// The project file.

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import FrameFiles from './FrameFiles.svelte';
   import { platesFileName, stencilFileName } from './names';
   import PlateIssues from './PlateIssues.svelte';
   import { text } from './text';
@@ -9,7 +10,7 @@
   const words = text.freeform;
   const plates = $derived(bench.freeform?.plates ?? []);
   const parts = $derived(plates.length + plates.filter((plate) => plate.fill).length);
-  const frame = $derived(bench.freeform?.frame);
+  const frame = $derived(bench.frame);
   const clip = $derived(frame?.film?.clip);
   const thickness = $derived(bench.freeform?.thicknessMm ?? 0);
   const FORMATS = [
@@ -71,38 +72,7 @@
   {#if plates.length}
     <section aria-labelledby="plate-files-heading">
       <h2 id="plate-files-heading" class="group">{words.parts}</h2>
-      {#if frame}
-        {@const name = stencilFileName(bench.base, frame.file)}
-        <div class="frame">
-          <div class="about">
-            <strong>{text.registration.heading}</strong>
-            <p class="note">
-              {words.partSize(frame.width_mm, frame.height_mm, frame.thickness_mm ?? thickness)}
-              {#if bench.current && bench.valid}
-                · {text.bed.fit[frame.bed_fit]}{/if}
-            </p>
-          </div>
-          <button type="button" class="button" disabled={!bench.ready} onclick={bench.saveFrame}>
-            {bench.saving === name ? text.files.saving : text.registration.save}
-          </button>
-        </div>
-        {#if clip}
-          {@const clipName = stencilFileName(bench.base, clip.file)}
-          <div class="frame">
-            <div class="about">
-              <strong>{text.registration.clip}</strong>
-              <p class="note">
-                {words.partSize(frame.width_mm, frame.height_mm, clip.thickness_mm)} · {text.registration.clipFit(
-                  clip.clearance_mm
-                )}
-              </p>
-            </div>
-            <button type="button" class="button" disabled={!bench.ready} onclick={bench.saveClip}>
-              {bench.saving === clipName ? text.files.saving : text.registration.saveClip}
-            </button>
-          </div>
-        {/if}
-      {/if}
+      <FrameFiles {bench} {thickness} />
       <ul class="plates">
         {#each plates as plate, i (plate.stencil)}
           {@const name = stencilFileName(bench.base, plate.stencil)}
@@ -230,8 +200,7 @@
     gap: 8px;
   }
 
-  .formats li,
-  .frame {
+  .formats li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
