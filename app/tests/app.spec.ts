@@ -5083,6 +5083,54 @@ test.describe('narrow workspace', () => {
     });
   }
 
+  for (const angle of ['Top', '3D']) {
+    test(`${angle} moves the view, not the bridge, for a finger beside a selected bridge's end`, async ({
+      page
+    }) => {
+      const preview = await observePrintCanvas(page);
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await page.goto('/');
+      await showRaisedPlate(page);
+      await showView(page, angle);
+      await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
+      await settings(page)
+        .getByRole('region', { name: 'Bridges' })
+        .getByRole('button', { name: /^1 · Raised bridge/ })
+        .click();
+      await expect(bridgeDialog(page)).toBeVisible();
+      let end: { x: number; y: number };
+      if (angle === '3D') {
+        await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(0);
+        end = (await preview.handles()).left;
+      } else {
+        const box = await bench(page).locator('svg.plate .handle .knob').first().boundingBox();
+        if (!box) throw new Error('The end is not visible.');
+        end = { x: box.x, y: box.y + box.height / 2 };
+      }
+      const before = angle === '3D' ? await preview.frame() : '';
+      const place = () => bench(page).locator('svg.plate').boundingBox();
+      const plate = angle === 'Top' ? await place() : null;
+      // Just outside the foot, within the reach a mouse has. A fine contact, as the browser
+      // moves a broad one onto the nearest target itself.
+      const press = { x: end.x - 2, y: end.y, radiusX: 1, radiusY: 1 };
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [press] });
+      for (const step of [12, 30]) {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ ...press, x: press.x - step }]
+        });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await touch.detach();
+      if (angle === 'Top') await expect.poll(async () => (await place())?.x).not.toBe(plate?.x);
+      else await expect.poll(preview.frame).not.toBe(before);
+      await expect(settings(page).getByRole('button', { name: 'Restore suggestions' })).toHaveCount(
+        0
+      );
+    });
+  }
+
   test('view choices and downloads are reachable, and support placement uses the panned coordinates', async ({
     page
   }) => {

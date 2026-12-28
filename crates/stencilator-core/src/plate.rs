@@ -1396,6 +1396,19 @@ mod tests {
         (plate, report)
     }
 
+    /// The report of the plate of `art` with a flat bridge placed by hand and no others.
+    fn placed_alone(art: &LabelMap, settings: &PlateSettings, ends: Ends) -> PlateReport {
+        let suggested = build_plates(art, settings, &[PAPER]).unwrap()[0].support_drawings();
+        let edit =
+            |original, ends| SupportEdit { paint: Colour(INK), kind: SupportKind::Flat, original, ends, raised: None };
+        let mut edits: Vec<_> = suggested.iter().map(|support| edit(Some(support.ends), None)).collect();
+        edits.push(edit(None, Some(ends)));
+        let settings = PlateSettings { support_edits: edits, ..settings.clone() };
+        let report = check_plate(&build_plates(art, &settings, &[PAPER]).unwrap()[0], &settings).unwrap();
+        assert_eq!((report.unplaced_supports, report.flat_bridges.as_ref().unwrap().count), (0, 1), "{report:?}");
+        report
+    }
+
     #[test]
     fn a_support_can_stiffen_one_piece_where_two_openings_meet() {
         // Two 10 mm openings touch at a corner, so the plate beside them does not.
@@ -1443,6 +1456,23 @@ mod tests {
         assert_eq!(report.flat_bridges.unwrap().single_bridge_islands, []);
         let (_, report) = placed_by_hand(&ringed, &raised, ends);
         assert_eq!((report.islands.len(), report.raised_connectors.unwrap().count), (1, 1), "still loose");
+    }
+
+    #[test]
+    fn islands_in_a_row_on_one_bridge_hold_each_other_in_turn() {
+        // Three islands 4 mm wide in a 30 mm opening, along one flat bridge.
+        let row = map(400, 200, |x, y| {
+            (50..350).contains(&x)
+                && (50..150).contains(&y)
+                && !([100, 180, 260].iter().any(|&from| (from..from + 40).contains(&x)) && (80..120).contains(&y))
+        });
+        let flat = PlateSettings { bridge_width_mm: Some(1.2), spread_supports: false, ..plain() };
+        let single = |ends| placed_alone(&row, &flat, ends).flat_bridges.unwrap().single_bridge_islands.len();
+        // From rim to rim, each island is held from both sides.
+        assert_eq!(single([[13_000, 20_000], [47_000, 20_000]]), 0);
+        // Stopping on the last island, only the one before it holds that one, and through
+        // it the others too hang from one side.
+        assert_eq!(single([[13_000, 20_000], [39_000, 20_000]]), 3);
     }
 
     #[test]

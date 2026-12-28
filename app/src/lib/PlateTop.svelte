@@ -295,11 +295,12 @@
     class="handle"
     class:invalid={landing?.holds === false}
     class:dragging={dragging?.end === end}
-    data-no-pan
     data-support={support && supports.indexOf(support)}
     aria-hidden="true"
     onpointerdown={(event) => {
-      grab(event, end, ends, support);
+      // Beside the end itself, a finger pans the plate.
+      const beside = event.target instanceof Element && event.target.classList.contains('grip');
+      if (!beside || event.pointerType !== 'touch') grab(event, end, ends, support);
     }}
   >
     {#if support}
@@ -312,7 +313,7 @@
       />
     {/if}
     {#if landing}
-      <path class="knob" d={footPath(landing.foot)} />
+      <path class="knob" d={footPath(landing.foot)} data-no-pan />
     {:else}
       <!-- Until the second end is placed there is no bridge direction. -->
       {#if draft && placedEnds.length === 1}
@@ -325,9 +326,10 @@
           height={2 * radius}
           fill="transparent"
           pointer-events="all"
+          data-no-pan
         />
       {/if}
-      <rect class="knob" x={x - 0.4} y={y - 0.4} width="0.8" height="0.8" />
+      <rect class="knob" x={x - 0.4} y={y - 0.4} width="0.8" height="0.8" data-no-pan />
     {/if}
   </g>
 {/snippet}

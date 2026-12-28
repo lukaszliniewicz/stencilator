@@ -522,7 +522,7 @@ export const text = {
     fillShown: (i: number) =>
       `Open only where plate ${num(i + 1)}’s bridges lie. Move them on plate ${num(i + 1)} and this plate follows.`,
     windows: (n: number) => plural(n, 'window', 'windows'),
-    fillLimited: 'Some windows keep to their bridge’s width so no material comes loose.',
+    fillLimited: 'Some windows keep to their bridge’s width so as not to cut material loose.',
     saveFillPlate: (i: number, colour: string) =>
       `Save the fill plate for plate ${num(i + 1)}, ${hex(colour)}`,
     plateCheck: 'Plate check',

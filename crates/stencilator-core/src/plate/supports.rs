@@ -311,8 +311,9 @@ struct Placed {
     shape: Shape,
     /// The piece of plate under each foot: the same one twice when the support stiffens it.
     pieces: [usize; 2],
-    /// Other pieces a flat bridge runs into on its way, which it holds too.
-    between: Vec<usize>,
+    /// Every piece it holds, in order along it. A flat bridge also joins those it runs into
+    /// between its feet.
+    along: Vec<usize>,
     gap: i32,
     edit: Option<usize>,
     raised: Option<RaisedSettings>,
@@ -320,11 +321,9 @@ struct Placed {
 }
 
 impl Placed {
-    /// The pairs of pieces this support joins.
+    /// The pairs of pieces this support joins, each to the next along it.
     fn links(&self) -> impl Iterator<Item = [usize; 2]> {
-        let [a, b] = self.pieces;
-        let direct = (a != b && self.between.is_empty()).then_some([a, b]);
-        direct.into_iter().chain(self.between.iter().flat_map(move |&piece| [[a, piece], [piece, b]]))
+        self.along.windows(2).map(|pair| [pair[0], pair[1]]).filter(|[a, b]| a != b)
     }
 
     fn free_span(&self) -> i32 {
@@ -448,11 +447,22 @@ impl Surface<'_> {
         intersection(&padded(outline.clone()), self.base).len() == 2 && difference(&vec![outline], self.base).len() == 1
     }
 
-    /// The pieces the beam runs into, other than those its feet stand on.
-    fn between(&self, beam: Beam, feet: [usize; 2]) -> Vec<usize> {
+    /// The pieces a flat bridge touches, in the order it reaches them.
+    fn along(&self, beam: Beam) -> Vec<usize> {
         let outline = vec![beam.outline()];
-        let touches = |piece: &Shape| !intersection(&outline, &vec![piece.clone()]).is_empty();
-        (0..).zip(self.base).filter(|(i, piece)| !feet.contains(i) && touches(piece)).map(|(i, _)| i).collect()
+        let [[x0, y0], [x1, y1]] = beam.ends.map(|end| end.map(i64::from));
+        let reached = |part: &Shape| {
+            part[0].iter().map(|p| (i64::from(p.x) - x0) * (x1 - x0) + (i64::from(p.y) - y0) * (y1 - y0)).min()
+        };
+        let mut parts: Vec<_> = (0..)
+            .zip(self.base)
+            .flat_map(|(i, piece)| {
+                let touched = intersection(&outline, &vec![piece.clone()]);
+                touched.iter().map(|part| (reached(part), i)).collect::<Vec<_>>()
+            })
+            .collect();
+        parts.sort_unstable();
+        parts.into_iter().map(|(_, piece)| piece).collect()
     }
 }
 
@@ -541,7 +551,7 @@ impl Supports {
                 beam,
                 shape,
                 pieces: bridge.pieces,
-                between: Vec::new(),
+                along: bridge.pieces.into(),
                 gap,
                 edit: None,
                 raised: spec.raised,
@@ -660,7 +670,7 @@ impl Supports {
             shape,
             pieces,
             // A raised beam passes over them.
-            between: if spec.raised.is_some() { Vec::new() } else { surface.between(beam, pieces) },
+            along: if spec.raised.is_some() { pieces.into() } else { surface.along(beam) },
             gap: beam.span(spec.landing()),
             edit,
             raised: spec.raised,
@@ -1151,7 +1161,7 @@ mod tests {
                 beam,
                 shape: beam.outline(),
                 pieces: [0, 1],
-                between: Vec::new(),
+                along: vec![0, 1],
                 gap,
                 edit: None,
                 raised: Some(raised),

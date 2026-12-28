@@ -762,7 +762,7 @@
     }
 
     /** What is under the pointer: a handle first, then a bridge, then the plate's top. */
-    function pick(clientX: number, clientY: number): Hit | undefined {
+    function pick({ clientX, clientY, pointerType }: PointerEvent): Hit | undefined {
       if (!top) return;
       aim(clientX, clientY);
       const [handle] = raycaster.intersectObjects(
@@ -783,7 +783,8 @@
           Math.abs(dy) <= LONE_END_RADIUS_PX
         )
           return { kind: 'handle', end: knob.end, nearby: true };
-      } else if (!placing && handles.length === 2) {
+      } else if (!placing && pointerType !== 'touch' && handles.length === 2) {
+        // Beside the end itself, a finger turns the view.
         const rect = canvas.getBoundingClientRect();
         const [a, b] = handles.map(({ mesh }) => {
           const at = mesh.getWorldPosition(new Vector3()).project(camera);
@@ -1011,7 +1012,7 @@
     if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || !rig) return;
     press = { at: [event.clientX, event.clientY], pointer: event.pointerId };
     if (!editable) return;
-    const hit = rig.pick(event.clientX, event.clientY);
+    const hit = rig.pick(event);
     const support = draft ? undefined : movable;
     const ends = draft ? draft.ends : movable?.ends;
     if (hit?.kind !== 'handle' || !ends) return;
@@ -1063,10 +1064,9 @@
     // A press that travels turns the view, and is no click even if it comes back.
     if (press?.pointer === event.pointerId && !withinDragSlop(event, press.at)) press = undefined;
     if (event.buttons) return;
-    const { clientX, clientY } = event;
     cancelAnimationFrame(hoverFrame);
     hoverFrame = requestAnimationFrame(() => {
-      const hit = editable ? rig?.pick(clientX, clientY) : undefined;
+      const hit = editable ? rig?.pick(event) : undefined;
       if (hit?.kind !== 'handle') hovered = hit?.kind === 'bridge' ? hit.support : undefined;
       cursor =
         hit?.kind === 'handle'
@@ -1108,7 +1108,7 @@
     const start = press;
     press = undefined;
     if (!rig || start?.pointer !== event.pointerId || !withinDragSlop(event, start.at)) return;
-    const hit = rig.pick(event.clientX, event.clientY);
+    const hit = rig.pick(event);
     // Turning the view keeps the bridge editor open; a click away from the bridges closes
     // it, even while a move is being checked.
     if (!draft && selected && hit?.kind !== 'bridge' && hit?.kind !== 'handle') {
