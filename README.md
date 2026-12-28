@@ -48,14 +48,18 @@ The centre of an O is an *island*: there's nothing to hold that part of the
 stencil once you lift it off the print bed. Under **Bridges**, try
 **Flat** for bars that sit against the work and leave unpainted lines, or
 **Raised** for beams that give spray room to reach underneath. In **Top** or
-**3D** view you can move, add or remove bridges. The suggestions hold each island
+**3D** view you can move, add or remove bridges: point at one and drag either end,
+or click it for its editor. The suggestions hold each island
 from two sides where they can: a second bridge from another side, one to a
 neighbouring island, or, on an island too small for two feet, one beam on a
 single pillar reaching across to both sides. Raised feet stand up to 1 mm back
 from the opening, nearer where the landing is short, so spray reaches the edge
 under the beam. A raised bridge that is all that holds an island is made wider
 where it fits, unless you set its width. Raised bridges can have a flat, triangular
-or teardrop roof. Chamfered feet spread the join where there is room on the
+or teardrop roof. You can place a bridge anywhere that both its feet rest on solid
+plate and it crosses an opening: over several openings at once, or between two parts
+of the same piece, to stiffen a long tongue or a corner where two openings meet.
+Chamfered feet spread the join where there is room on the
 plate. For lettering, you can also try the built-in **Allerta Stencil** font,
 which has bridges drawn into the letters.
 

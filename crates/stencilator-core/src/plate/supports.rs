@@ -210,7 +210,7 @@ pub(super) fn check_edits(edits: &[SupportEdit]) -> Result<(), Error> {
 pub enum SupportIssue {
     /// The full landing must fit on solid material at each end.
     Landings,
-    /// A support must cross one opening between two solid pieces.
+    /// A support must reach across an opening.
     Span,
     /// The support would meet another manual support.
     Conflict,
@@ -309,7 +309,10 @@ impl Beam {
 struct Placed {
     beam: Beam,
     shape: Shape,
+    /// The piece of plate under each foot: the same one twice when the support stiffens it.
     pieces: [usize; 2],
+    /// Other pieces a flat bridge runs into on its way, which it holds too.
+    between: Vec<usize>,
     gap: i32,
     edit: Option<usize>,
     raised: Option<RaisedSettings>,
@@ -317,6 +320,13 @@ struct Placed {
 }
 
 impl Placed {
+    /// The pairs of pieces this support joins.
+    fn links(&self) -> impl Iterator<Item = [usize; 2]> {
+        let [a, b] = self.pieces;
+        let direct = (a != b && self.between.is_empty()).then_some([a, b]);
+        direct.into_iter().chain(self.between.iter().flat_map(move |&piece| [[a, piece], [piece, b]]))
+    }
+
     fn free_span(&self) -> i32 {
         match self.raised.map(|raised| raised.roof) {
             None => self.gap,
@@ -397,7 +407,8 @@ pub(super) struct Surface<'a> {
 }
 
 impl Surface<'_> {
-    fn check(&self, beam: Beam, landing: i32) -> Result<[usize; 2], SupportIssue> {
+    /// The pieces the two feet stand on.
+    fn landings(&self, beam: Beam, landing: i32) -> Result<[usize; 2], SupportIssue> {
         let (w, h) = self.size;
         if beam.ends.iter().any(|&[x, y]| !(0..=w).contains(&x) || !(0..=h).contains(&y)) {
             return Err(SupportIssue::Landings);
@@ -419,15 +430,29 @@ impl Surface<'_> {
                     && difference(&foot, self.top).is_empty()
             })
         };
-        let (Some(a), Some(b)) = (anchor(left), anchor(right)) else { return Err(SupportIssue::Landings) };
-        let outline = beam.outline();
-        if a == b
-            || intersection(&padded(outline.clone()), self.base).len() != 2
-            || difference(&vec![outline], self.base).len() != 1
-        {
-            return Err(SupportIssue::Span);
+        match (anchor(left), anchor(right)) {
+            (Some(a), Some(b)) => Ok([a, b]),
+            _ => Err(SupportIssue::Landings),
         }
-        Ok([a, b])
+    }
+
+    /// Whether any of the beam lies over an opening.
+    fn crosses_an_opening(&self, beam: Beam) -> bool {
+        !difference(&vec![beam.outline()], self.base).is_empty()
+    }
+
+    /// Whether the beam crosses a single opening from one piece to another and touches
+    /// nothing else, as every suggested support does.
+    fn joins_two_pieces(&self, beam: Beam) -> bool {
+        let outline = beam.outline();
+        intersection(&padded(outline.clone()), self.base).len() == 2 && difference(&vec![outline], self.base).len() == 1
+    }
+
+    /// The pieces the beam runs into, other than those its feet stand on.
+    fn between(&self, beam: Beam, feet: [usize; 2]) -> Vec<usize> {
+        let outline = vec![beam.outline()];
+        let touches = |piece: &Shape| !intersection(&outline, &vec![piece.clone()]).is_empty();
+        (0..).zip(self.base).filter(|(i, piece)| !feet.contains(i) && touches(piece)).map(|(i, _)| i).collect()
     }
 }
 
@@ -516,6 +541,7 @@ impl Supports {
                 beam,
                 shape,
                 pieces: bridge.pieces,
+                between: Vec::new(),
                 gap,
                 edit: None,
                 raised: spec.raised,
@@ -546,10 +572,8 @@ impl Supports {
     /// hand, where the wider one fits.
     fn widen_sole_supports(&mut self, surface: &Surface<'_>, edits: &[SupportEdit]) {
         let mut held = vec![0_usize; surface.base.len()];
-        for p in &self.placed {
-            for piece in p.pieces {
-                held[piece] += 1;
-            }
+        for piece in self.placed.iter().flat_map(Placed::links).flatten() {
+            held[piece] += 1;
         }
         for i in 0..self.placed.len() {
             let p = &self.placed[i];
@@ -562,7 +586,8 @@ impl Supports {
             let widths = SOLE_WIDENING.iter().map(|extra| p.beam.width + extra).filter(|&width| width <= MAX_WIDTH);
             let wider = widths.map(|width| p.beam.widened(width)).find(|beam| {
                 let clear = padded(beam.outline());
-                surface.check(*beam, beam.depth) == Ok(p.pieces)
+                surface.landings(*beam, beam.depth) == Ok(p.pieces)
+                    && surface.joins_two_pieces(*beam)
                     && self
                         .placed
                         .iter()
@@ -616,7 +641,10 @@ impl Supports {
             return Err(SupportIssue::Clearance);
         }
         let beam = Beam::new(ends, spec.width);
-        let pieces = surface.check(beam, spec.landing())?;
+        let pieces = surface.landings(beam, spec.landing())?;
+        if !surface.crosses_an_opening(beam) {
+            return Err(SupportIssue::Span);
+        }
         let shape = beam.outline();
         let expanded = padded(shape.clone());
         if self
@@ -631,6 +659,8 @@ impl Supports {
             beam,
             shape,
             pieces,
+            // A raised beam passes over them.
+            between: if spec.raised.is_some() { Vec::new() } else { surface.between(beam, pieces) },
             gap: beam.span(spec.landing()),
             edit,
             raised: spec.raised,
@@ -654,7 +684,7 @@ impl Supports {
     }
 
     fn check_pieces(&mut self, count: usize) {
-        (self.loose, self.single) = holds(count, self.placed.iter().map(|p| p.pieces));
+        (self.loose, self.single) = holds(count, self.placed.iter().flat_map(Placed::links));
     }
 
     pub(super) fn footprints(&self) -> Shapes {
@@ -1121,6 +1151,7 @@ mod tests {
                 beam,
                 shape: beam.outline(),
                 pieces: [0, 1],
+                between: Vec::new(),
                 gap,
                 edit: None,
                 raised: Some(raised),

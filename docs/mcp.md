@@ -258,7 +258,10 @@ Ids are the numbers in the design as you gave it, and each bridge can be changed
 once in a request; the numbers of the edited design come back in the report.
 `resize` is for raised connectors and takes any of `width_mm`, `clearance_mm`,
 `beam_mm` and `roof`. `restore` drops every saved edit for the plate's paint and
-kind of support. Changes are made in order, and each placement is checked on the
+kind of support. A bridge needs both feet on solid plate and an opening to cross. It
+may cross several, and may join two parts of the same piece to stiffen it. A flat
+bridge holds any island it runs through; a raised one passes over it. Changes are
+made in order, and each placement is checked on the
 plate as the earlier changes leave it. If one cannot be made, none is: the
 result says which one (`"ok": false`), with an `issue` code (`landings`, `span`,
 `conflict`, `clearance` or `suggestion`) and the sentence the app shows, and
