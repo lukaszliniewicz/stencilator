@@ -28,11 +28,14 @@
   import { STLLoader } from 'three/addons/loaders/STLLoader.js';
   import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
   import type { Ends, PlateDrawing, Point, RoofProfile, SupportDrawing } from '../engine/client';
+  import BridgeHint from './BridgeHint.svelte';
   import BridgePopover from './BridgePopover.svelte';
   import type { CanvasActions } from './bench-space';
   import {
     feet,
     type Foot,
+    GRIP_RADIUS_PX,
+    GRIP_SHARE,
     landingDepth,
     LONE_END_RADIUS_PX,
     Material,
@@ -83,9 +86,11 @@
     selected: SupportDrawing | undefined;
     /** Where a bridge would go while an end is dragged or a new one is placed. */
     ghost: { shape: Shape; feet: Foot[]; holds: boolean[] } | undefined;
-    /** The ends that can be dragged: the selected bridge's, or those placed so far. */
+    /** The ends that can be dragged: a selected or hovered bridge's, or those placed so far. */
     handles: { end: 0 | 1; point: Point; foot?: Foot; holds: boolean | undefined }[];
     loneEnd: boolean;
+    /** Whether the ends are those of a bridge being placed, whose clicks land beside them. */
+    placing: boolean;
     thicknessMm: number;
     sizeMm: Point;
   }
@@ -120,7 +125,7 @@
   let meshAttempt = $state(0);
   let hovered = $state.raw<SupportDrawing>();
   let cursor = $state('');
-  /** An end being dragged: of the selected bridge, or of the draft if `support` is unset. */
+  /** An end being dragged: of a bridge, or of the draft if `support` is unset. */
   let drag = $state.raw<{
     end: 0 | 1;
     start: Ends;
@@ -161,11 +166,23 @@
   );
   /** The drag, while what it moves is still on show. */
   const dragging = $derived(
-    drag && editable && (drag.support ? drag.support === selected && !draft : !!draft)
-      ? drag
-      : undefined
+    drag && editable && (drag.support ? canMove(drag.support) : !!draft) ? drag : undefined
   );
+  /** A hovered bridge offers its ends without its editor, unless another one is open. */
+  const offered = $derived(!drag && !selected && hovered && canMove(hovered) ? hovered : undefined);
+  /** The bridge whose ends can be dragged. */
+  const movable = $derived(selected ?? dragging?.support ?? offered);
   const held = $derived(!!dragging);
+
+  function canMove(support: SupportDrawing): boolean {
+    return (
+      editable &&
+      !draft &&
+      !support.issue &&
+      supports.includes(support) &&
+      (!selected || selected === support)
+    );
+  }
 
   /** About how far the engine lifts a raised bridge's roof; the mesh itself is exact. */
   function rise(lengthMm: number, widthMm: number, roof: RoofProfile): number {
@@ -222,13 +239,13 @@
         : undefined;
     const ends = draft
       ? draft.ends
-      : selected && !selected.issue && editable
-        ? (dragging?.ends ?? selected.ends)
+      : movable && canMove(movable)
+        ? (dragging?.ends ?? movable.ends)
         : undefined;
     const sizeMm: Point = drawing
       ? [drawing.width_mm, drawing.height_mm]
       : [part.width, part.depth];
-    const widthMm = bridgeWidth(selected);
+    const widthMm = bridgeWidth(movable);
     const landings = draft
       ? ghost?.feet
       : ends &&
@@ -236,7 +253,7 @@
           ends,
           widthMm,
           landingDepth(widthMm, raised),
-          !dragging ? selected?.foot_flares_mm : undefined
+          !dragging ? movable?.foot_flares_mm : undefined
         );
     return {
       bridges: draft
@@ -262,6 +279,7 @@
           )
         : [],
       loneEnd: !!draft && draft.ends.filter((point) => point.every(Number.isFinite)).length === 1,
+      placing: !!draft,
       thicknessMm,
       sizeMm
     };
@@ -281,9 +299,11 @@
         () => (failed = true),
         () => placeEditor?.(),
         () => {
+          hovered = undefined;
           onmanual();
         },
         () => {
+          hovered = undefined;
           onreset();
         }
       );
@@ -483,6 +503,7 @@
     let pickable: { mesh: Mesh; support: SupportDrawing }[] = [];
     let handles: { mesh: Mesh; end: 0 | 1 }[] = [];
     let loneEnd = false;
+    let placing = false;
     let limits = { thicknessMm: 0, sizeMm: [0, 0] as Point };
     const raycaster = new Raycaster();
     const pointer = new Vector2();
@@ -741,7 +762,7 @@
     }
 
     /** What is under the pointer: a handle first, then a bridge, then the plate's top. */
-    function pick(clientX: number, clientY: number): Hit | undefined {
+    function pick({ clientX, clientY, pointerType }: PointerEvent): Hit | undefined {
       if (!top) return;
       aim(clientX, clientY);
       const [handle] = raycaster.intersectObjects(
@@ -762,6 +783,21 @@
           Math.abs(dy) <= LONE_END_RADIUS_PX
         )
           return { kind: 'handle', end: knob.end, nearby: true };
+      } else if (!placing && pointerType !== 'touch' && handles.length === 2) {
+        // Beside the end itself, a finger turns the view.
+        const rect = canvas.getBoundingClientRect();
+        const [a, b] = handles.map(({ mesh }) => {
+          const at = mesh.getWorldPosition(new Vector3()).project(camera);
+          return new Vector2(
+            rect.left + ((at.x + 1) / 2) * rect.width,
+            rect.top + ((1 - at.y) / 2) * rect.height
+          );
+        }) as [Vector2, Vector2];
+        const reach = Math.min(GRIP_RADIUS_PX, GRIP_SHARE * a.distanceTo(b));
+        const from = new Vector2(clientX, clientY);
+        const near = [a, b].findIndex((at) => at.distanceTo(from) <= reach);
+        const grip = handles[near];
+        if (grip) return { kind: 'handle', end: grip.end };
       }
       const [bridge] = raycaster.intersectObjects(
         pickable.map(({ mesh }) => mesh),
@@ -835,6 +871,7 @@
         }
         limits = { thicknessMm: state.thicknessMm, sizeMm: state.sizeMm };
         loneEnd = state.loneEnd;
+        placing = state.placing;
         const accent = dark ? 0x60a5fa : 0x2563eb;
         for (const look of [hoverLook, ghostLook, handleLook]) look.color.set(accent);
         badHandle.color.set(dark ? 0xff6b6b : 0xdc2626);
@@ -975,9 +1012,9 @@
     if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || !rig) return;
     press = { at: [event.clientX, event.clientY], pointer: event.pointerId };
     if (!editable) return;
-    const hit = rig.pick(event.clientX, event.clientY);
-    const support = draft ? undefined : selected;
-    const ends = draft ? draft.ends : selected?.ends;
+    const hit = rig.pick(event);
+    const support = draft ? undefined : movable;
+    const ends = draft ? draft.ends : movable?.ends;
     if (hit?.kind !== 'handle' || !ends) return;
     const grab = rig.surface(event.clientX, event.clientY);
     if (!grab) return;
@@ -1008,7 +1045,9 @@
     if (current) {
       event.stopPropagation();
       if (current.pointer !== event.pointerId) return;
-      if (current.tapToPlace && !current.moved && withinDragSlop(event, current.pressedAt)) return;
+      // A press on a bridge that is not selected yet may turn out to be a click.
+      const mayClick = current.tapToPlace || (current.support && current.support !== selected);
+      if (mayClick && !current.moved && withinDragSlop(event, current.pressedAt)) return;
       const point = rig.surface(event.clientX, event.clientY);
       if (!point) return;
       const at = toUm(point);
@@ -1025,11 +1064,10 @@
     // A press that travels turns the view, and is no click even if it comes back.
     if (press?.pointer === event.pointerId && !withinDragSlop(event, press.at)) press = undefined;
     if (event.buttons) return;
-    const { clientX, clientY } = event;
     cancelAnimationFrame(hoverFrame);
     hoverFrame = requestAnimationFrame(() => {
-      const hit = editable ? rig?.pick(clientX, clientY) : undefined;
-      hovered = hit?.kind === 'bridge' ? hit.support : undefined;
+      const hit = editable ? rig?.pick(event) : undefined;
+      if (hit?.kind !== 'handle') hovered = hit?.kind === 'bridge' ? hit.support : undefined;
       cursor =
         hit?.kind === 'handle'
           ? 'grab'
@@ -1055,7 +1093,11 @@
         return;
       }
       const { support, ends, moved } = current;
-      if (!moved || !support) return;
+      if (!support) return;
+      if (!moved) {
+        if (support !== selected) bench.selectSupport(support);
+        return;
+      }
       settling = { support, ends, on: drawing };
       void bench.moveSupport(support, ends).finally(() => {
         // A refused move goes back at once; a kept one stays until the plate is redrawn.
@@ -1066,7 +1108,7 @@
     const start = press;
     press = undefined;
     if (!rig || start?.pointer !== event.pointerId || !withinDragSlop(event, start.at)) return;
-    const hit = rig.pick(event.clientX, event.clientY);
+    const hit = rig.pick(event);
     // Turning the view keeps the bridge editor open; a click away from the bridges closes
     // it, even while a move is being checked.
     if (!draft && selected && hit?.kind !== 'bridge' && hit?.kind !== 'handle') {
@@ -1160,6 +1202,16 @@
     </div>
   {/if}
 </div>
+
+{#if active && offered}
+  {#key offered}
+    {@const support = offered}
+    <BridgeHint
+      anchor={() =>
+        rig?.screenRect(support) ?? canvas?.getBoundingClientRect() ?? new DOMRectReadOnly()}
+    />
+  {/key}
+{/if}
 
 {#if active && selected && index >= 0 && !draft}
   {#key selected}

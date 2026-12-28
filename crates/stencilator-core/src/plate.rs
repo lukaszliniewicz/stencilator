@@ -1383,6 +1383,110 @@ mod tests {
         assert_eq!(old_removal.issue, Some(SupportIssue::Suggestion));
     }
 
+    /// Plates of `art` with one support placed by hand, checked and meshed.
+    fn placed_by_hand(art: &LabelMap, settings: &PlateSettings, ends: Ends) -> (Plate, PlateReport) {
+        let kind = if settings.raised_connectors.is_some() { SupportKind::Raised } else { SupportKind::Flat };
+        let edit = SupportEdit { paint: Colour(INK), kind, original: None, ends: Some(ends), raised: None };
+        let settings = PlateSettings { support_edits: vec![edit], ..settings.clone() };
+        let plate = build_plates(art, &settings, &[PAPER]).unwrap().remove(0);
+        let report = check_plate(&plate, &settings).unwrap();
+        assert_eq!(report.unplaced_supports, 0, "{report:?}");
+        let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
+        assert!(mesh.is_closed() && mesh.pieces == 1 + report.islands.len(), "{mesh:?}");
+        (plate, report)
+    }
+
+    /// The report of the plate of `art` with a flat bridge placed by hand and no others.
+    fn placed_alone(art: &LabelMap, settings: &PlateSettings, ends: Ends) -> PlateReport {
+        let suggested = build_plates(art, settings, &[PAPER]).unwrap()[0].support_drawings();
+        let edit =
+            |original, ends| SupportEdit { paint: Colour(INK), kind: SupportKind::Flat, original, ends, raised: None };
+        let mut edits: Vec<_> = suggested.iter().map(|support| edit(Some(support.ends), None)).collect();
+        edits.push(edit(None, Some(ends)));
+        let settings = PlateSettings { support_edits: edits, ..settings.clone() };
+        let report = check_plate(&build_plates(art, &settings, &[PAPER]).unwrap()[0], &settings).unwrap();
+        assert_eq!((report.unplaced_supports, report.flat_bridges.as_ref().unwrap().count), (0, 1), "{report:?}");
+        report
+    }
+
+    #[test]
+    fn a_support_can_stiffen_one_piece_where_two_openings_meet() {
+        // Two 10 mm openings touch at a corner, so the plate beside them does not.
+        let art = map(400, 400, |x, y| {
+            let square = |from: u32| (from..from + 100).contains(&x) && (from..from + 100).contains(&y);
+            square(100) || square(200)
+        });
+        let across = [[25_000, 25_000], [35_000, 35_000]];
+        for roof in [RoofProfile::Flat, RoofProfile::Triangular, RoofProfile::Teardrop] {
+            let raised = RaisedSettings { roof, ..RaisedSettings::default() };
+            let settings = PlateSettings { raised_connectors: Some(raised), ..plain() };
+            let bare = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
+            assert_eq!((bare.solid.len(), bare.support_drawings().len()), (1, 0), "nothing needs holding");
+            assert_eq!(bare.support_issue(across, None), None);
+            // Both feet on solid plate are not enough: it has to reach over an opening.
+            assert_eq!(bare.support_issue([[3_000, 5_000], [9_000, 5_000]], None), Some(SupportIssue::Span));
+            let (plate, report) = placed_by_hand(&art, &settings, across);
+            assert_eq!(report.raised_connectors.unwrap().count, 1);
+            assert_eq!(plate.support_drawings()[0].ends, across);
+        }
+        let settings = PlateSettings { bridge_width_mm: Some(1.2), ..plain() };
+        let (plate, report) = placed_by_hand(&art, &settings, across);
+        assert_eq!((report.flat_bridges.unwrap().count, plate.openings.len()), (1, 2), "the openings part");
+    }
+
+    #[test]
+    fn a_support_can_cross_several_openings() {
+        // Two 5 mm slots, 3 mm apart, with solid plate at their ends.
+        let slots = map(300, 200, |x, y| (20..180).contains(&y) && ((50..100).contains(&x) || (130..180).contains(&x)));
+        let ends = [[13_000, 20_000], [30_000, 20_000]];
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..plain() };
+        let (_, report) = placed_by_hand(&slots, &raised, ends);
+        assert_eq!(report.raised_connectors.unwrap().count, 1);
+
+        // An island 8 mm wide in a 20 mm opening: a flat bridge running through it holds
+        // it from both sides, and a raised one passes over it.
+        let ringed = map(300, 300, |x, y| {
+            let square = |from: u32, to: u32| (from..to).contains(&x) && (from..to).contains(&y);
+            square(50, 250) && !square(110, 190)
+        });
+        let ends = [[13_000, 25_000], [37_000, 25_000]];
+        let flat = PlateSettings { bridge_width_mm: Some(1.2), ..plain() };
+        let (_, report) = placed_by_hand(&ringed, &flat, ends);
+        assert_eq!((report.islands.len(), report.flat_bridges.clone().unwrap().count), (0, 1), "{report:?}");
+        assert_eq!(report.flat_bridges.unwrap().single_bridge_islands, []);
+        let (_, report) = placed_by_hand(&ringed, &raised, ends);
+        assert_eq!((report.islands.len(), report.raised_connectors.unwrap().count), (1, 1), "still loose");
+    }
+
+    #[test]
+    fn islands_in_a_row_on_one_bridge_hold_each_other_in_turn() {
+        // Three islands 4 mm wide in a 30 mm opening, along one flat bridge.
+        let row = map(400, 200, |x, y| {
+            (50..350).contains(&x)
+                && (50..150).contains(&y)
+                && !([100, 180, 260].iter().any(|&from| (from..from + 40).contains(&x)) && (80..120).contains(&y))
+        });
+        let flat = PlateSettings { bridge_width_mm: Some(1.2), spread_supports: false, ..plain() };
+        let single = |ends| placed_alone(&row, &flat, ends).flat_bridges.unwrap().single_bridge_islands.len();
+        // From rim to rim, each island is held from both sides.
+        assert_eq!(single([[13_000, 20_000], [47_000, 20_000]]), 0);
+        // Stopping on the last island, only the one before it holds that one, and through
+        // it the others too hang from one side.
+        assert_eq!(single([[13_000, 20_000], [39_000, 20_000]]), 3);
+    }
+
+    #[test]
+    fn a_fill_plate_reports_a_speck_its_bridge_covers() {
+        // A bridge 2 mm wide runs over a 0.6 mm speck, which the fill plate cannot hold.
+        let art = map(200, 200, |x, y| {
+            (50..150).contains(&x) && (50..150).contains(&y) && !((97..103).contains(&x) && (97..103).contains(&y))
+        });
+        let settings = PlateSettings { bridge_width_mm: Some(2.0), fill_overlap_mm: Some(1.0), ..plain() };
+        let (_, report) = placed_by_hand(&art, &settings, [[13_000, 20_000], [27_000, 20_000]]);
+        assert_eq!(report.islands, [], "the bridge holds the speck");
+        assert_eq!(report.fill.unwrap().islands.len(), 1);
+    }
+
     #[test]
     fn a_long_manual_connector_steps_in_from_both_landings() {
         let art = map(1200, 100, |x, y| {

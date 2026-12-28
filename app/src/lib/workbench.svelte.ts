@@ -758,14 +758,18 @@ export class Workbench {
     await this.#startSupportCheck(draft.plate, draft.support, draft.ends, local);
   };
 
-  /** Checks and keeps new ends for the selected bridge, as dragged on the plate. */
+  /**
+   * Checks and keeps new ends for a bridge, as dragged on the plate. The selected bridge
+   * stays selected; one dragged without its editor open leaves it closed.
+   */
   moveSupport = async (support: SupportDrawing, ends: Ends): Promise<void> => {
     const plate = this.selectedPlate;
     if (
       !this.ready ||
       !plate ||
       support.issue ||
-      this.selectedSupport !== support ||
+      !this.drawing?.supports?.includes(support) ||
+      (this.selectedSupport && this.selectedSupport !== support) ||
       this.supportDraft ||
       this.checkingSupport ||
       sameEnds(support.ends, ends)
@@ -779,7 +783,7 @@ export class Workbench {
       [ends[0][0], ends[0][1]],
       [ends[1][0], ends[1][1]]
     ];
-    this.#reselect = { plate: plate.colour, ends: plain };
+    if (this.selectedSupport) this.#reselect = { plate: plate.colour, ends: plain };
     await this.#startSupportCheck(plate, support, plain, local);
   };
 

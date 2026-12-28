@@ -522,7 +522,7 @@ export const text = {
     fillShown: (i: number) =>
       `Open only where plate ${num(i + 1)}’s bridges lie. Move them on plate ${num(i + 1)} and this plate follows.`,
     windows: (n: number) => plural(n, 'window', 'windows'),
-    fillLimited: 'Some windows keep to their bridge’s width so no material comes loose.',
+    fillLimited: 'Some windows keep to their bridge’s width so as not to cut material loose.',
     saveFillPlate: (i: number, colour: string) =>
       `Save the fill plate for plate ${num(i + 1)}, ${hex(colour)}`,
     plateCheck: 'Plate check',
@@ -623,8 +623,9 @@ export const text = {
       'Turn this on for sloping foot bevels and to remove the ledge at each end of a sloped roof.',
     footprint: 'Solid feet · dashed beam above',
     clickBridge:
-      'Select a bridge to edit it. Drag either end to move it, or press Delete to remove it.',
+      'Drag either end of a bridge to move it. Select a bridge to edit it, or press Delete to remove it.',
     dragHint: 'drag an end to move it',
+    hoverHint: 'Drag an end to move it, or click to edit',
     removeKey: 'Shortcut: Delete',
     dimensions: 'Bridge dimensions',
     applyThis: 'Apply to this bridge',
@@ -661,7 +662,7 @@ export const text = {
       'This project already has 512 bridge edits. Remove a manual addition or restore suggestions.',
     issues: {
       landings: 'Each end needs room for its full landing on solid material.',
-      span: 'The bridge must cross one opening between two separate pieces of the plate.',
+      span: 'The bridge must reach across an opening, with room for a whole foot on each side.',
       conflict: 'This bridge would touch another bridge you placed.',
       clearance: 'Leave at least 0.2 mm between the bridge clearance and the top of the plate.',
       suggestion:

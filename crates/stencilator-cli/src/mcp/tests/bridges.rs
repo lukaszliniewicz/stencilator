@@ -328,7 +328,7 @@ async fn a_placement_the_plate_cannot_take_says_why_and_writes_nothing() {
         assert_eq!(result["changes"][1]["issue"], "span");
         assert_eq!(
             result["changes"][1]["message"],
-            "The support must cross one opening between two separate pieces of the plate."
+            "The support must reach across an opening, with room for a whole foot on each side."
         );
         // The design is reported as it was given.
         assert_eq!(bridges(&result["report"]).len(), 3);

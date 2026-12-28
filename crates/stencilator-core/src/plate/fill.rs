@@ -68,7 +68,8 @@ struct Widths {
 /// web between windows are closed, since they would print as loose hairs, and parts of
 /// the overlap narrower than an opening are left to the plate. A window that would ring
 /// plate material would cut it loose, so the bridges behind it keep to the strip they
-/// cover, which crosses one opening between two pieces and rings nothing.
+/// cover. That rings nothing unless a bridge placed by hand covers a whole speck of
+/// plate, which the fill plate's report then lists as an island.
 fn fill_windows(unbridged: &Shapes, bridges: &Shapes, overlap: i32, widths: Widths) -> Result<(Shapes, bool), Error> {
     if bridges.is_empty() {
         return Ok((Shapes::new(), false));

@@ -340,7 +340,7 @@ impl Failure {
     fn issue(issue: SupportIssue) -> Self {
         let message = match issue {
             SupportIssue::Landings => "Each end needs room for its full landing on solid material.",
-            SupportIssue::Span => "The support must cross one opening between two separate pieces of the plate.",
+            SupportIssue::Span => "The support must reach across an opening, with room for a whole foot on each side.",
             SupportIssue::Conflict => "This support would touch another manual support.",
             SupportIssue::Clearance => "Leave at least 0.2 mm between the bridge clearance and the top of the plate.",
             SupportIssue::Suggestion => {
