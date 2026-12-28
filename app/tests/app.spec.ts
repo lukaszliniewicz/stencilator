@@ -1650,6 +1650,50 @@ for (const angle of ['Top', '3D']) {
   });
 }
 
+test('3D offers the bridge under a resting pointer once the plate is rebuilt', async ({ page }) => {
+  const mesh = await controlWorkerRequest(page, 'plateFile');
+  const preview = await observePrintCanvas(page);
+  await page.goto('/');
+  await showRaisedPlate(page);
+  await showView(page, '3D');
+  await bench(page).getByRole('button', { name: 'Fit part', exact: true }).click();
+  const popover = bridgeDialog(page);
+  const hint = page.getByText('Drag an end to move it, or click to edit', { exact: true });
+  await settings(page)
+    .getByRole('region', { name: 'Bridges' })
+    .getByRole('button', { name: /^1 · Raised bridge/ })
+    .click();
+  await expect.poll(async () => (await preview.handles()).count).toBeGreaterThan(0);
+  const middle = await preview.handles();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // Drag an end, and leave the pointer on the bridge while its new mesh is made.
+  await page.mouse.move(middle.x, middle.y);
+  await expect(hint).toBeVisible();
+  await page.mouse.move(middle.left.x + 2, middle.left.y);
+  await mesh.hold();
+  await page.mouse.down();
+  await page.mouse.move(middle.left.x - 6, middle.left.y, { steps: 4 });
+  await page.mouse.up();
+  await mesh.held();
+  await page.mouse.move(middle.x, middle.y);
+  await expect(hint).toHaveCount(0);
+  await mesh.release();
+  await expect(hint).toBeVisible();
+
+  // Once it has left the view, there is nothing to offer.
+  await mesh.hold();
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await mesh.held();
+  await mesh.release();
+  await expect(bench(page).getByRole('application', { name: 'Print bed' })).toHaveAttribute(
+    'aria-busy',
+    'false'
+  );
+  await expect(hint).toHaveCount(0);
+});
+
 test('a bridge is chosen and removed with the Delete key in the 3D view', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');
