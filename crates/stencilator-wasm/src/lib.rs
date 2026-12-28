@@ -10,13 +10,15 @@ pub mod freeform;
 
 use std::rc::Rc;
 
+use serde_json::json;
 use stencilator_core::chart::{ChartSettings, Sizing as CoreSizing, TileChart, build_chart_on, merge_paints};
 use stencilator_core::colour::Rgb;
 use stencilator_core::export::{ChartFormat, encode_chart};
 use stencilator_core::geometry::{BedFit as CoreBedFit, bed_fit as fit};
 use stencilator_core::grid::{PixelGrid, read_grid};
-use stencilator_core::plate::BED_MM;
+use stencilator_core::plate::{BED_MM, Plate, PlateSettings, plate_files, registration_frame, tile_plates};
 use stencilator_core::quantise::ColourMode;
+use stencilator_core::registration::Frame;
 use stencilator_core::source::{Image, decode};
 use stencilator_core::stencil::{
     RECOMMENDED_MIN_TILE_MM, RECOMMENDED_MIN_WEB_MM, stencil_file, stencil_filename, stencil_files,
@@ -189,6 +191,7 @@ impl TryFrom<&Settings> for ChartSettings {
                 Sizing::__Invalid => return Err(JsError::new("Unknown sizing; use canvas, pixels or bed.")),
             },
             canvas_mm: (s.canvas_width_mm, s.canvas_height_mm),
+            surround_mm: (0.0, 0.0),
             tile_mm: s.tile_mm,
             line_mm: s.line_mm,
             dpi: s.dpi,
@@ -296,7 +299,7 @@ impl Source {
         }
         let pairs: Vec<(Rgb, Rgb)> = pairs.iter().map(|&[from, to]| (rgb(from), rgb(to))).collect();
         let chart = self.build_chart(&settings.try_into()?)?;
-        Ok(Chart { chart: merge_paints(&chart, &pairs) })
+        Ok(Chart { chart: merge_paints(&chart, &pairs), margin: None })
     }
 }
 
@@ -304,6 +307,8 @@ impl Source {
 #[wasm_bindgen]
 pub struct Chart {
     chart: TileChart,
+    /// The settings of its stencils when they have a margin.
+    margin: Option<PlateSettings>,
 }
 
 #[wasm_bindgen]
@@ -430,6 +435,13 @@ impl Chart {
     /// When the grid has no lines, the thickness is out of range, or there is no such
     /// colour.
     pub fn stencil(&self, index: u32, thickness_mm: f64) -> Result<Vec<u8>, JsError> {
+        if let Some(settings) = &self.margin {
+            let colour = self.chart.palette.get(index as usize);
+            let others: Vec<Rgb> = self.chart.palette.iter().copied().filter(|other| Some(other) != colour).collect();
+            let plates = tile_plates(&self.chart, settings, &others).map_err(|e| error(&e))?;
+            let plate = plates.first().ok_or_else(|| JsError::new("There is no such stencil."))?;
+            return plate.stl(thickness_mm).map_err(|e| error(&e));
+        }
         Ok(stencil_file(&self.chart, index, thickness_mm).map_err(|e| error(&e))?.1)
     }
 
@@ -443,7 +455,66 @@ impl Chart {
     #[wasm_bindgen(js_name = stencilsZip)]
     pub fn stencils_zip(&self, thickness_mm: f64, skip: &[u32]) -> Result<Vec<u8>, JsError> {
         let skip: Vec<Rgb> = skip.iter().map(|&c| rgb(c)).collect();
-        let files = stencil_files(&self.chart, thickness_mm, &skip).map_err(|e| error(&e))?;
-        zip(&files).map_err(|e| error(&e))
+        let plates = self.margin.as_ref().map(|settings| tile_plates(&self.chart, settings, &skip)).transpose();
+        let files = match plates.map_err(|e| error(&e))? {
+            Some(plates) if !plates.is_empty() => plate_files(&plates, thickness_mm),
+            _ => stencil_files(&self.chart, thickness_mm, &skip),
+        };
+        zip(&files.map_err(|e| error(&e))?).map_err(|e| error(&e))
+    }
+
+    /// What a margin makes of the stencils, as JSON, when they have one: their size with any
+    /// key, how they fit the bed, any frame, and each colour's mark.
+    ///
+    /// # Errors
+    ///
+    /// When the grid has no lines or the stencils would be too large to work with.
+    #[wasm_bindgen(js_name = marginReport)]
+    pub fn margin_report(&self, bed_width_mm: f64, bed_depth_mm: f64) -> Result<Option<String>, JsError> {
+        let Some(settings) = &self.margin else { return Ok(None) };
+        let bed = (bed_width_mm, bed_depth_mm);
+        let plates = tile_plates(&self.chart, settings, &[]).map_err(|e| error(&e))?;
+        let Some(first) = plates.first() else { return Ok(None) };
+        let (width_mm, height_mm) = first.size_mm();
+        let mut report = json!({
+            "width_mm": width_mm,
+            "height_mm": height_mm,
+            "bed_fit": fit((width_mm, height_mm), bed),
+            "marks": plates.iter().map(Plate::mark).collect::<Vec<_>>(),
+        });
+        if let Some(frame) = registration_frame(&plates) {
+            report["frame"] = json!(frame.report(bed, settings.thickness_mm));
+        }
+        Ok(Some(report.to_string()))
+    }
+
+    /// The frame, which is the same whatever is cut out of the stencils, and their thickness.
+    fn frame(&self) -> Result<(Frame, f64), JsError> {
+        let settings = self.margin.as_ref().ok_or_else(|| JsError::new("These stencils have no margin."))?;
+        let others = self.chart.palette.get(1..).unwrap_or_default();
+        let plates = tile_plates(&self.chart, settings, others).map_err(|e| error(&e))?;
+        let frame = registration_frame(&plates).ok_or_else(|| JsError::new("This set has no registration frame."))?;
+        Ok((frame, settings.thickness_mm))
+    }
+
+    /// Just the reusable registration frame as binary STL.
+    ///
+    /// # Errors
+    ///
+    /// When there is no frame or it cannot be meshed.
+    #[wasm_bindgen(js_name = frameStl)]
+    pub fn frame_stl(&self) -> Result<Vec<u8>, JsError> {
+        let (frame, thickness_mm) = self.frame()?;
+        frame.stl(thickness_mm).map_err(|e| error(&e))
+    }
+
+    /// Just the clip that holds film over the frame, as binary STL.
+    ///
+    /// # Errors
+    ///
+    /// When there is no clip.
+    #[wasm_bindgen(js_name = clipStl)]
+    pub fn clip_stl(&self) -> Result<Vec<u8>, JsError> {
+        self.frame()?.0.clip().ok_or_else(|| JsError::new("This set has no film clip."))?.stl().map_err(|e| error(&e))
     }
 }

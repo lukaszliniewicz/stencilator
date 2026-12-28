@@ -14,6 +14,8 @@
     withLines?: boolean;
     /** Draw this palette entry's stencil instead of the chart. */
     stencil?: number | undefined;
+    /** Width of the stencil's solid margin. */
+    marginMm?: number;
     /** Whether the page is dark, which decides the colour of a stencil's plate. */
     dark?: boolean;
   }
@@ -26,6 +28,7 @@
     gridColour = '#000000',
     withLines = true,
     stencil,
+    marginMm = 0,
     dark = false
   }: Props = $props();
 
@@ -36,8 +39,10 @@
 
   const line = $derived(withLines || stencil !== undefined ? chart.linePx : 0);
   const pitch = $derived(chart.tilePx + line);
-  const fullWidth = $derived(chart.tilesX * pitch + line);
-  const fullHeight = $derived(chart.tilesY * pitch + line);
+  /** The solid margin round a stencil, in the chart's pixels. */
+  const border = $derived(stencil === undefined ? 0 : (marginMm / chart.tileMm) * chart.tilePx);
+  const fullWidth = $derived(chart.tilesX * pitch + line + 2 * border);
+  const fullHeight = $derived(chart.tilesY * pitch + line + 2 * border);
   const height = $derived(fullWidth > 0 ? (width * fullHeight) / fullWidth : 0);
 
   $effect(() => {
@@ -48,10 +53,10 @@
     canvas.height = Math.max(1, Math.round(fullHeight * scale));
     // Tile edges on whole device pixels, so lines stay crisp.
     const starts = (count: number) =>
-      Array.from({ length: count }, (_, i) => Math.round((line + i * pitch) * scale));
+      Array.from({ length: count }, (_, i) => Math.round((border + line + i * pitch) * scale));
     const ends = (count: number) =>
       Array.from({ length: count }, (_, i) =>
-        Math.round((line + i * pitch + chart.tilePx) * scale)
+        Math.round((border + line + i * pitch + chart.tilePx) * scale)
       );
     const left = starts(chart.tilesX);
     const right = ends(chart.tilesX);

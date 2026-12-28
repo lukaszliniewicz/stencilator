@@ -15,7 +15,8 @@
 //! Lightest-first coats and coat marks need format 9: a project of an earlier format that
 //! says nothing of them keeps darkest-first coats and plain margins, as it was made.
 //! Spread supports need format 10, fill plates format 11, film round the frame or colour
-//! names in marks format 12, and raised connectors fitted to their room format 13.
+//! names in marks format 12, raised connectors fitted to their room format 13, and a margin
+//! round tile stencils format 14.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -35,16 +36,19 @@ use crate::artwork::{ArtworkSettings, Size};
 use crate::chart::{ChartSettings, Sizing};
 use crate::colour::Rgb;
 use crate::drawing::parse_svg;
-use crate::geometry::{UM_PER_MM, um};
+use crate::geometry::{UM_PER_MM, mm, um};
 use crate::grid::{PixelGrid, read_grid};
-use crate::plate::{CoatOrder, FRAME_CLEARANCE_MM, FinishSettings, Mark, PlateSettings, RaisedSettings, SupportEdit};
+use crate::plate::{
+    CoatOrder, FRAME_CLEARANCE_MM, FinishSettings, MARGIN_MM, Mark, PlateSettings, RaisedSettings, SupportEdit,
+    check_tile_plates,
+};
 use crate::quantise::ColourMode;
 use crate::registration::{DEFAULT_RIM_MM, FRAME_RIM_MM, Film, frame_allowance_um};
 use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = ROOM_FORMAT;
+pub const FORMAT: u32 = TILE_MARGIN_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -60,6 +64,7 @@ const SPREAD_FORMAT: u32 = 10;
 const FILL_FORMAT: u32 = 11;
 const FILM_FORMAT: u32 = 12;
 const ROOM_FORMAT: u32 = 13;
+const TILE_MARGIN_FORMAT: u32 = 14;
 /// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
 const EARLIER_CLEARANCE_MM: f64 = 4.0;
 /// The raised connector width and thickness a project before [`ROOM_FORMAT`] took when it gave none.
@@ -293,6 +298,56 @@ pub struct Tiles {
     pub dpi: u32,
     /// Colour of the grid lines on the chart.
     pub grid_colour: Colour,
+    /// A solid margin round each stencil's grid; none when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin: Option<TileMargin>,
+}
+
+/// A solid margin round tile stencils, which can carry a key for a frame and a mark. The
+/// frame's settings mean the same as in free-form mode.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "project-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct TileMargin {
+    /// Width of the margin on every side in millimetres.
+    pub width_mm: f64,
+    /// Clearance in millimetres between the stencils and a keyed frame; no frame when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_clearance_mm: Option<f64>,
+    /// Width of the frame's rim in millimetres; 5 when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_rim_mm: Option<f64>,
+    /// How far the frame rises above the stencils in millimetres; level when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_extra_height_mm: Option<f64>,
+    /// Where film that covers the work around the frame goes, which cuts grooves for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_film: Option<Film>,
+    /// Gap in millimetres from the film clip's tongue to each wall of its groove; -0.05 when
+    /// omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_clip_clearance_mm: Option<f64>,
+    /// What is debossed into the margin: `none`, `number` for the number in the file name, or
+    /// `ral` for the nearest RAL Classic code. Tile stencils have no `coat` to mark.
+    pub mark: Mark,
+    /// Whether the mark adds the colour's name where it fits.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mark_name: bool,
+}
+
+impl Default for TileMargin {
+    fn default() -> Self {
+        TileMargin {
+            width_mm: PlateSettings::default().margin_mm,
+            registration_clearance_mm: None,
+            registration_rim_mm: None,
+            registration_extra_height_mm: None,
+            registration_film: None,
+            registration_clip_clearance_mm: None,
+            mark: Mark::Number,
+            mark_name: false,
+        }
+    }
 }
 
 impl Default for Tiles {
@@ -310,6 +365,7 @@ impl From<&ChartSettings> for Tiles {
             line_mm: settings.line_mm,
             dpi: settings.dpi,
             grid_colour: Colour([0, 0, 0]),
+            margin: None,
         }
     }
 }
@@ -602,6 +658,10 @@ impl Project {
                 TileSizing::Bed => self.stencils.bed_mm.into(),
                 _ => t.canvas_mm.into(),
             },
+            surround_mm: t.margin.map_or((0.0, 0.0), |margin| {
+                let (x, y) = surround_um(margin.width_mm, margin.registration_clearance_mm, margin.registration_rim_mm);
+                (mm(x), mm(y))
+            }),
             tile_mm: t.tile_mm,
             line_mm: t.line_mm,
             dpi: t.dpi,
@@ -615,7 +675,7 @@ impl Project {
     /// Takes tile mode's settings, and the colour settings both modes share.
     pub fn set_chart_settings(&mut self, settings: &ChartSettings) {
         let canvas = self.tiles.canvas_mm;
-        self.tiles = Tiles { grid_colour: self.tiles.grid_colour, ..Tiles::from(settings) };
+        self.tiles = Tiles { grid_colour: self.tiles.grid_colour, margin: self.tiles.margin, ..Tiles::from(settings) };
         if settings.sizing == Sizing::Bed {
             self.stencils.bed_mm = settings.canvas_mm.into();
             self.tiles.canvas_mm = canvas;
@@ -650,22 +710,15 @@ impl Project {
 
     fn artwork_bed_size(&self) -> Size {
         let f = &self.freeform;
-        // This accessor can be called before validation. Only convert usable dimensions;
-        // the plate settings still report any invalid value.
-        let rim = f.registration_rim_mm.filter(|width| FRAME_RIM_MM.contains(width)).unwrap_or(DEFAULT_RIM_MM);
-        let (x, y) = f
-            .registration_clearance_mm
-            .filter(|gap| FRAME_CLEARANCE_MM.contains(gap))
-            .map_or((0, 0), |gap| frame_allowance_um(um(gap), um(rim)));
+        let (x, y) = surround_um(f.margin_mm, f.registration_clearance_mm, f.registration_rim_mm);
         // Snap the available artwork area down to complete cells before grid() rounds
         // its result. This also keeps an exact bed fit after exporting in micrometres.
         let cell = f64::from(um(f.cell_mm).max(1));
-        let margins = 2.0 * f64::from(um(f.margin_mm));
-        let extent = |bed: f64, allowance| {
+        let extent = |bed: f64, surround| {
             // Keep exact micrometre values even if multiplying by 1000 introduces a rounding error.
             let nearest = (bed * UM_PER_MM).round_ties_even();
             let bed_um = if nearest / UM_PER_MM > bed { nearest - 1.0 } else { nearest };
-            ((bed_um - margins - f64::from(allowance)) / cell).floor() * cell / UM_PER_MM
+            ((bed_um - f64::from(surround)) / cell).floor() * cell / UM_PER_MM
         };
         Size::Within(extent(self.stencils.bed_mm[0], x), extent(self.stencils.bed_mm[1], y))
     }
@@ -681,6 +734,23 @@ impl Project {
             background: Colour(settings.background),
             seed: settings.seed,
         };
+    }
+
+    /// The settings of tile stencils with a margin for the engine (see
+    /// [`crate::plate::tile_plates`]), or none for plain stencils.
+    pub fn tile_plate_settings(&self) -> Option<PlateSettings> {
+        self.tiles.margin.map(|margin| PlateSettings {
+            thickness_mm: self.stencils.thickness_mm,
+            margin_mm: margin.width_mm,
+            bed_mm: self.stencils.bed_mm.into(),
+            registration_clearance_mm: margin.registration_clearance_mm,
+            registration_rim_mm: margin.registration_rim_mm,
+            registration_extra_height_mm: margin.registration_extra_height_mm,
+            registration_film: margin.registration_film,
+            registration_clip_clearance_mm: margin.registration_clip_clearance_mm,
+            finish: FinishSettings { mark: margin.mark, mark_name: margin.mark_name, ..FinishSettings::BARE },
+            ..PlateSettings::default()
+        })
     }
 
     /// Free-form mode's plate settings for the engine.
@@ -818,6 +888,13 @@ impl Project {
         } else {
             plates.check_values()?;
         }
+        if let Some(margin) = self.tile_plate_settings() {
+            if self.mode == Mode::Tiles {
+                check_tile_plates(&margin)?;
+            } else {
+                margin.check_values()?;
+            }
+        }
         let artwork = self.artwork_settings();
         if self.freeform.size == ArtworkSize::Bed {
             let Size::Within(w, h) = artwork.size else { unreachable!() };
@@ -877,7 +954,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if raised.into_iter().flatten().any(|r| r.fit_to_room) {
+        if self.tiles.margin.is_some() {
+            (TILE_MARGIN_FORMAT, "a margin round tile stencils")
+        } else if raised.into_iter().flatten().any(|r| r.fit_to_room) {
             (ROOM_FORMAT, "raised connectors fitted to their room")
         } else if freeform.registration_film.is_some()
             || freeform.registration_clip_clearance_mm.is_some()
@@ -919,6 +998,18 @@ impl Project {
             (BASE_FORMAT, "")
         }
     }
+}
+
+/// What a margin, and a frame if there is one, add to the width and height of the artwork.
+fn surround_um(margin_mm: f64, clearance_mm: Option<f64>, rim_mm: Option<f64>) -> (i32, i32) {
+    // This can be asked before validation. Only convert usable dimensions; the plate
+    // settings still report any invalid value.
+    let rim = rim_mm.filter(|width| FRAME_RIM_MM.contains(width)).unwrap_or(DEFAULT_RIM_MM);
+    let (x, y) = clearance_mm
+        .filter(|gap| FRAME_CLEARANCE_MM.contains(gap))
+        .map_or((0, 0), |gap| frame_allowance_um(um(gap), um(rim)));
+    let margins = 2 * um(if MARGIN_MM.contains(&margin_mm) { margin_mm } else { 0.0 });
+    (x + margins, y + margins)
 }
 
 /// Which settings whose defaults depend on the source a project or its settings give.
@@ -1230,8 +1321,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 14}"#),
-            "This project was saved by a newer version of Stencilator (format 14); this one opens up to format 13. \
+            message(r#"{"stencilator": 15}"#),
+            "This project was saved by a newer version of Stencilator (format 15); this one opens up to format 14. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1492,6 +1583,31 @@ mod tests {
             let kept = opened.freeform.raised_connectors.or(opened.freeform.inactive_raised_connectors);
             assert_eq!(kept, Some(RaisedSettings::EARLIER));
         }
+    }
+
+    #[test]
+    fn a_margin_round_tile_stencils_needs_format_fourteen_and_room_on_the_bed() {
+        let mut project = Project::new(Source::Picture { name: String::new(), data: Vec::new() });
+        project.tiles.sizing = TileSizing::Bed;
+        assert_eq!((project.tile_plate_settings(), project.chart_settings().surround_mm), (None, (0.0, 0.0)));
+        project.tiles.margin = Some(TileMargin { registration_clearance_mm: Some(0.3), ..TileMargin::default() });
+        project.check().unwrap();
+        // Margins of 10 mm, a rim of 5 mm and its clearance at both sides, and the key above.
+        assert_eq!(project.chart_settings().surround_mm, (30.6, 33.6));
+        let bytes = project.to_json();
+        let opened = read_project(&bytes).unwrap();
+        assert_eq!((opened.stencilator, opened.tiles), (14, project.tiles));
+        let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        older["stencilator"] = 13.into();
+        let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+        assert_eq!(refused, "A project with a margin round tile stencils needs format 14.");
+
+        // What the frame cannot hold is refused in tile mode, and waits while it is not used.
+        let margin = project.tiles.margin.as_mut().unwrap();
+        margin.registration_film = Some(Film::Clip);
+        assert!(project.check().unwrap_err().to_string().contains("10.2 mm wide"));
+        project.mode = Mode::Freeform;
+        project.check().unwrap();
     }
 
     #[test]

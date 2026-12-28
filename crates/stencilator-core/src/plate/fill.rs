@@ -45,6 +45,7 @@ impl Plate {
             overlap_limited: limited,
             fill: None,
             is_fill: true,
+            stem: self.stem,
         };
         if !settings.finish.is_bare() {
             let openings = fill.openings.clone();

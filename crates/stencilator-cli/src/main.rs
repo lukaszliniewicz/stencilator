@@ -8,6 +8,7 @@
 //! and writes the files, all or nothing.
 
 mod files;
+mod frame;
 mod freeform;
 mod mcp;
 mod sources;

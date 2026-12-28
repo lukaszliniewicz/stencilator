@@ -69,11 +69,15 @@ which has bridges drawn into the letters.
 ### Line up the colours
 
 Choose **Add keyed frame** from the plus button on the print bed, or enable it
-under **Plate & registration**. The key seats each plate the same way round.
+under **Plate & registration**, or under **Stencils** for tiles, where it comes with a
+solid margin round the grid. The key seats each plate the same way round.
 Adjust the rim width or its height above the plate there. With **Fit to bed**,
 a wider rim makes the artwork smaller to keep the frame inside the bed. Keep
 the frame still on the work and seat each plate against the same corner. The
 frame comes with the plates in the 3MF or STL ZIP.
+
+A tile stencil's margin also carries its number, or a RAL code, and is worth having
+without a frame: it is easier to hold and tape down.
 
 To protect the work around the frame, choose how to use **Masking film**
 (`--film` on the command line). Film or foil both do.
@@ -137,7 +141,8 @@ one tile per square under `--pixels` or `--fit-to-bed`; see
 artwork is sized as the web app sizes it: pixel art gets a tile per pixel,
 fitted to the bed, and a photo fills the canvas. Use `--merge` to combine
 paints and `--skip` to leave one out. Give `--stencils` a folder name to get
-individual STL files.
+individual STL files. Add `--registration` for a keyed frame, or `--margin 10` for just
+a numbered margin round each grid.
 
 Make a set with a keyed frame from an SVG drawing:
 

@@ -3,6 +3,7 @@
   // and the stencils of the ticked paints, together or one at a time.
   import type { Snippet } from 'svelte';
   import type { ChartFormat } from '../engine/client';
+  import FrameFiles from './FrameFiles.svelte';
   import { chartFileName, stencilFileName, stencilsZipName } from './names';
   import Segmented from './Segmented.svelte';
   import TileCanvas from './TileCanvas.svelte';
@@ -126,6 +127,11 @@
             <div class="about">
               <p class="what"><strong>{text.files.all(bench.stencilCount)}</strong></p>
               <p class="body">{text.files.allBody(s.thicknessMm)}</p>
+              {#if chart.margin?.frame}
+                <p class="body">
+                  {text.files.withFrame(chart.margin.frame.film?.clip !== undefined)}
+                </p>
+              {/if}
               {#if bench.unstencilled.length > 0}
                 <p class="body">{text.files.skipped(bench.unstencilled)}</p>
               {/if}
@@ -141,6 +147,8 @@
             </button>
           </div>
 
+          <FrameFiles {bench} thickness={s.thicknessMm} />
+
           <ul class="cards">
             {#each bench.colours as colour, i (i)}
               {@const name = stencilFileName(bench.base, chart.stencilNames[i] ?? '')}
@@ -152,6 +160,7 @@
                       colours={bench.colours}
                       width={cardWidth}
                       stencil={i}
+                      marginMm={chart.margin ? s.tileMargin.widthMm : 0}
                       {dark}
                       label={text.stencil.label(i, colour, chart.counts[i] ?? 0)}
                     />
@@ -183,6 +192,12 @@
           <ol>
             <li>{text.files.actualSize}</li>
             {#if bench.stencilsPossible}<li>{text.files.flat(chart.lineMm)}</li>{/if}
+            {#if bench.frame}
+              <li>{text.registration.seat}</li>
+              {#if bench.frame.film}
+                <li>{text.registration.filmUse[bench.frame.film.mode]}</li>
+              {/if}
+            {/if}
           </ol>
         </div>
       </section>

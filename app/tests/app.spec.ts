@@ -4049,6 +4049,55 @@ test('Tiles checks the saved bed in the preview and in Files', async ({ page }) 
   ).toBeFocused();
 });
 
+test('tile stencils get a margin with a number, a keyed frame and film grooves', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  await showBedTop(page);
+  const panel = settings(page);
+  const parts = bench(page).getByRole('combobox').first().locator('option');
+  const plain = await parts.count();
+
+  // From the bed, a frame brings the margin it needs.
+  await bench(page).getByRole('button', { name: 'Add to print' }).click();
+  await bench(page).getByRole('button', { name: 'Add keyed frame' }).click();
+  await openSection(panel, 'Stencils');
+  const margin = panel.getByRole('checkbox', { name: 'Solid margin round the grid' });
+  await expect(margin).toBeChecked();
+  await expect(panel.getByRole('checkbox', { name: 'Use a keyed frame' })).toBeChecked();
+  await expect(parts).toHaveCount(plain + 1);
+  await panel.getByRole('button', { name: 'Clipped on top', exact: true }).click();
+  await expect(panel.getByLabel('Rim width (mm)', { exact: true })).toHaveValue('10.2');
+  await expect(parts).toHaveCount(plain + 2);
+  await expect(panel.getByText(/^Each stencil: 2\d\d/)).toBeVisible();
+  // The tiles made room, so everything still fits the bed.
+  await expect(
+    bench(page)
+      .getByRole('region', { name: 'Print-bed fit' })
+      .getByText('Fits as drawn', { exact: true })
+  ).toBeVisible();
+
+  await saved(page);
+  await exportButton(page).click();
+  await expect(page.getByRole('button', { name: 'Save frame STL' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save clip STL' })).toBeVisible();
+  await expect(page.getByText('The zip has the frame and film clip too.')).toBeVisible();
+  const zip = page.getByRole('button', { name: 'Save all stencils' });
+  expect(await zipEntries(page, () => zip.click())).toBe(plain + 2);
+
+  // It is all kept with the project, and goes again with the margin.
+  await page.reload();
+  await openSection(panel, 'Stencils');
+  await expect(margin).toBeChecked();
+  await margin.uncheck();
+  await expect(panel.getByRole('checkbox', { name: 'Use a keyed frame' })).toHaveCount(0);
+  await exportButton(page).click();
+  await expect(page.getByRole('button', { name: 'Save all stencils' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Save frame STL' })).toHaveCount(0);
+  expect(await zipEntries(page, () => zip.click())).toBe(plain);
+});
+
 test('a Tiles recovery download uses the committed bed after a later save fails', async ({
   page
 }) => {

@@ -154,7 +154,7 @@ Use the same `design` with `export_stencil`, plus a new `"path"`, for example
 | --- | --- |
 | `.stencilator` | Editable project, with its artwork embedded, for the app or CLI |
 | `.json` | Full check report, including any locations omitted from the tool result |
-| `.zip` | One STL per plate and fill plate, plus the registration frame and film clip if present |
+| `.zip` | One STL per plate, fill plate or tile stencil, plus the registration frame and film clip if present |
 | `.3mf` | Free-form print set with named, coloured plates and any frame and film clip |
 | `.pdf`, `.png`, `.jpg`, `.jpeg` | Tile-mode paint chart with grid lines |
 
@@ -166,7 +166,9 @@ follow pixel art use `"settings": {"tiles": {"sizing": "pixels"}}`. An SVG
 drawn as pixel art, with filled squares on one grid and no curves, outlines or
 text, can use tile mode too: set
 `"settings": {"mode": "tiles", "tiles": {"sizing": "pixels"}}` and each square
-becomes a tile, or use `"sizing": "bed"` to fit those squares to the bed. The
+becomes a tile, or use `"sizing": "bed"` to fit those squares to the bed. For a keyed
+frame round tile stencils, add
+`"margin": {"registration_clearance_mm": 0.3}` to `tiles`. The
 default `"canvas"` sizing resamples the drawing to a grid instead.
 
 For SVG supplied directly, use `kind: "svg"` and put the complete drawing in

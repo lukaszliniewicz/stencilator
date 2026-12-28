@@ -468,6 +468,17 @@ fn checks_pixel_art_and_exports_the_same_chart_and_stencils_as_the_cli() {
     assert_eq!(session.export(&design, "wrong.3mf")["isError"], true);
     assert!(!dir.join("wrong.3mf").exists());
 
+    // With a margin, the zip carries the frame as the command line's does.
+    let mut framed = design.clone();
+    framed["settings"]["tiles"]["margin"] = json!({"width_mm": 8, "registration_clearance_mm": 0.3});
+    let args =
+        "tiles fox.png --pixels --tile 2 --merge 9c3d17=e8772e --margin 8 --registration --stencils framed-cli.zip";
+    let mut expected = cli(dir, &args.split(' ').collect::<Vec<_>>());
+    expected["written"] = json!([]);
+    assert_eq!(session.check(&framed), expected);
+    session.save(&framed, "framed-mcp.zip");
+    same_file(dir, "framed-mcp.zip", "framed-cli.zip");
+
     // The same fox drawn as squares in an SVG gives the same chart once set to tiles.
     fs::write(dir.join("fox.svg"), include_bytes!("../../../fixtures/pixel-art/fox.svg")).unwrap();
     let mut drawn = design.clone();

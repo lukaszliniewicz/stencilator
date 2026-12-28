@@ -149,6 +149,8 @@ export const text = {
     saving: 'Saving…',
     stencils: 'Stencils, one per ticked paint',
     all: (n: number) => `All ${plural(n, 'stencil', 'stencils')}`,
+    withFrame: (clip: boolean) =>
+      clip ? 'The zip has the frame and film clip too.' : 'The zip has the frame too.',
     skipped: (colours: string[]) =>
       `No stencil for ${list.format(colours.map(hex))}: tick a paint in the list to add one.`,
     noneTicked: 'Every paint is unticked, so there are no stencils. Tick the paints that need one.',
@@ -450,7 +452,7 @@ export const text = {
       'One tile per artwork pixel. Tile side and line width set the physical size without changing the grid.',
     canvas:
       'The tile side and line width determine how many tiles fit. The grid may combine several pixels into one tile and lose detail.',
-    bed: 'Keeps one tile per artwork pixel and calculates the largest tile side that fits your printer bed, including the outer lines.',
+    bed: 'Keeps one tile per artwork pixel and calculates the largest tile side that fits your printer bed, including the outer lines and any margin and frame.',
     freeformBed:
       'Sizes the artwork to fit the bed as drawn, allowing for the plate margin and, when enabled, the entire registration frame.',
     supports:
@@ -722,6 +724,13 @@ export const text = {
     loading: 'Drawing the spray preview…',
     preview: 'Spray preview from the openings at the work face',
     note: 'From the openings against the work. Spray angle and paint bleed aren’t simulated.'
+  },
+
+  tileMargin: {
+    enable: 'Solid margin round the grid',
+    width: 'Margin (mm)',
+    note: 'A margin is easier to handle and tape down. It can carry the stencil’s number and a key for a registration frame.',
+    size: (w: number, h: number) => `Each stencil: ${bedSize(w, h)}`
   },
 
   registration: {

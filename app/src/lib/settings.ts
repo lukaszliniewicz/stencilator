@@ -4,6 +4,7 @@ import type {
   CoatOrder,
   Mark,
   Mode,
+  ProjectFrame,
   ProjectMode,
   ProjectSettings,
   RaisedDimensions,
@@ -20,7 +21,31 @@ export type SizeMode = 'natural' | 'width' | 'height' | 'within' | 'bed';
 /** Film round the frame: none, cut to go under it, or clipped on top of it. */
 type FilmPlace = 'none' | 'under' | 'clip';
 
-export interface Settings {
+/** A keyed frame for the stencils of either mode. */
+export interface FrameSettings {
+  /** Gap between the stencils and the frame, which there is only with one. */
+  registrationClearanceMm: number | null;
+  registrationRimMm: number;
+  registrationExtraHeightMm: number | null;
+  /** Where film that covers the work around the frame goes. */
+  film: FilmPlace;
+  /** Gap from the film clip's tongue to each wall of its groove. It suits a printer. */
+  clipClearanceMm: number;
+}
+
+/** A solid margin round each tile stencil's grid. */
+export interface TileMargin extends FrameSettings {
+  on: boolean;
+  widthMm: number;
+  mark: TileMark;
+  /** Add the colour's name to the mark. */
+  markName: boolean;
+}
+
+/** Tile stencils go on in any order, so they have no coat to be marked with. */
+export type TileMark = Exclude<Mark, 'coat'>;
+
+export interface Settings extends FrameSettings {
   projectMode: ProjectMode;
   sizing: Sizing;
   canvasWidthMm: number;
@@ -28,6 +53,7 @@ export interface Settings {
   tileMm: number;
   lineMm: number;
   dpi: number;
+  tileMargin: TileMargin;
   mode: Mode;
   colours: number;
   /** `#rrggbb`, the colour of the canvas, which also shows through transparent parts. */
@@ -61,13 +87,6 @@ export interface Settings {
   /** How far each fill plate window reaches beyond its bridge. */
   fillOverlapMm: number;
   supportEdits: SupportEdit[];
-  registrationClearanceMm: number | null;
-  registrationRimMm: number;
-  registrationExtraHeightMm: number | null;
-  /** Where film that covers the work around the frame goes. */
-  film: FilmPlace;
-  /** Gap from the film clip's tongue to each wall of its groove. It suits a printer. */
-  clipClearanceMm: number;
   paintOrder: string[];
   /** The order of coats `paintOrder` leaves out: lightest first, or darkest first as made before. */
   coatOrder: CoatOrder;
@@ -88,6 +107,14 @@ export interface Settings {
   stencilCanvasColour: boolean;
 }
 
+const NO_FRAME: FrameSettings = {
+  registrationClearanceMm: null,
+  registrationRimMm: 5,
+  registrationExtraHeightMm: null,
+  film: 'none',
+  clipClearanceMm: -0.05
+};
+
 /** The engine's own defaults, so the app and the command line agree. */
 const DEFAULTS: Readonly<Settings> = {
   projectMode: 'tiles',
@@ -97,6 +124,13 @@ const DEFAULTS: Readonly<Settings> = {
   tileMm: 5,
   lineMm: 0.8,
   dpi: 300,
+  tileMargin: {
+    on: false,
+    widthMm: 10,
+    ...NO_FRAME,
+    mark: 'number',
+    markName: false
+  },
   mode: 'colour',
   colours: 16,
   background: '#ffffff',
@@ -124,11 +158,7 @@ const DEFAULTS: Readonly<Settings> = {
   fillPlates: false,
   fillOverlapMm: 1,
   supportEdits: [],
-  registrationClearanceMm: null,
-  registrationRimMm: 5,
-  registrationExtraHeightMm: null,
-  film: 'none',
-  clipClearanceMm: -0.05,
+  ...NO_FRAME,
   paintOrder: [],
   coatOrder: 'lightest',
   mark: 'coat',
@@ -151,6 +181,7 @@ const DEFAULTS: Readonly<Settings> = {
 const PIXEL_ART_MIN_TILE_MM = 1;
 
 const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[];
+const MARGIN_KEYS = Object.keys(DEFAULTS.tileMargin) as (keyof TileMargin)[];
 const MODES: readonly string[] = ['colour', 'greyscale', 'black-white'] satisfies Mode[];
 const SIZINGS: readonly string[] = ['pixels', 'canvas', 'bed'] satisfies Sizing[];
 const SIZES: readonly string[] = [
@@ -239,11 +270,10 @@ export function sanitise(value: unknown): Settings {
     fillPlates: stored.fillPlates === true,
     fillOverlapMm: number('fillOverlapMm'),
     supportEdits: [],
-    registrationClearanceMm: null,
-    registrationRimMm: DEFAULTS.registrationRimMm,
-    registrationExtraHeightMm: null,
-    film: 'none',
+    ...NO_FRAME,
     clipClearanceMm: number('clipClearanceMm'),
+    // A margin suits one picture, like a frame, but its clip fits the same printer.
+    tileMargin: { ...DEFAULTS.tileMargin, clipClearanceMm: number('clipClearanceMm') },
     paintOrder: [],
     coatOrder: stored.coatOrder === 'darkest' ? 'darkest' : DEFAULTS.coatOrder,
     // Settings remembered before coat marks had no mark by default, not by choice.
@@ -347,7 +377,7 @@ function roundTiesEven(value: number): number {
 }
 
 /** How far a new frame stands above the plates. */
-export const NEW_FRAME_HEIGHT_MM = 0.6;
+const NEW_FRAME_HEIGHT_MM = 0.6;
 
 /** The least rim and frame height for film, in micrometres, and the rim a narrower one gets. */
 const FILM_ROOM = {
@@ -355,18 +385,38 @@ const FILM_ROOM = {
   clip: { rim: 10_200, height: 2_400, giveRimMm: 10.2 }
 } as const;
 
-/** The rim and height to give a frame for film, as the engine works them out, or what it has. */
-export function filmRoom(
-  s: Settings,
-  film: keyof typeof FILM_ROOM
-): Pick<Settings, 'registrationRimMm' | 'registrationExtraHeightMm'> {
+/** No margin yet, for a new picture. Its clip would fit the same printer as any other. */
+export const newMargin = ({ clipClearanceMm }: Settings): TileMargin => ({
+  ...DEFAULTS.tileMargin,
+  clipClearanceMm
+});
+
+/** The changes that turn a frame on, a little above the stencils, or off. */
+export function toggledFrame(frame: FrameSettings): Partial<FrameSettings> {
+  const height = frame.registrationExtraHeightMm;
+  return frame.registrationClearanceMm === null
+    ? {
+        registrationClearanceMm: 0.3,
+        registrationExtraHeightMm: height ?? NEW_FRAME_HEIGHT_MM
+      }
+    : { registrationClearanceMm: null, registrationExtraHeightMm: height ?? 0 };
+}
+
+/** The changes that put film round a frame: it needs a wider rim and may need more height. */
+export function withFilm(
+  frame: FrameSettings,
+  film: FilmPlace,
+  thicknessMm: number
+): Partial<FrameSettings> {
+  if (film === 'none') return { film };
   const room = FILM_ROOM[film];
   // The thickness is rounded first, as the engine does, or the sum can fall a micrometre short.
-  const height = (room.height - micrometres(s.thicknessMm)) / 1_000;
-  const now = s.registrationExtraHeightMm ?? NEW_FRAME_HEIGHT_MM;
+  const height = (room.height - micrometres(thicknessMm)) / 1_000;
+  const now = frame.registrationExtraHeightMm ?? NEW_FRAME_HEIGHT_MM;
   return {
+    film,
     registrationRimMm:
-      micrometres(s.registrationRimMm) < room.rim ? room.giveRimMm : s.registrationRimMm,
+      micrometres(frame.registrationRimMm) < room.rim ? room.giveRimMm : frame.registrationRimMm,
     registrationExtraHeightMm: height > now ? height : now
   };
 }
@@ -444,7 +494,9 @@ export function equalSettings(a: Settings, b: Settings): boolean {
             edit.raised?.roof === other.raised?.roof
           );
         })
-      : same(a[key], b[key])
+      : key === 'tileMargin'
+        ? MARGIN_KEYS.every((field) => Object.is(a.tileMargin[field], b.tileMargin[field]))
+        : same(a[key], b[key])
   );
 }
 
@@ -528,6 +580,42 @@ function artworkSize(settings: Settings): ArtworkSize {
   }
 }
 
+function toProjectFrame(s: FrameSettings): ProjectFrame {
+  const clearance = s.registrationClearanceMm;
+  const on = clearance !== null;
+  const height = s.registrationExtraHeightMm;
+  // Hidden fields must not block saving. With the frame off, explicit zero remembers a
+  // flush frame; an absent height means use the browser default when first enabled.
+  const keepRim =
+    s.registrationRimMm !== NO_FRAME.registrationRimMm &&
+    (on || inRange(s.registrationRimMm, FRAME_RIM_MM));
+  const keepHeight =
+    height !== null && (on ? height !== 0 : inRange(height, FRAME_EXTRA_HEIGHT_MM));
+  const keepClip =
+    s.film === 'clip' &&
+    s.clipClearanceMm !== NO_FRAME.clipClearanceMm &&
+    (on || inRange(s.clipClearanceMm, CLIP_CLEARANCE_MM));
+  return {
+    ...(on ? { registration_clearance_mm: entered(clearance) } : {}),
+    ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
+    ...(keepHeight ? { registration_extra_height_mm: entered(height) } : {}),
+    ...(s.film === 'none' ? {} : { registration_film: s.film }),
+    ...(keepClip ? { registration_clip_clearance_mm: entered(s.clipClearanceMm) } : {})
+  };
+}
+
+function fromProjectFrame(f: ProjectFrame): FrameSettings {
+  // A frame in use that says nothing of its height is level with the plate.
+  const height = f.registration_clearance_mm === undefined ? null : 0;
+  return {
+    registrationClearanceMm: f.registration_clearance_mm ?? null,
+    registrationRimMm: f.registration_rim_mm ?? NO_FRAME.registrationRimMm,
+    registrationExtraHeightMm: f.registration_extra_height_mm ?? height,
+    film: f.registration_film ?? 'none',
+    clipClearanceMm: f.registration_clip_clearance_mm ?? NO_FRAME.clipClearanceMm
+  };
+}
+
 export function toProjectSettings(s: Settings): ProjectSettings {
   const raised = {
     width_mm: entered(s.connectorWidthMm),
@@ -552,21 +640,6 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       !s.chamferFeet ||
       !s.smoothJoins ||
       !s.fitToRoom);
-  const frameClearance = s.registrationClearanceMm;
-  const frameOn = frameClearance !== null;
-  const frameHeight = s.registrationExtraHeightMm;
-  // Hidden fields must not block saving. With the frame off, explicit zero remembers a
-  // flush frame; an absent height means use the browser default when first enabled.
-  const keepRim =
-    s.registrationRimMm !== DEFAULTS.registrationRimMm &&
-    (frameOn || inRange(s.registrationRimMm, FRAME_RIM_MM));
-  const keepHeight =
-    frameHeight !== null &&
-    (frameOn ? frameHeight !== 0 : inRange(frameHeight, FRAME_EXTRA_HEIGHT_MM));
-  const keepClip =
-    s.film === 'clip' &&
-    s.clipClearanceMm !== DEFAULTS.clipClearanceMm &&
-    (frameOn || inRange(s.clipClearanceMm, CLIP_CLEARANCE_MM));
   // A hidden fill overlap falls back to the default rather than block other bridges.
   const fillOverlap =
     s.supportKind === 'flat' || inRange(s.fillOverlapMm, FILL_OVERLAP_MM)
@@ -581,7 +654,17 @@ export function toProjectSettings(s: Settings): ProjectSettings {
       tile_mm: entered(s.tileMm),
       line_mm: entered(s.lineMm),
       dpi: whole(s.dpi),
-      grid_colour: s.gridColour
+      grid_colour: s.gridColour,
+      ...(s.tileMargin.on
+        ? {
+            margin: {
+              width_mm: entered(s.tileMargin.widthMm),
+              ...toProjectFrame(s.tileMargin),
+              mark: s.tileMargin.mark,
+              ...(s.tileMargin.markName ? { mark_name: true } : {})
+            }
+          }
+        : {})
     },
     freeform: {
       size: artworkSize(s),
@@ -598,11 +681,7 @@ export function toProjectSettings(s: Settings): ProjectSettings {
         : {}),
       ...(s.supportKind !== 'raised' && customRaised ? { inactive_raised_connectors: raised } : {}),
       ...(s.supportEdits.length ? { support_edits: s.supportEdits } : {}),
-      ...(frameOn ? { registration_clearance_mm: entered(frameClearance) } : {}),
-      ...(keepRim ? { registration_rim_mm: entered(s.registrationRimMm) } : {}),
-      ...(keepHeight ? { registration_extra_height_mm: entered(frameHeight) } : {}),
-      ...(s.film === 'none' ? {} : { registration_film: s.film }),
-      ...(keepClip ? { registration_clip_clearance_mm: entered(s.clipClearanceMm) } : {}),
+      ...toProjectFrame(s),
       ...(s.paintOrder.length ? { paint_order: s.paintOrder } : {}),
       ...(s.coatOrder === DEFAULTS.coatOrder ? {} : { coat_order: s.coatOrder }),
       ...(s.spreadSupports ? {} : { spread_supports: false }),
@@ -648,6 +727,15 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     lineMm: t.line_mm,
     dpi: t.dpi,
     gridColour: t.grid_colour,
+    tileMargin: t.margin
+      ? {
+          on: true,
+          widthMm: t.margin.width_mm,
+          ...fromProjectFrame(t.margin),
+          mark: t.margin.mark,
+          markName: t.margin.mark_name ?? false
+        }
+      : DEFAULTS.tileMargin,
     mode: p.colours.mode,
     colours: p.colours.count,
     background: p.colours.background,
@@ -671,11 +759,7 @@ export function fromProjectSettings(p: ProjectSettings): Settings {
     fillPlates: f.fill_overlap_mm !== undefined,
     fillOverlapMm: f.fill_overlap_mm ?? DEFAULTS.fillOverlapMm,
     supportEdits: f.support_edits ?? [],
-    registrationClearanceMm: f.registration_clearance_mm ?? null,
-    registrationRimMm: f.registration_rim_mm ?? DEFAULTS.registrationRimMm,
-    registrationExtraHeightMm: f.registration_extra_height_mm ?? null,
-    film: f.registration_film ?? 'none',
-    clipClearanceMm: f.registration_clip_clearance_mm ?? DEFAULTS.clipClearanceMm,
+    ...fromProjectFrame(f),
     paintOrder: f.paint_order ?? [],
     coatOrder: f.coat_order ?? DEFAULTS.coatOrder,
     mark: f.finish?.mark ?? DEFAULTS.mark,

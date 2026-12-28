@@ -319,12 +319,12 @@
     >
       {#snippet corners()}
         <div class="corner">
-          {#if bench.isFreeform && !bench.supportDraft}
+          {#if !bench.supportDraft}
             <BedAdd
               bridge={!!part.plate &&
                 part.plate === bench.selectedPlate &&
                 bench.supportKind !== 'none'}
-              frame={bench.settings.registrationClearanceMm !== null}
+              frame={bench.frameSettings.registrationClearanceMm !== null}
               busy={!bench.ready || bench.checkingSupport}
               addBridge={() => {
                 bench.editSupport();

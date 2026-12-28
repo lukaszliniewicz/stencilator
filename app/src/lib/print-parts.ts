@@ -1,4 +1,4 @@
-import type { BedFit, PlateReport } from '../engine/client';
+import type { BedFit, FrameReport, PlateReport } from '../engine/client';
 import { fillPartId, type PartId } from './part-id';
 import { text } from './text';
 import type { Workbench } from './workbench.svelte';
@@ -44,49 +44,48 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
         }
       ];
     });
-    const frame = build.frame;
-    if (frame) {
-      parts.push({
-        id: 'frame',
-        name: text.registration.heading,
-        width: frame.width_mm,
-        depth: frame.height_mm,
-        height: frame.thickness_mm ?? build.thicknessMm,
-        fit: frame.bed_fit
-      });
-      const clip = frame.film?.clip;
-      if (clip) {
-        parts.push({
-          id: 'clip',
-          name: text.registration.clip,
-          width: frame.width_mm,
-          depth: frame.height_mm,
-          height: clip.thickness_mm,
-          fit: frame.bed_fit
-        });
-      }
-    }
-    return parts;
+    return [...parts, ...frameParts(build.frame, build.thicknessMm)];
   }
 
   const chart = bench.chart;
   if (!chart || !bench.stencilsPossible || !bench.stencilCount) return [];
-  const fit = chart.bedFit;
+  const { margin } = chart;
+  const thickness = bench.settings.thicknessMm;
+  const fit = margin ? margin.bed_fit : chart.bedFit;
   if (!fit) return null;
-  return bench.colours.flatMap((colour, index) =>
+  const stencils = bench.colours.flatMap((colour, index) =>
     bench.unstencilled.includes(colour)
       ? []
       : [
           {
             id: index,
             name: text.bed.tilePart(index, colour),
-            width: chart.widthMm,
-            depth: chart.heightMm,
-            height: bench.settings.thicknessMm,
+            width: margin?.width_mm ?? chart.widthMm,
+            depth: margin?.height_mm ?? chart.heightMm,
+            height: thickness,
             fit
           }
         ]
   );
+  return [...stencils, ...frameParts(margin?.frame, thickness)];
+}
+
+/** The frame and its film clip, which one print of each serves the whole set. */
+function frameParts(frame: FrameReport | undefined, thickness: number): PrintPart[] {
+  if (!frame) return [];
+  const part = { width: frame.width_mm, depth: frame.height_mm, fit: frame.bed_fit };
+  const clip = frame.film?.clip;
+  return [
+    {
+      ...part,
+      id: 'frame',
+      name: text.registration.heading,
+      height: frame.thickness_mm ?? thickness
+    },
+    ...(clip
+      ? [{ ...part, id: 'clip' as const, name: text.registration.clip, height: clip.thickness_mm }]
+      : [])
+  ];
 }
 
 /** Top projection of the very mesh that the slicer receives, including the frame key and supports. */

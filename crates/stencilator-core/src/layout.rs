@@ -183,7 +183,8 @@ pub fn pixel_layout(grid: (u32, u32), tile_mm: f64, line_mm: f64, dpi: u32) -> R
 }
 
 /// Fits the existing pixel grid on a bed by changing the tile side, never the grid.
-/// The outer lines count, and a quarter-turn is used when it allows larger tiles.
+/// The outer lines count, `surround_mm` is what a margin and frame add to the grid's width
+/// and height, and a quarter-turn is used when it allows larger tiles.
 ///
 /// # Errors
 ///
@@ -193,11 +194,18 @@ pub fn pixel_layout(grid: (u32, u32), tile_mm: f64, line_mm: f64, dpi: u32) -> R
     clippy::cast_sign_loss,
     reason = "the bed and DPI are range checked by the chart"
 )]
-pub(crate) fn bed_layout(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Result<GridLayout, Error> {
+pub(crate) fn bed_layout(
+    grid: (u32, u32),
+    bed_mm: (f64, f64),
+    surround_mm: (f64, f64),
+    line_mm: f64,
+    dpi: u32,
+) -> Result<GridLayout, Error> {
     // Reuse the pixel grid's bounds check and the exact rounding of grid lines.
     let mut layout = pixel_layout(grid, 1.0, line_mm, dpi)?;
     let line = i64::from(layout.line_px);
-    let available = |side: f64| {
+    let available = |bed: f64, surround: f64| {
+        let side = (bed - surround).max(0.0);
         let estimate = (side / MM_PER_INCH * f64::from(dpi)).floor() as u32;
         // At a pixel boundary use the same conversion as the exported footprint.
         let whole = if layout.px_to_mm(u64::from(estimate + 1)) <= side {
@@ -207,13 +215,20 @@ pub(crate) fn bed_layout(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi
         };
         i64::from(whole) - line
     };
-    let (w, h) = (available(bed_mm.0), available(bed_mm.1));
-    let pitch = |w: i64, h: i64| w.div_euclid(i64::from(grid.0)).min(h.div_euclid(i64::from(grid.1)));
-    let tile = pitch(w, h).max(pitch(h, w)) - line;
+    let pitch = |width: f64, depth: f64| {
+        let (w, h) = (available(width, surround_mm.0), available(depth, surround_mm.1));
+        w.div_euclid(i64::from(grid.0)).min(h.div_euclid(i64::from(grid.1)))
+    };
+    let tile = pitch(bed_mm.0, bed_mm.1).max(pitch(bed_mm.1, bed_mm.0)) - line;
     if tile < 1 {
         return Err(Error::Layout(
-            "The lines leave no room for tiles on this bed. Use narrower lines, fewer artwork pixels or a larger bed."
-                .to_owned(),
+            if surround_mm == (0.0, 0.0) {
+                "The lines leave no room for tiles on this bed. Use narrower lines, fewer artwork pixels or a larger bed."
+            } else {
+                "The margin, frame and lines leave no room for tiles on this bed. Use a smaller margin or rim, narrower \
+                 lines, fewer artwork pixels or a larger bed."
+            }
+            .to_owned(),
         ));
     }
     layout.tile_px = px(tile)?;
@@ -268,17 +283,17 @@ mod tests {
 
     #[test]
     fn bed_fit_sizes_the_original_grid_including_its_outer_lines() {
-        let grid = bed_layout((20, 10), (55.04, 100.04), 0.8, 254).unwrap();
+        let grid = bed_layout((20, 10), (55.04, 100.04), (0.0, 0.0), 0.8, 254).unwrap();
         assert_eq!((grid.tiles_x, grid.tiles_y, grid.tile_px, grid.line_px), (20, 10, 41, 8));
         assert!(grid.width_mm() <= 100.04 && grid.height_mm() <= 55.04);
         assert!(GridLayout { tile_px: grid.tile_px + 1, ..grid }.width_mm() > 100.04);
-        assert!(bed_layout((100, 100), (50.0, 50.0), 0.8, 254).is_err());
+        assert!(bed_layout((100, 100), (50.0, 50.0), (0.0, 0.0), 0.8, 254).is_err());
     }
 
     #[test]
     fn bed_fit_uses_the_exported_dimensions_at_pixel_boundaries() {
         for (side, dpi, expected) in [(51.562, 300, 609), (56.388, 150, 332)] {
-            let grid = bed_layout((1, 1), (side, side), 0.0, dpi).unwrap();
+            let grid = bed_layout((1, 1), (side, side), (0.0, 0.0), 0.0, dpi).unwrap();
             assert_eq!(grid.tile_px, expected);
             assert!(grid.width_mm() <= side);
             assert!(GridLayout { tile_px: grid.tile_px + 1, ..grid }.width_mm() > side);

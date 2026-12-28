@@ -44,18 +44,21 @@ import {
 import {
   equalSettings,
   fromProjectSettings,
-  filmRoom,
   guessSizing,
   isSkipped,
-  NEW_FRAME_HEIGHT_MM,
+  newMargin,
   normaliseDefaults,
   raisedDimensions,
   raisedDimensionsFit,
   resizedOverrides,
   sanitise,
-  toProjectSettings,
+  toggledFrame,
   toggledStencil,
-  type Settings
+  toProjectSettings,
+  withFilm,
+  type FrameSettings,
+  type Settings,
+  type TileMargin
 } from './settings';
 import { readStored } from './storage';
 import { text } from './text';
@@ -149,6 +152,7 @@ const fittedToArtwork = ({ settings, fonts }: Edit): boolean =>
   settings.skipped.length > 0 ||
   settings.stencilCanvasColour ||
   settings.registrationClearanceMm !== null ||
+  settings.tileMargin.on ||
   settings.paintOrder.length > 0 ||
   settings.supportEdits.length > 0;
 
@@ -294,6 +298,16 @@ export class Workbench {
     this.#paintedPaths?.forBuild === this.freeform ? this.#paintedPaths?.coats : undefined
   );
   readonly supportKind = $derived(this.settings.supportKind);
+  /** The frame made for the stencils of the current mode. */
+  readonly frame = $derived(this.isFreeform ? this.freeform?.frame : this.chart?.margin?.frame);
+  /** What the current mode asks of its frame: tile stencils have one only with a margin. */
+  readonly frameSettings = $derived<FrameSettings>(
+    this.isFreeform
+      ? this.settings
+      : this.settings.tileMargin.on
+        ? this.settings.tileMargin
+        : { ...this.settings.tileMargin, registrationClearanceMm: null }
+  );
   readonly supportEndsSet = $derived(
     this.supportDraft?.ends.flat().every((v) => Number.isInteger(v) && Math.abs(v) <= 2 ** 30) ??
       false
@@ -514,10 +528,9 @@ export class Workbench {
   /** Whether the frame or clip on the bed no longer exists. A fill plate falls back by itself. */
   #bedPartGone(): boolean {
     if (this.bedPart !== 'frame' && this.bedPart !== 'clip') return false;
+    const frame = this.frameSettings;
     return (
-      !this.isFreeform ||
-      this.settings.registrationClearanceMm === null ||
-      (this.bedPart === 'clip' && this.settings.film !== 'clip')
+      frame.registrationClearanceMm === null || (this.bedPart === 'clip' && frame.film !== 'clip')
     );
   }
 
@@ -546,22 +559,29 @@ export class Workbench {
     this.profileId = profileId;
   };
 
-  toggleFrame = (): void => {
-    if (this.settings.registrationClearanceMm === null) {
+  /** Changes the frame of the current mode. One for tile stencils brings a margin with it. */
+  setFrame = (changes: Partial<FrameSettings>): void => {
+    if (this.isFreeform) {
+      const keys = Object.keys(changes) as (keyof FrameSettings)[];
+      if (keys.every((key) => Object.is(this.settings[key], changes[key]))) return;
       this.#changing();
-      this.settings.registrationClearanceMm = 0.3;
-      this.settings.registrationExtraHeightMm ??= NEW_FRAME_HEIGHT_MM;
-    } else {
-      this.change('registrationClearanceMm', null);
-      this.settings.registrationExtraHeightMm ??= 0;
-    }
+      Object.assign(this.settings, changes);
+      if (this.#bedPartGone()) this.bedPart = null;
+    } else this.setMargin({ ...changes, on: true });
+  };
+
+  setMargin = (changes: Partial<TileMargin>): void => {
+    this.change('tileMargin', { ...this.settings.tileMargin, ...changes });
+  };
+
+  toggleFrame = (): void => {
+    this.setFrame(toggledFrame(this.frameSettings));
   };
 
   /** Film needs a wider rim and may need more height, so make room for it as it is chosen. */
-  setFilm = (film: Settings['film']): void => {
-    if (this.settings.film === film) return;
-    this.change('film', film);
-    if (film !== 'none') Object.assign(this.settings, filmRoom(this.settings, film));
+  setFilm = (film: FrameSettings['film']): void => {
+    if (this.frameSettings.film === film) return;
+    this.setFrame(withFilm(this.frameSettings, film, this.settings.thicknessMm));
   };
 
   setSupportKind = (kind: 'none' | SupportKind): void => {
@@ -1123,6 +1143,7 @@ export class Workbench {
         this.settings.registrationRimMm = 5;
         this.settings.registrationExtraHeightMm = null;
         this.settings.film = 'none';
+        this.settings.tileMargin = newMargin(this.settings);
         this.settings.paintOrder = [];
         this.settings.supportEdits = [];
         if (source.kind !== 'picture' && this.settings.sizeMode !== 'bed')
@@ -1280,16 +1301,16 @@ export class Workbench {
   };
 
   saveFrame = (): Promise<void> => {
-    const frame = this.freeform?.frame;
-    if (!this.ready || !this.isFreeform || !frame) return Promise.resolve();
+    const frame = this.frame;
+    if (!this.ready || !frame) return Promise.resolve();
     return this.#save(stencilFileName(this.base, frame.file), 'model/stl', () =>
       this.#engine.frameFile()
     );
   };
 
   saveClip = (): Promise<void> => {
-    const clip = this.freeform?.frame?.film?.clip;
-    if (!this.ready || !this.isFreeform || !clip) return Promise.resolve();
+    const clip = this.frame?.film?.clip;
+    if (!this.ready || !clip) return Promise.resolve();
     return this.#save(stencilFileName(this.base, clip.file), 'model/stl', () =>
       this.#engine.clipFile()
     );

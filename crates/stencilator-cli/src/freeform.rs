@@ -8,15 +8,15 @@ use serde_json::{Value, json};
 use stencilator_core::artwork::{LabelMap, label_drawing, label_picture};
 use stencilator_core::colour::Rgb;
 use stencilator_core::drawing::{parse_svg, text_drawing};
-use stencilator_core::geometry::BedFit;
 use stencilator_core::plate::{
     CoatOrder, Mark, Plate, PlateProblems, PlateReport, PlateSettings, RaisedSettings, RoofProfile, Spot, SupportKind,
     build_plates, inspect_plate, plate_files, plate_parts, plates_3mf, registration_frame, reports_json,
 };
 use stencilator_core::project::{ArtworkSize, Colour, Freeform, Mode, Project, Source};
-use stencilator_core::registration::{DEFAULT_RIM_MM, Film, FilmReport, Frame, FrameReport};
+use stencilator_core::registration::{Frame, FrameReport};
 use stencilator_core::{source, zip};
 
+use crate::frame::{self, FRAME, FrameArgs};
 use crate::sources::{Input, embed_fonts, font_data};
 use crate::{ColourArgs, StencilArgs, files, hex, is_zip, parse_colour, parse_size, stencil_destinations};
 
@@ -146,30 +146,8 @@ pub(crate) struct FreeformArgs {
     /// given this; pass =false to go back to it.
     #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Plates")]
     spread_supports: Option<bool>,
-    /// Key the plates to one registration frame (0.3 mm clearance at each edge).
-    /// Pass =MM to set the clearance, or =0 for plain plates.
-    #[arg(
-        long,
-        value_name = "MM",
-        num_args = 0..=1,
-        require_equals = true,
-        default_missing_value = "0.3",
-        help_heading = "Plates"
-    )]
-    registration: Option<f64>,
-    /// Help with film that covers the work around the frame. under cuts one groove into the
-    /// rim: cut the film along it, then put the film on the work and the frame on the film.
-    /// clip cuts two and adds a clip: lay the film over the frame, press it into the outer
-    /// groove with the clip and trim it along the inner one. A frame without room for them
-    /// gets a rim of 8 mm (under) or 10.2 mm (clip), and with plate and extra height at
-    /// least 1.2 mm (under) or 2.4 mm (clip) high. none leaves the rim plain [possible
-    /// values: under, clip, none]
-    #[arg(long, value_name = "WHERE", value_parser = ["under", "clip", "none"], help_heading = "Plates")]
-    film: Option<String>,
-    /// Gap from the film clip's tongue to each wall of its groove, before any film; lower is
-    /// tighter, down to -0.2. It changes only the clip [default: -0.05]
-    #[arg(long, value_name = "MM", allow_negative_numbers = true, help_heading = "Plates")]
-    clip_clearance: Option<f64>,
+    #[command(flatten)]
+    frame: FrameArgs,
     #[command(flatten)]
     finishing: FinishingArgs,
 
@@ -186,12 +164,6 @@ pub(crate) struct FreeformArgs {
     /// file.
     #[arg(long = "3mf", value_name = "FILE", help_heading = "Output")]
     three_mf: Option<PathBuf>,
-    /// Write just the registration frame as STL. Requires registration to be enabled.
-    #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
-    frame: Option<PathBuf>,
-    /// Write just the film clip as STL. Requires a frame with --film clip.
-    #[arg(long, value_name = "FILE.stl", help_heading = "Output")]
-    clip: Option<PathBuf>,
     /// Save the project, with the artwork and every setting, to open again later.
     #[arg(long, value_name = "FILE.stencilator", help_heading = "Output")]
     save: Option<PathBuf>,
@@ -308,47 +280,11 @@ impl FreeformArgs {
                 *field = value;
             }
         }
-        if let Some(value) = self.registration {
-            f.registration_clearance_mm = (value != 0.0).then_some(value);
-        }
         self.apply_connectors(f)?;
         self.finishing.apply(f);
         self.colours.apply(project);
         self.stencil_settings.apply(project);
-        self.apply_film(project)
-    }
-
-    fn apply_film(&self, project: &mut Project) -> Result<(), String> {
-        let thickness = project.stencils.thickness_mm;
-        let f = &mut project.freeform;
-        if let Some(film) = self.film.as_deref() {
-            f.registration_film = match film {
-                "under" => Some(Film::Under),
-                "clip" => Some(Film::Clip),
-                _ => None,
-            };
-        }
-        if let (Some(_), Some(film)) = (&self.film, f.registration_film) {
-            if f.registration_clearance_mm.is_none() {
-                return Err("Film is cut or clipped on the registration frame: add --registration.".to_owned());
-            }
-            let now =
-                (f.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM), f.registration_extra_height_mm.unwrap_or_default());
-            let (rim, extra) = film.room(now.0, now.1, thickness);
-            if rim > now.0 {
-                f.registration_rim_mm = Some(rim);
-            }
-            if extra > now.1 {
-                f.registration_extra_height_mm = Some(extra);
-            }
-        }
-        if let Some(clearance) = self.clip_clearance {
-            if f.registration_film != Some(Film::Clip) {
-                return Err("There is no film clip to set the clearance of: add --film clip.".to_owned());
-            }
-            f.registration_clip_clearance_mm = Some(clearance);
-        }
-        Ok(())
+        self.frame.apply((&mut project.freeform).into(), project.stencils.thickness_mm)
     }
 
     fn apply_connectors(&self, f: &mut Freeform) -> Result<(), String> {
@@ -422,37 +358,29 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     let plate_settings = project.plate_settings();
     plate_settings.check().map_err(|e| e.to_string())?;
     project.artwork_settings().check().map_err(|e| e.to_string())?;
-    if args.frame.is_some() && plate_settings.registration_clearance_mm.is_none() {
-        return Err("Add --registration to make a registration frame.".to_owned());
-    }
-    let clipped = plate_settings.registration_film == Some(Film::Clip);
-    if args.clip.is_some() && !(clipped && plate_settings.registration_clearance_mm.is_some()) {
-        return Err("Add --registration and --film clip to make a film clip.".to_owned());
-    }
+    args.frame.check_files(plate_settings.registration_clearance_mm, plate_settings.registration_film)?;
     input.load(&mut project)?;
 
     let built = build(&project)?;
     let plates = &built.plates;
-    if plates.is_empty() && [&args.three_mf, &args.stencils, &args.frame, &args.clip].into_iter().any(Option::is_some) {
+    if plates.is_empty()
+        && [&args.three_mf, &args.stencils, &args.frame.frame, &args.frame.clip].into_iter().any(Option::is_some)
+    {
         return Err("Every paint is skipped, so there are no plates to make.".to_owned());
     }
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
-    for (flag, path) in
-        [("--3mf", &args.three_mf), ("--frame", &args.frame), ("--clip", &args.clip), ("--save", &args.save)]
-    {
+    for (flag, path) in [("--3mf", &args.three_mf), ("--save", &args.save)] {
         if let Some(path) = path {
             destinations.push((flag.to_owned(), path.clone()));
         }
     }
+    destinations.extend(args.frame.destinations());
     if let Some(target) = &args.stencils {
         let names: Vec<(String, Rgb)> = plate_parts(plates).map(|p| (p.file_name(), p.colour)).collect();
         destinations.extend(stencil_destinations(target, &names));
-        if let Some(report) = built.frame_report.filter(|_| !is_zip(target)) {
-            destinations.push(("the registration frame".to_owned(), target.join(report.file)));
-            if let Some(clip) = report.film.and_then(|film| film.clip) {
-                destinations.push(("the film clip".to_owned(), target.join(clip.file)));
-            }
+        if !is_zip(target) {
+            destinations.extend(frame::folder_destinations(target, built.frame_report));
         }
     }
     // Everything is computed before anything is written, so an error leaves no files.
@@ -461,10 +389,10 @@ pub(crate) fn run(args: &FreeformArgs) -> Result<(), String> {
     if let Some(path) = &args.three_mf {
         outputs.push((path.clone(), plates_3mf(plates, thickness).map_err(|e| e.to_string())?));
     }
-    if let (Some(path), Some(frame)) = (&args.frame, &built.frame) {
+    if let (Some(path), Some(frame)) = (&args.frame.frame, &built.frame) {
         outputs.push((path.clone(), frame.stl(thickness).map_err(|e| e.to_string())?));
     }
-    if let (Some(path), Some(clip)) = (&args.clip, built.frame.as_ref().and_then(Frame::clip)) {
+    if let (Some(path), Some(clip)) = (&args.frame.clip, built.frame.as_ref().and_then(Frame::clip)) {
         outputs.push((path.clone(), clip.stl().map_err(|e| e.to_string())?));
     }
     if let Some(path) = &args.save {
@@ -720,33 +648,13 @@ impl Report<'_> {
             let edits = count(missing_paints, "saved support edit", "saved support edits");
             warnings.push(format!("{edits} for unticked or missing paints."));
         }
-        let [bed_w, bed_h] = self.project.stencils.bed_mm;
-        if let Some(report) = self.reports.first() {
-            match report.bed_fit {
-                BedFit::QuarterTurn => warnings.push(format!(
-                    "the plates, {:.1} x {:.1} mm, fit a {bed_w} x {bed_h} mm bed after a quarter-turn",
-                    report.width_mm, report.height_mm
-                )),
-                BedFit::TooLarge => warnings.push(format!(
-                    "the plates, {:.1} x {:.1} mm, do not fit a {bed_w} x {bed_h} mm bed",
-                    report.width_mm, report.height_mm
-                )),
-                BedFit::AsDrawn => {}
-            }
-        }
-        if let Some(frame) = self.frame {
-            match frame.bed_fit {
-                BedFit::QuarterTurn => warnings.push(format!(
-                    "the registration frame, {:.1} x {:.1} mm, fits a {bed_w} x {bed_h} mm bed after a quarter-turn",
-                    frame.width_mm, frame.height_mm
-                )),
-                BedFit::TooLarge => warnings.push(format!(
-                    "the registration frame, {:.1} x {:.1} mm, does not fit a {bed_w} x {bed_h} mm bed",
-                    frame.width_mm, frame.height_mm
-                )),
-                BedFit::AsDrawn => {}
-            }
-        }
+        let bed = self.project.stencils.bed_mm;
+        warnings.extend(self.reports.first().and_then(|report| {
+            frame::bed_warning(report.bed_fit, "the plates", true, (report.width_mm, report.height_mm), bed)
+        }));
+        warnings.extend(self.frame.and_then(|report| {
+            frame::bed_warning(report.bed_fit, FRAME, false, (report.width_mm, report.height_mm), bed)
+        }));
         warnings
     }
 
@@ -1016,18 +924,7 @@ impl Report<'_> {
             }
         }
         if let Some(frame) = self.frame {
-            println!(
-                "frame    {:.1} x {:.1} mm, {} mm clearance at each edge  {}",
-                frame.width_mm, frame.height_mm, frame.clearance_mm, frame.file
-            );
-            match frame.film {
-                Some(FilmReport { clip: Some(clip), .. }) => println!(
-                    "clip     {:.1} x {:.1} mm, {} mm clearance at each side of its groove  {}",
-                    frame.width_mm, frame.height_mm, clip.clearance_mm, clip.file
-                ),
-                Some(_) => println!("         with a groove to cut film along, to go under the frame"),
-                None => {}
-            }
+            frame::print(frame);
         }
         for path in self.written {
             println!("wrote    {}", path.display());

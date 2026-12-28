@@ -52,7 +52,7 @@ pub enum Sizing {
 /// a tile per pixel fitted to the bed when that makes tiles of at least
 /// [`PIXEL_ART_MIN_TILE_MM`], as pixel art does, and otherwise filling the canvas.
 pub fn suggested_sizing(grid: (u32, u32), bed_mm: (f64, f64), line_mm: f64, dpi: u32) -> Sizing {
-    match bed_layout(grid, bed_mm, line_mm, dpi) {
+    match bed_layout(grid, bed_mm, (0.0, 0.0), line_mm, dpi) {
         Ok(layout) if layout.tile_mm() >= PIXEL_ART_MIN_TILE_MM => Sizing::Bed,
         _ => Sizing::Canvas,
     }
@@ -65,6 +65,9 @@ pub struct ChartSettings {
     pub sizing: Sizing,
     /// Width and height of the canvas (or the bed for [`Sizing::Bed`]) in millimetres.
     pub canvas_mm: (f64, f64),
+    /// What a margin and frame add to the grid's width and height, which
+    /// [`Sizing::Bed`] leaves room for.
+    pub surround_mm: (f64, f64),
     /// Side of a tile in millimetres.
     pub tile_mm: f64,
     /// Width of a grid line in millimetres; 0 for none.
@@ -102,6 +105,10 @@ impl ChartSettings {
         if self.sizing == Sizing::Bed {
             mm("The bed width", self.canvas_mm.0, &crate::plate::BED_MM)?;
             mm("The bed depth", self.canvas_mm.1, &crate::plate::BED_MM)?;
+            let (x, y) = self.surround_mm;
+            if !(x >= 0.0 && y >= 0.0) {
+                return Err(Error::Settings("The room for a margin and frame must be 0 mm or more.".to_owned()));
+            }
         } else {
             mm("The tile size", self.tile_mm, &TILE_MM)?;
         }
@@ -129,6 +136,7 @@ impl Default for ChartSettings {
         ChartSettings {
             sizing: Sizing::Canvas,
             canvas_mm: (200.0, 200.0),
+            surround_mm: (0.0, 0.0),
             tile_mm: 5.0,
             line_mm: 0.8,
             dpi: 300,
@@ -206,7 +214,9 @@ pub fn build_chart_on(image: &Image, grid: &PixelGrid, settings: &ChartSettings)
             settings.dpi,
         )?,
         Sizing::Pixels => pixel_layout(grid.cells, settings.tile_mm, settings.line_mm, settings.dpi)?,
-        Sizing::Bed => bed_layout(grid.cells, settings.canvas_mm, settings.line_mm, settings.dpi)?,
+        Sizing::Bed => {
+            bed_layout(grid.cells, settings.canvas_mm, settings.surround_mm, settings.line_mm, settings.dpi)?
+        }
     };
     // Pixel art read within tolerance takes its cells' middles; anything else the box filter.
     let rgb = if settings.sizing == Sizing::Canvas || grid.exact {
@@ -347,6 +357,13 @@ mod tests {
         assert_eq!(refused(|s| s.line_mm = 25.0), "The line width must be between 0 and 20 mm.");
         assert_eq!(refused(|s| s.dpi = 70_000), "The resolution must be between 72 and 2400 DPI.");
         assert_eq!(refused(|s| s.n_colours = 0), "The number of colours must be between 1 and 256.");
+        for surround in [(-1.0, 0.0), (0.0, f64::NAN)] {
+            let settings = ChartSettings { sizing: Sizing::Bed, surround_mm: surround, ..ChartSettings::default() };
+            assert_eq!(
+                settings.check().unwrap_err().to_string(),
+                "The room for a margin and frame must be 0 mm or more."
+            );
+        }
     }
 
     #[test]

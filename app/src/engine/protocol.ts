@@ -51,6 +51,17 @@ export type ArtworkSize =
   | { height_mm: number }
   | { within_mm: [number, number] };
 
+/** A keyed frame, in either mode. */
+export interface ProjectFrame {
+  registration_clearance_mm?: number;
+  registration_rim_mm?: number;
+  registration_extra_height_mm?: number;
+  /** Where film that covers the work around the frame goes, which cuts grooves for it. */
+  registration_film?: 'under' | 'clip';
+  /** Gap from the film clip's tongue to each wall of its groove. */
+  registration_clip_clearance_mm?: number;
+}
+
 /** The editable settings, in the project file's form. The engine keeps the seed. */
 export interface ProjectSettings {
   mode: ProjectMode;
@@ -62,6 +73,12 @@ export interface ProjectSettings {
     line_mm: number;
     dpi: number;
     grid_colour: string;
+    /** A solid margin round each stencil's grid, for a keyed frame and a mark. */
+    margin?: {
+      width_mm: number;
+      mark: 'none' | 'number' | 'ral';
+      mark_name?: boolean;
+    } & ProjectFrame;
   };
   freeform: {
     size: ArtworkSize;
@@ -76,13 +93,6 @@ export interface ProjectSettings {
     fill_overlap_mm?: number;
     inactive_bridge_width_mm?: number;
     inactive_raised_connectors?: RaisedSettings;
-    registration_clearance_mm?: number;
-    registration_rim_mm?: number;
-    registration_extra_height_mm?: number;
-    /** Where film that covers the work around the frame goes, which cuts grooves for it. */
-    registration_film?: 'under' | 'clip';
-    /** Gap from the film clip's tongue to each wall of its groove. */
-    registration_clip_clearance_mm?: number;
     support_edits?: SupportEdit[];
     paint_order?: string[];
     coat_order?: CoatOrder;
@@ -94,7 +104,7 @@ export interface ProjectSettings {
       match_ral: boolean;
       mark_name?: boolean;
     };
-  };
+  } & ProjectFrame;
   stencils: {
     thickness_mm: number;
     bed_mm: BedSize;
@@ -179,6 +189,18 @@ export interface ChartSummary {
   counts: Uint32Array;
   /** The file name of each colour's stencil. */
   stencilNames: string[];
+  /** What a margin makes of the stencils, when they have one. */
+  margin?: MarginReport;
+}
+
+export interface MarginReport {
+  /** Size of a stencil with its margin and any key. */
+  width_mm: number;
+  height_mm: number;
+  bed_fit: BedFit;
+  frame?: FrameReport;
+  /** Each colour's mark, when one is asked for. */
+  marks: ({ text: string; applied: boolean; name_left_off?: string } | null)[];
 }
 
 export interface RasterPreview {

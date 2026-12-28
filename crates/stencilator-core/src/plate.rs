@@ -20,6 +20,7 @@ mod fill;
 mod finishing;
 mod preview;
 mod supports;
+mod tiles;
 pub use bridge_edits::{BridgeChange, BridgeRefusal, BridgeScope, RaisedDimensions, apply_bridge_changes};
 pub use finishing::{FinishSettings, Mark, MarkReport};
 pub use preview::{
@@ -29,6 +30,8 @@ pub use supports::{
     Ends, MAX_SUPPORT_EDITS, RaisedOverrides, RaisedSettings, RoofProfile, SupportDrawing, SupportEdit, SupportIssue,
     SupportKind,
 };
+pub(crate) use tiles::check_tile_plates;
+pub use tiles::tile_plates;
 
 use crate::Error;
 use crate::artwork::LabelMap;
@@ -44,7 +47,7 @@ use crate::registration::{
     CLIP_CLEARANCE_MM, CLIP_FILE, CLIP_NAME, DEFAULT_CLIP_CLEARANCE_MM, DEFAULT_RIM_MM, FRAME_EXTRA_HEIGHT_MM,
     FRAME_FILE, FRAME_NAME, FRAME_RIM_MM, Film, Frame, Registration,
 };
-use crate::stencil::{RECOMMENDED_MIN_WEB_MM, check_thickness, encode_stl};
+use crate::stencil::{RECOMMENDED_MIN_WEB_MM, check_lines, check_thickness, encode_stl};
 use crate::threemf::{Object, write_3mf};
 use crate::trace::{TraceSettings, trace_mask};
 
@@ -270,6 +273,8 @@ pub struct Plate {
     /// The plate that fills the strips this plate's flat bridges cover.
     fill: Option<Box<Plate>>,
     is_fill: bool,
+    /// What its file name starts with.
+    stem: &'static str,
 }
 
 /// A place on a plate: the rectangle around it, in millimetres from the plate's
@@ -454,28 +459,8 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
     if map.palette.iter().all(|colour| skip.contains(colour)) {
         return Ok(Vec::new());
     }
-    let too_large = || Error::Geometry("The plates would be too large to work with.".to_owned());
-    let side = |cells: u32| i32::try_from(u64::from(cells) * u64::from(map.cell_um)).map_err(|_| too_large());
-    let margin = um(settings.margin_mm);
-    let grown = |side: i32| side.checked_add(2 * margin).filter(|&s| s < 1 << 30).ok_or_else(too_large);
-    let body = (grown(side(map.width)?)?, grown(side(map.height)?)?);
-    let registration = settings
-        .registration_clearance_mm
-        .map(|clearance| {
-            Registration::new(
-                body,
-                um(clearance),
-                um(settings.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM)),
-                um(settings.registration_extra_height_mm.unwrap_or_default()),
-            )
-            .map(|registration| {
-                let clearance = settings.registration_clip_clearance_mm.unwrap_or(DEFAULT_CLIP_CLEARANCE_MM);
-                registration.with_film(settings.registration_film, um(clearance))
-            })
-        })
-        .transpose()?;
-    let size_um = registration.map_or(body, Registration::plate_size_um);
-    let outline = registration.map_or_else(|| vec![vec![rectangle(0, 0, body.0, body.1)]], Registration::outline);
+    let side = |cells: u32| i32::try_from(u64::from(cells) * u64::from(map.cell_um)).unwrap_or(i32::MAX);
+    let blank = Blank::new((side(map.width), side(map.height)), settings)?;
     let trace = TraceSettings { cell_um: map.cell_um, ..TraceSettings::default() };
     let cell_mm = f64::from(map.cell_um) / UM_PER_MM;
     let cell_mm2 = cell_mm * cell_mm;
@@ -505,7 +490,7 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
     for paint in order {
         let traced = trace_mask(&map.mask(paint), map.width, map.height, &trace)?;
         let traced_mm2 = (overlap > 0).then(|| area_mm2(&traced));
-        let openings = translate(&traced, margin, margin);
+        let openings = translate(&traced, blank.margin, blank.margin);
         let (openings, overlap_limited) = if later.is_empty() {
             (openings, false)
         } else {
@@ -513,27 +498,12 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
         };
         #[allow(clippy::cast_precision_loss, reason = "at most 16 million cells")]
         let paint_mm2 = counts[paint] as f64 * cell_mm2;
-        let solid = plate_solid(&outline, &openings);
-        let mut plate = Plate {
-            paint,
-            coat: coats[paint],
-            paints: map.palette.len(),
-            colour: map.palette[paint],
-            size_um,
-            paint_mm2,
-            openings,
-            solid,
-            flat_bridges: None,
-            registration,
-            finish: Finish::default(),
-            supports: Supports::default(),
-            flat_base: None,
-            traced_mm2,
-            overlap_limited,
-            fill: None,
-            is_fill: false,
-        };
-        plate.shape(settings, body, &outline)?;
+        let mut plate = blank.plate(paint, map.palette.len(), map.palette[paint], openings);
+        plate.coat = coats[paint];
+        plate.paint_mm2 = paint_mm2;
+        plate.traced_mm2 = traced_mm2;
+        plate.overlap_limited = overlap_limited;
+        plate.shape(settings, blank.body, &blank.outline)?;
         if overlap > 0 {
             later = union(&later, &plate.openings);
             if let Some(fill) = plate.fill() {
@@ -546,6 +516,68 @@ pub fn build_plates(map: &LabelMap, settings: &PlateSettings, skip: &[Rgb]) -> R
         plates.reverse();
     }
     Ok(plates)
+}
+
+/// What the plates of a set have in common before anything is cut out of them.
+struct Blank {
+    margin: i32,
+    /// The artwork with its margin, without the key.
+    body: (i32, i32),
+    registration: Option<Registration>,
+    size_um: (i32, i32),
+    outline: Shapes,
+}
+
+impl Blank {
+    /// The blank for artwork of `artwork_um`, with the margin and key of `settings`.
+    fn new(artwork_um: (i32, i32), settings: &PlateSettings) -> Result<Self, Error> {
+        let too_large = || Error::Geometry("The plates would be too large to work with.".to_owned());
+        let margin = um(settings.margin_mm);
+        let grown = |side: i32| side.checked_add(2 * margin).filter(|&s| s < 1 << 30).ok_or_else(too_large);
+        let body = (grown(artwork_um.0)?, grown(artwork_um.1)?);
+        let registration = settings
+            .registration_clearance_mm
+            .map(|clearance| {
+                Registration::new(
+                    body,
+                    um(clearance),
+                    um(settings.registration_rim_mm.unwrap_or(DEFAULT_RIM_MM)),
+                    um(settings.registration_extra_height_mm.unwrap_or_default()),
+                )
+                .map(|registration| {
+                    let clearance = settings.registration_clip_clearance_mm.unwrap_or(DEFAULT_CLIP_CLEARANCE_MM);
+                    registration.with_film(settings.registration_film, um(clearance))
+                })
+            })
+            .transpose()?;
+        let size_um = registration.map_or(body, Registration::plate_size_um);
+        let outline = registration.map_or_else(|| vec![vec![rectangle(0, 0, body.0, body.1)]], Registration::outline);
+        Ok(Self { margin, body, registration, size_um, outline })
+    }
+
+    /// The plate of paint `paint` out of `paints`, with `openings` cut out and nothing else.
+    fn plate(&self, paint: usize, paints: usize, colour: Rgb, openings: Shapes) -> Plate {
+        Plate {
+            paint,
+            coat: paint + 1,
+            paints,
+            colour,
+            size_um: self.size_um,
+            paint_mm2: 0.0,
+            solid: plate_solid(&self.outline, &openings),
+            openings,
+            flat_bridges: None,
+            registration: self.registration,
+            finish: Finish::default(),
+            supports: Supports::default(),
+            flat_base: None,
+            traced_mm2: None,
+            overlap_limited: false,
+            fill: None,
+            is_fill: false,
+            stem: "plate",
+        }
+    }
 }
 
 fn plate_solid(outline: &Shapes, openings: &Shapes) -> Shapes {
@@ -643,18 +675,28 @@ impl Plate {
 
     /// The name, such as `plate-03-c02f34`: the paint's number counted from 1, padded so
     /// that the names sort in palette order, then its colour. A fill plate's name ends
-    /// in `-fill`.
+    /// in `-fill`, and a tile stencil's starts with `stencil`.
     pub fn name(&self) -> String {
         let [r, g, b] = self.colour;
         let width = self.paints.to_string().len().max(2);
         let fill = if self.is_fill { "-fill" } else { "" };
-        format!("plate-{:0width$}-{r:02x}{g:02x}{b:02x}{fill}", self.paint + 1)
+        format!("{}-{:0width$}-{r:02x}{g:02x}{b:02x}{fill}", self.stem, self.paint + 1)
     }
 
     /// The plate that fills the strips this plate's flat bridges cover, sprayed straight
     /// after it in the same paint, when fill plates were requested.
     pub fn fill(&self) -> Option<&Plate> {
         self.fill.as_deref()
+    }
+
+    /// Width and height in millimetres, with any key.
+    pub fn size_mm(&self) -> (f64, f64) {
+        (mm(self.size_um.0), mm(self.size_um.1))
+    }
+
+    /// The digits asked for in the margin, and whether they could be cut.
+    pub fn mark(&self) -> Option<&MarkReport> {
+        self.finish.mark.as_ref()
     }
 
     /// Whether this is a fill plate.

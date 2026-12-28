@@ -90,11 +90,7 @@ pub fn stencil_files(chart: &TileChart, thickness_mm: f64, skip: &[Rgb]) -> Resu
 /// [`Error::Stencil`] when the grid has no lines, the thickness is outside
 /// [`THICKNESS_MM`], or the hole mask does not match the grid.
 pub fn stencil_triangles(holes: &[bool], layout: &GridLayout, thickness_mm: f64) -> Result<Vec<Triangle>, Error> {
-    if layout.line_px == 0 {
-        return Err(Error::Stencil(
-            "Stencils need grid lines: without them the holes merge and parts fall out.".to_owned(),
-        ));
-    }
+    check_lines(layout)?;
     check_thickness(thickness_mm)?;
     let (tiles_x, tiles_y) = (layout.tiles_x as usize, layout.tiles_y as usize);
     if holes.len() != tiles_x * tiles_y {
@@ -115,6 +111,16 @@ pub fn stencil_triangles(holes: &[bool], layout: &GridLayout, thickness_mm: f64)
     let top = faces.iter().map(|&[a, b, c]| [(a.0, a.1, 1), (b.0, b.1, 1), (c.0, c.1, 1)]);
     let bottom = faces.iter().map(|&[a, b, c]| [(a.0, a.1, 0), (c.0, c.1, 0), (b.0, b.1, 0)]);
     Ok(top.chain(bottom).chain(walls).map(|t| t.map(point)).collect())
+}
+
+/// Checks that a grid has lines to hold a stencil together.
+pub(crate) fn check_lines(layout: &GridLayout) -> Result<(), Error> {
+    if layout.line_px == 0 {
+        return Err(Error::Stencil(
+            "Stencils need grid lines: without them the holes merge and parts fall out.".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks a plate thickness against [`THICKNESS_MM`].

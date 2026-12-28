@@ -5,6 +5,7 @@
 import { hexToNumber } from '../lib/colour';
 import { text } from '../lib/text';
 import { ProjectSaveError } from './protocol';
+import type { ChartSummary, MarginReport } from './protocol';
 import type {
   ArtworkEdits,
   ArtworkSource,
@@ -103,8 +104,11 @@ function applyActiveSettings(
           stencils: {
             ...settings.stencils,
             // Thickness affects STL files, but an unfinished value should not block the chart.
+            // With a margin it also decides whether the mark and film grooves fit.
             thickness_mm:
-              use === 'preview' ? previous.stencils.thickness_mm : settings.stencils.thickness_mm,
+              use === 'preview' && !settings.tiles.margin
+                ? previous.stencils.thickness_mm
+                : settings.stencils.thickness_mm,
             bed_mm:
               use === 'save' || (use === 'preview' && settings.tiles.sizing === 'bed')
                 ? settings.stencils.bed_mm
@@ -407,7 +411,11 @@ export function createHandlers(
         if (!picture) throw new Error(opened().notPixelArt ?? text.errors.tilesNeedPicture);
         applyActiveSettings(project, request.settings, 'preview');
         chart = project.tileChart(picture);
-        const summary = {
+        // Without lines there are no stencils to put a margin on, only the chart.
+        const margin = chart.linePx
+          ? chart.marginReport(...request.settings.stencils.bed_mm)
+          : undefined;
+        const summary: ChartSummary = {
           tilesX: chart.tilesX,
           tilesY: chart.tilesY,
           tilePx: chart.tilePx,
@@ -424,6 +432,7 @@ export function createHandlers(
           counts: chart.tileCounts(),
           stencilNames: chart.stencilNames()
         };
+        if (margin) summary.margin = JSON.parse(margin) as MarginReport;
         return {
           value: summary,
           transfer: [summary.palette.buffer, summary.labels.buffer, summary.counts.buffer]
@@ -456,9 +465,9 @@ export function createHandlers(
       case 'plateFile':
         return file(builtPlates().stl(request.index, opened().project, request.fill));
       case 'frameFile':
-        return file(builtPlates().frameStl(opened().project));
+        return file(chart ? chart.frameStl() : builtPlates().frameStl(opened().project));
       case 'clipFile':
-        return file(builtPlates().clipStl());
+        return file(chart ? chart.clipStl() : builtPlates().clipStl());
       case 'platesZip':
         return file(builtPlates().zip(opened().project));
       case 'threeMf':
