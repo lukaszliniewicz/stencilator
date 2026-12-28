@@ -333,7 +333,7 @@ impl Beam {
         Self { ends: [self.ends[1], self.ends[0]], ..self }
     }
 
-    /// The beam leading into one of its ends, or out of it.
+    /// The same beam, told so that it leads to this end.
     fn towards(self, end: usize) -> Self {
         if end == 1 { self } else { self.reversed() }
     }
@@ -631,6 +631,12 @@ fn overlap(a: &Shapes, b: &Shapes) -> bool {
     matches!((bounds(a), bounds(b)), (Some(a), Some(b)) if boxes_meet(a, b)) && !intersection(a, b).is_empty()
 }
 
+/// Whether any of these small shapes overlap another one.
+fn meets(shapes: &Shapes, other: &Shape) -> bool {
+    let areas = (bounds(shapes), bounds(std::slice::from_ref(other)));
+    matches!(areas, (Some(a), Some(b)) if boxes_meet(a, b)) && !intersection(shapes, &vec![other.clone()]).is_empty()
+}
+
 /// Leave more than the mesher's snapping tolerance between neighbouring supports.
 fn padded(shape: Shape) -> Shapes {
     let shapes = vec![shape];
@@ -717,6 +723,10 @@ impl Supports {
             let Some(by_hand) = supports.joints(beam, bridge.pieces, surface, |other| other.edit.is_some()) else {
                 continue;
             };
+            // The original placement never shared pillars, and its projects keep their plates.
+            if !spread && by_hand.iter().any(Option::is_some) {
+                continue;
+            }
             if kind == SupportKind::Raised && !(0..2).all(|end| surface.takes_foot(beam, end, 0)) {
                 continue;
             }
@@ -777,12 +787,16 @@ impl Supports {
         let standing = |beam: Beam| if raised { beam } else { Beam { depth: beam.width / 2, ..beam } };
         let beam = standing(beam);
         let clear = padded(beam.outline());
-        let extent = bounds(&clear)?;
-        let carries_on = |joint: &Joint| others(&self.placed[joint.with.0]);
+        let others = || self.placed.iter().enumerate().filter(|(_, other)| others(other));
+        let carries_on = |joint: &Joint| others().any(|(j, _)| j == joint.with.0);
         let mut joints = [None, None];
-        for (j, other) in self.placed.iter().enumerate().filter(|(_, other)| others(other)) {
-            let close = bounds(std::slice::from_ref(&other.shape)).is_some_and(|area| boxes_meet(extent, area));
-            if !close || !overlap(&clear, &vec![other.shape.clone()]) {
+        for (j, other) in others() {
+            if !meets(&clear, &other.shape) {
+                // At a bend, a pillar reaches a little past the beams on it.
+                let mut pillars = other.joints.iter().flatten().filter(|joint| carries_on(joint));
+                if pillars.any(|joint| meets(&clear, &joint.pillar)) {
+                    return None;
+                }
                 continue;
             }
             let from = standing(other.beam);
@@ -798,7 +812,8 @@ impl Supports {
                 let pillar = shared_pillar(beam.towards(end), from.towards(1 - to))?;
                 let foot = vec![pillar.clone()];
                 let stands = lies_on(&foot, surface.top)
-                    && lies_on(&foot, &near(std::slice::from_ref(&surface.base[piece]), &foot));
+                    && lies_on(&foot, &near(std::slice::from_ref(&surface.base[piece]), &foot))
+                    && !others().any(|(k, third)| k != j && meets(&foot, &third.shape));
                 stands.then_some((end, Joint { with: (j, to), pillar }))
             })?;
             joints[end] = Some(joint);
@@ -858,6 +873,8 @@ impl Supports {
     fn chamfer_feet(&mut self, surface: &Surface<'_>) {
         let beams: Vec<_> = self.placed.iter().map(|p| padded(p.beam.outline())).collect();
         let stands = self.stands();
+        let pillars: Vec<_> =
+            self.placed.iter().flat_map(|p| p.joints.iter().flatten()).map(|j| j.pillar.clone()).collect();
         let mut used: Vec<[Option<Shapes>; 2]> = vec![[None, None]; self.placed.len()];
         let rounds: &[&[i32]] =
             if self.spec.is_some_and(Spec::fits_room) { &[&[FOOT_FLARE], &WIDER_FLARES] } else { &[&[FOOT_FLARE]] };
@@ -877,6 +894,7 @@ impl Supports {
                     && lies_on(&foot, surface.top)
                     && lies_on(&foot, &near(std::slice::from_ref(&surface.base[p.pieces[end]]), &foot))
                     && !beams.iter().enumerate().any(|(j, beam)| j != i && overlap(&foot, beam))
+                    && !pillars.iter().any(|pillar| meets(&clear, pillar))
                     && !used.iter().enumerate().any(|(j, feet)| {
                         (0..2)
                             .any(|k| (j, k) != (i, end) && feet[k].as_ref().is_some_and(|other| overlap(&foot, other)))
@@ -1105,10 +1123,11 @@ impl Supports {
         while let Some(joint) = &self.placed[first.0].joints[1 - first.1] {
             first = joint.with;
         }
-        let mut run = vec![first];
-        while let Some(joint) = &self.placed[run[run.len() - 1].0].joints[run[run.len() - 1].1] {
+        let (mut run, mut last) = (vec![first], first);
+        while let Some(joint) = &self.placed[last.0].joints[last.1] {
             let (next, end) = joint.with;
-            run.push((next, 1 - end));
+            last = (next, 1 - end);
+            run.push(last);
         }
         run
     }

@@ -1486,6 +1486,35 @@ mod tests {
     }
 
     #[test]
+    fn the_original_placement_still_gives_way_to_a_bridge_on_the_same_pillar() {
+        let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
+        let settings =
+            PlateSettings { raised_connectors: Some(RaisedSettings::EARLIER), spread_supports: false, ..plain() };
+        let (_, before) = fitted(&art, &settings);
+        let [from, to] = before.iter().map(|support| support.ends).find(|[a, b]| a[1] == b[1]).unwrap();
+        // On from its foot on the island, or back from it, to the other side of the opening.
+        let ends = if from[0] < 18_000 {
+            [[to[0] - 1_200, to[1]], [to[0] + 6_400, to[1]]]
+        } else {
+            [[from[0] - 6_400, from[1]], [from[0] + 1_200, from[1]]]
+        };
+        let edit = SupportEdit {
+            paint: Colour(INK),
+            kind: SupportKind::Raised,
+            original: None,
+            ends: Some(ends),
+            raised: None,
+        };
+        for (spread_supports, kept) in [(false, false), (true, true)] {
+            let settings = PlateSettings { support_edits: vec![edit], spread_supports, ..settings.clone() };
+            let (_, supports) = fitted(&art, &settings);
+            assert_eq!(supports[0].issue, None, "{supports:?}");
+            let in_line = |support: &&SupportDrawing| support.edit.is_none() && support.ends[0][1] == from[1];
+            assert_eq!(supports.iter().any(|support| in_line(&support)), kept, "{supports:?}");
+        }
+    }
+
+    #[test]
     fn a_bridge_drawn_across_another_still_takes_its_place() {
         let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
         let settings = plain();
