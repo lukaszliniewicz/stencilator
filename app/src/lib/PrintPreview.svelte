@@ -500,7 +500,7 @@
     badHandle.opacity = 0.75;
     const looks: Look[] = [picker, hoverLook, ghostLook, handleLook, badHandle];
     const detailLooks = Array.from(
-      { length: 3 },
+      { length: 4 },
       () =>
         new MeshBasicMaterial({
           side: DoubleSide,
@@ -934,6 +934,7 @@
         }
         const details = [
           [toggles.islands && drawing.islands, dark ? 0xf4aa44 : 0xd97706],
+          [toggles.weak && drawing.weakly_held, dark ? 0xe879f9 : 0xa21caf],
           [toggles.webs && drawing.thin_webs, dark ? 0xff6262 : 0xdc2626],
           [toggles.openings && drawing.narrow_openings, dark ? 0x60a5fa : 0x2563eb]
         ] as const;

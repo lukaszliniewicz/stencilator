@@ -144,6 +144,9 @@
       {#if plates.some((plate) => plate.thin_webs.length)}<p class="note">
           {words.inspectThinWebs}
         </p>{/if}
+      {#if plates.some((plate) => plate.weakly_held.length)}
+        <p class="note">{words.inspectWeaklyHeld}</p>
+      {/if}
       {#if plates.some((plate) => plate.narrow_openings.length)}
         <p class="note">{words.inspectNarrowOpenings}</p>
       {/if}

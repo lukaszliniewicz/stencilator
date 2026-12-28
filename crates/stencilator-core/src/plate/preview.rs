@@ -33,6 +33,7 @@ const GRID_MIN_PX: f64 = 36.0;
 
 const ISLAND: &str = "#d97706";
 const THIN_WEB: &str = "#dc2626";
+const WEAKLY_HELD: &str = "#c026d3";
 const NARROW_OPENING: &str = "#2563eb";
 const BRIDGE: &str = "#2563eb";
 const BRIDGE_EDGE: &str = "#1e3a8a";
@@ -48,6 +49,8 @@ pub struct PreviewLayers {
     pub islands: bool,
     /// Plate material too narrow to print well.
     pub thin_webs: bool,
+    /// Pieces that only such material holds.
+    pub weakly_held: bool,
     /// Openings too narrow to print well.
     pub narrow_openings: bool,
     /// The supports, numbered as in the report.
@@ -56,7 +59,7 @@ pub struct PreviewLayers {
 
 impl Default for PreviewLayers {
     fn default() -> Self {
-        Self { islands: true, thin_webs: true, narrow_openings: true, bridges: true }
+        Self { islands: true, thin_webs: true, weakly_held: true, narrow_openings: true, bridges: true }
     }
 }
 
@@ -155,6 +158,7 @@ pub fn plate_preview_png(
     let layers = options.layers;
     for (shown, path, colour) in [
         (layers.islands, &drawing.islands, ISLAND),
+        (layers.weakly_held, &drawing.weakly_held, WEAKLY_HELD),
         (layers.thin_webs, &drawing.thin_webs, THIN_WEB),
         (layers.narrow_openings, &drawing.narrow_openings, NARROW_OPENING),
     ] {

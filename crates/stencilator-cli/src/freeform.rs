@@ -550,6 +550,7 @@ fn summarise(entry: &mut Value, report: &PlateReport) {
     }
     entry["islands"] = spots_summary(&report.islands);
     entry["thin_webs"] = spots_summary(&report.thin_webs);
+    entry["weakly_held"] = spots_summary(&report.weakly_held);
     entry["narrow_openings"] = spots_summary(&report.narrow_openings);
 }
 
@@ -688,6 +689,14 @@ impl Report<'_> {
                 count(report.thin_webs.len(), "web", "webs"),
                 settings.min_web_mm,
                 places(&report.thin_webs, detail)
+            ));
+        }
+        if !report.weakly_held.is_empty() {
+            warnings.push(format!(
+                "{name}: {} held only by webs thinner than {} mm and may break off, {}",
+                count(report.weakly_held.len(), "piece is", "pieces are"),
+                settings.min_web_mm,
+                places(&report.weakly_held, detail)
             ));
         }
         if !report.narrow_openings.is_empty() {

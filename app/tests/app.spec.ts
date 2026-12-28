@@ -912,6 +912,31 @@ test('typed text uses the selected font and can be saved with every paint untick
   expect(problems).toEqual([]);
 });
 
+test('a piece that only thin necks hold is counted and marked on the plate', async ({ page }) => {
+  const problems = watchForProblems(page);
+  await page.goto('/');
+  await workspaceReady(page);
+  // A 15 mm square with a slit round it, left standing on a 0.4 mm neck in each side.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+    <path fill="#141414" fill-rule="evenodd" d="M12 12H28V28H12ZM12.5 12.5H27.5V27.5H12.5Z"/>
+    <path fill="#fff" d="M19.8 11H20.2V29H19.8ZM11 19.8H29V20.2H11Z"/></svg>`;
+  await page.getByLabel('Picture file', { exact: true }).setInputFiles({
+    name: 'thin-necks.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(svg)
+  });
+  await artworkPaints(page);
+  await expect(page.getByText('1 weakly held piece', { exact: true })).toBeVisible();
+  await showBedTop(page);
+  const marked = bench(page).locator('svg.plate path.weak');
+  await expect(marked).toHaveCount(1);
+  await bench(page)
+    .getByRole('checkbox', { name: /^Weakly held\b/ })
+    .uncheck();
+  await expect(marked).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
 test('flat bridges hold a text island and stay with the saved project', async ({ page }) => {
   const problems = watchForProblems(page);
   await page.goto('/');

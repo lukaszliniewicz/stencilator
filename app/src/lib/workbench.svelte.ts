@@ -212,7 +212,7 @@ export class Workbench {
   plateView = $state<'top' | '3d'>('3d');
   comparePaint = $state(false);
   /** Which printability issues the Top view marks on the plate. */
-  highlights = $state({ islands: true, webs: true, openings: true });
+  highlights = $state({ islands: true, webs: true, weak: true, openings: true });
   /** The plate seated in its frame, or lifted above it, in the 3D view. */
   assembly = $state<'seated' | 'exploded'>('seated');
   /** The frame, its film clip or the selected plate's fill plate on the bed, not the plate itself. */

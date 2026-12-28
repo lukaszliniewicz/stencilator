@@ -28,7 +28,8 @@ There’s nothing to install to use the web app, and it never uploads your artwo
    enter the usable width and depth from your slicer. Check which parts need
    a quarter-turn. Use the view widget in the canvas to switch between **3D** and
    **Top** and inspect the plate.
-   Free-form plates also mark loose pieces, thin webs and narrow openings.
+   Free-form plates also mark loose and weakly held pieces, thin webs and narrow
+   openings.
 4. **Open Export.** Tiles gives you a chart and an STL for each paint. Print
    the PDF chart at actual size (100%). Free-form gives you a 3MF with the
    whole set or separate STLs. Check each plate at actual size in your

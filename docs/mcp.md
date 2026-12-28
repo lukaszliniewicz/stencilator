@@ -102,26 +102,26 @@ web plugin.
 
 ## Check, then export
 
-`check_stencil` builds the design without writing files. It reports the
-dimensions, palette and printability findings of the CLI's `--json`. The report can flag
-loose islands, fragile webs, narrow openings and a plate or frame that doesn't
-fit the chosen bed. The Tiles report and each Free-form plate and frame carry
-`bed_fit` (`"as-drawn"`, `"quarter-turn"` or `"too-large"`) alongside the
+`check_stencil` builds the design without writing files. It reports the dimensions,
+palette and printability findings of the CLI's `--json`. The report can flag loose
+islands, fragile webs, pieces that only such webs hold, narrow openings and a plate or
+frame that doesn't fit the chosen bed. The Tiles report and each Free-form plate and
+frame carry `bed_fit` (`"as-drawn"`, `"quarter-turn"` or `"too-large"`) alongside the
 `fits_bed` boolean.
 
 By default the result is a summary: for each plate, `islands`, `thin_webs`,
-`narrow_openings` and the single-bridge or single-support islands are a count
-and the three largest spots, and `warnings` has one sentence for each plate and
-kind of problem, with its count and the largest spot. The plates drop their
-`stencil` file names, which the palette has. Ask for `"detail": "full"` to list
-every spot, as the CLI's `--json` and the `.json` export do; those have no bridge lists, which only `check_stencil` and the tools below give. A particularly long
-full report is shortened in the tool result and marked `report_truncated`; the
-bridges are kept. Use your client's cancel action
-to stop an export. Stencilator checks for cancellation between build stages
-and before installing the file. The current stage can take time to finish,
-and a file whose installation is already underway may still appear. Closing
-the server's input lets it finish pending requests for up to five seconds
-before cancelling the remaining work.
+`weakly_held`, `narrow_openings` and the single-bridge or single-support islands are a
+count and the three largest spots, and `warnings` has one sentence for each plate and
+kind of problem, with its count and the largest spot. The plates drop their `stencil`
+file names, which the palette has. Ask for `"detail": "full"` to list every spot, as the
+CLI's `--json` and the `.json` export do; those have no bridge lists, which only
+`check_stencil` and the tools below give. A particularly long full report is shortened
+in the tool result and marked `report_truncated`; the bridges are kept. Use your
+client's cancel action to stop an export. Stencilator checks for cancellation between
+build stages and before installing the file. The current stage can take time to finish,
+and a file whose installation is already underway may still appear. Closing the server's
+input lets it finish pending requests for up to five seconds before cancelling the
+remaining work.
 
 A plate with a fill plate carries its report under `fill`, with the same fields
 and its own `stencil` file name. The fill plate's `overlap_limited` means some
@@ -222,18 +222,22 @@ hold it from both sides. Either can be resized, or turned up to 60 degrees by mo
 its far end, and they go on sharing the pillar. A design from a project saved before
 format 10 keeps the original placement; set `"freeform": {"spread_supports": true}`
 to spread it.
-The spots in a report (islands, thin webs, narrow openings) are in the same
-frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's box, and the
-`warnings` name its centre.
 
-By default `preview_plate` returns a top view of one plate, then a line of JSON
-with the plate's size, the picture's scale (`px_per_mm`) and the same bridge list. The PNG has
-a 10 mm grid labelled along the left and bottom edges, with 0 at the corner the
-positions are measured from. It marks the islands (orange), thin webs (red) and
-narrow openings (blue) of the report, and the bridges (blue, with their numbers
-in white circles); a saved edit that could not be placed is a dashed amber line.
-`size_px` (256 to 1600, default 800) is the longest side of the picture and `show`
-picks what to mark.
+`thin_webs` lists plate material narrower than `min_web_mm` for longer than that, and
+`weakly_held` the pieces that would come off if everything narrower than the limit
+broke, however short it is. A bridge from such a piece to firm plate holds it.
+The spots in a report (islands, thin webs, weakly held pieces, narrow openings)
+are in the same frame: `x_mm` and `y_mm` are the bottom-left corner of the spot's
+box, and the `warnings` name its centre.
+
+By default `preview_plate` returns a top view of one plate, then a line of JSON with the
+plate's size, the picture's scale (`px_per_mm`) and the same bridge list. The PNG has a
+10 mm grid labelled along the left and bottom edges, with 0 at the corner the positions
+are measured from. It marks the islands (orange), thin webs (red), weakly held pieces
+(magenta) and narrow openings (blue) of the report, and the bridges (blue, with their
+numbers in white circles); a saved edit that could not be placed is a dashed amber line.
+`size_px` (256 to 1600, default 800) is the longest side of the picture and `show` picks
+what to mark.
 
 Pass `"fill": true` to picture the plate's fill plate instead, with its own
 windows and problems marked. It is solid except where the plate's flat bridges

@@ -78,6 +78,7 @@ enum View {
 pub(super) enum Layer {
     Islands,
     ThinWebs,
+    WeaklyHeld,
     NarrowOpenings,
     Bridges,
 }
@@ -215,6 +216,7 @@ pub(super) fn preview(
         PreviewLayers {
             islands: has(|layer| matches!(layer, Layer::Islands)),
             thin_webs: has(|layer| matches!(layer, Layer::ThinWebs)),
+            weakly_held: has(|layer| matches!(layer, Layer::WeaklyHeld)),
             narrow_openings: has(|layer| matches!(layer, Layer::NarrowOpenings)),
             bridges: has(|layer| matches!(layer, Layer::Bridges)),
         }

@@ -601,7 +601,7 @@ fn boxes_meet((a0, a1): (Point, Point), (b0, b1): (Point, Point)) -> bool {
 
 /// The pieces and holes of a solid that could touch a few small shapes. Leaving out the
 /// rest changes nothing about how they meet, and a plate can have thousands of holes.
-fn near(solid: &[Shape], shapes: &Shapes) -> Shapes {
+pub(super) fn near(solid: &[Shape], shapes: &Shapes) -> Shapes {
     let Some(area) = bounds(shapes) else { return Shapes::new() };
     let meets = |contour: &Vec<Point>| {
         let mut corners = contour.iter().copied();
@@ -627,7 +627,7 @@ fn lies_on(shapes: &Shapes, solid: &Shapes) -> bool {
 }
 
 /// Whether two sets of small shapes overlap.
-fn overlap(a: &Shapes, b: &Shapes) -> bool {
+pub(super) fn overlap(a: &Shapes, b: &Shapes) -> bool {
     matches!((bounds(a), bounds(b)), (Some(a), Some(b)) if boxes_meet(a, b)) && !intersection(a, b).is_empty()
 }
 
@@ -990,6 +990,15 @@ impl Supports {
 
     pub(super) fn footprints(&self) -> Shapes {
         self.placed.iter().map(|p| p.shape.clone()).collect()
+    }
+
+    /// For each support, the piece it stands on at both ends and its foot there, and the
+    /// supports that carry on from it.
+    pub(super) fn feet(&self) -> impl Iterator<Item = ([(usize, Shape); 2], Vec<usize>)> {
+        self.placed.iter().map(|p| {
+            let next = p.joints.iter().flatten().map(|joint| joint.with.0).collect();
+            ([0, 1].map(|end| (p.pieces[end], foot_at(p, end, 0))), next)
+        })
     }
 
     pub(super) fn count(&self) -> usize {
