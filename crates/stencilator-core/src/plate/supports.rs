@@ -992,9 +992,13 @@ impl Supports {
         self.placed.iter().map(|p| p.shape.clone()).collect()
     }
 
-    /// The piece each support stands on at both ends, and its foot there.
-    pub(super) fn feet(&self) -> impl Iterator<Item = [(usize, Shape); 2]> {
-        self.placed.iter().map(|p| [0, 1].map(|end| (p.pieces[end], foot_at(p, end, 0))))
+    /// For each support, the piece it stands on at both ends and its foot there, and the
+    /// supports that carry on from it.
+    pub(super) fn feet(&self) -> impl Iterator<Item = ([(usize, Shape); 2], Vec<usize>)> {
+        self.placed.iter().map(|p| {
+            let next = p.joints.iter().flatten().map(|joint| joint.with.0).collect();
+            ([0, 1].map(|end| (p.pieces[end], foot_at(p, end, 0))), next)
+        })
     }
 
     pub(super) fn count(&self) -> usize {

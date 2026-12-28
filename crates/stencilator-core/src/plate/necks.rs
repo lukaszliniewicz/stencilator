@@ -28,26 +28,27 @@ pub(super) fn weakly_held(plate: &Plate, shrunk: &Shapes, limit: i32) -> Result<
         return Ok(Shapes::new());
     };
 
-    let mut links = vec![Vec::new(); shrunk.len()];
+    // The supports follow the cores, each linked to those it stands on.
+    let mut links = vec![Vec::new(); shrunk.len() + plate.supports.count()];
     if raised {
-        for feet in plate.supports.feet() {
-            let mut joined = Vec::new();
+        for (support, (feet, next)) in (shrunk.len()..).zip(plate.supports.feet()) {
+            links[support].extend(next.into_iter().map(|other| shrunk.len() + other));
             for (piece, foot) in feet {
                 // A foot holds on to what is left of the plate under it, if anything is.
                 let reach = offset(&vec![foot], limit / 2, Corners::Round)?;
-                let under = |&i: &usize| overlap(&reach, &near(std::slice::from_ref(&shrunk[i]), &reach));
-                joined.extend(cores[piece].iter().copied().filter(under));
-            }
-            for pair in joined.windows(2) {
-                links[pair[0]].push(pair[1]);
-                links[pair[1]].push(pair[0]);
+                for &core in &cores[piece] {
+                    if overlap(&reach, &near(std::slice::from_ref(&shrunk[core]), &reach)) {
+                        links[support].push(core);
+                        links[core].push(support);
+                    }
+                }
             }
         }
     }
     let mut queue = vec![rim];
     let mut held = BTreeSet::from([rim]);
-    while let Some(core) = queue.pop() {
-        queue.extend(links[core].iter().copied().filter(|&next| held.insert(next)));
+    while let Some(part) = queue.pop() {
+        queue.extend(links[part].iter().copied().filter(|&next| held.insert(next)));
     }
 
     let mut pieces = Shapes::new();
@@ -204,6 +205,25 @@ mod tests {
             let report = report(&art, &PlateSettings { min_web_mm, ..bridged.clone() });
             assert_eq!((report.unplaced_supports, report.islands.len()), (0, 0), "{report:?}");
             assert_eq!(report.weakly_held.len(), found, "webs of {min_web_mm} mm: {report:?}");
+        }
+    }
+
+    #[test]
+    fn bridges_on_one_pillar_hold_across_a_thin_island() {
+        // From the rim over an island 1.6 mm wide to a square that nothing else holds.
+        let art = art(|x, y| {
+            let within = |lo: u32, hi: u32| (lo..hi).contains(&x) && (lo..hi).contains(&y);
+            let island = (92..108).contains(&x) && (192..208).contains(&y);
+            within(150, 250) || !within(50, 350) || island
+        });
+        let raised = PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..settings() };
+        let mut bridged = without(&art, &raised, |_| true);
+        let ends = [[[13_500, 30_000], [20_600, 30_000]], [[19_400, 30_000], [27_000, 30_000]]];
+        bridged.support_edits.extend(ends.map(bridge));
+        for min_web_mm in [0.6, 2.0] {
+            let report = report(&art, &PlateSettings { min_web_mm, ..bridged.clone() });
+            assert_eq!((report.unplaced_supports, report.islands.len()), (0, 0), "{report:?}");
+            assert_eq!(report.weakly_held, [], "webs of {min_web_mm} mm");
         }
     }
 
