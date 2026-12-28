@@ -33,6 +33,8 @@ const LEAST_FITTED_WIDTH: i32 = 1_200;
 const SOLE_WIDENING: [i32; 2] = [800, 400];
 /// The widest connector the settings allow.
 const MAX_WIDTH: i32 = 5_000;
+/// The least length along either side of a pillar that two supports share.
+const LEAST_PILLAR: i64 = 400;
 
 /// The shape above a raised connector's clearance, along its span.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,11 +328,67 @@ impl Beam {
         vec![vec![self.point(from, left), self.point(to, left), self.point(to, right), self.point(from, right)]]
     }
 
+    /// The same beam, told from its other end.
+    fn reversed(self) -> Self {
+        Self { ends: [self.ends[1], self.ends[0]], ..self }
+    }
+
+    /// The same beam, told so that it leads to this end.
+    fn towards(self, end: usize) -> Self {
+        if end == 1 { self } else { self.reversed() }
+    }
+
+    /// Where the foot at the last end begins, along the beam.
+    fn last_foot(self) -> f64 {
+        self.length - f64::from(self.depth)
+    }
+
     fn span(self, landing: i32) -> i32 {
         #[allow(clippy::cast_possible_truncation, reason = "the checked span is shorter than the plate diagonal")]
         let span = (self.length - 2.0 * f64::from(landing)).round_ties_even() as i32;
         span
     }
+}
+
+/// Where a support ends on a pillar that another one starts from.
+#[derive(Debug, Clone, PartialEq)]
+struct Joint {
+    /// The other support's place in the list, and which of its ends it is.
+    with: (usize, usize),
+    /// The pillar they share, in place of a foot of each.
+    pillar: Shape,
+}
+
+/// The pillar between two supports, from the inside of the last foot of one to the inside
+/// of the first foot of the next, or `None` where they do not carry on from each other.
+/// It takes in a change of width or direction, so either support can be edited alone.
+fn shared_pillar(from: Beam, to: Beam) -> Option<Shape> {
+    let along = |beam: Beam| {
+        let [[x0, y0], [x1, y1]] = beam.ends.map(|end| end.map(f64::from));
+        [(x1 - x0) / beam.length, (y1 - y0) / beam.length]
+    };
+    let ([from_x, from_y], [to_x, to_y]) = (along(from), along(to));
+    // At most 60 degrees apart.
+    if from_x * to_x + from_y * to_y < 0.5 {
+        return None;
+    }
+    let ([near, far], [next_near, next_far]) = (from.sides(from.last_foot()), to.sides(f64::from(to.depth)));
+    let corners = [near, next_near, next_far, far];
+    let side = |i: usize| {
+        let (start, end) = (corners[i % 4], corners[(i + 1) % 4]);
+        [i64::from(end.x) - i64::from(start.x), i64::from(end.y) - i64::from(start.y)]
+    };
+    let convex = (0..4).all(|i| {
+        let (this, next) = (side(i), side(i + 1));
+        this[0] * next[1] > this[1] * next[0]
+    });
+    let long_enough = [0, 2].into_iter().all(|i| side(i).map(|d| d * d).iter().sum::<i64>() >= LEAST_PILLAR.pow(2));
+    // Past the pillar, they must keep clear of each other.
+    let apart = || {
+        let free = to.section(f64::from(to.depth), to.length);
+        !overlap(&vec![from.section(0.0, from.last_foot())], &vec![free])
+    };
+    (convex && long_enough && apart()).then(|| vec![corners.to_vec()])
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -347,6 +405,8 @@ struct Placed {
     raised: Option<RaisedSettings>,
     /// How far each foot flares at the plate, or 0 for a plain one.
     flares: [i32; 2],
+    /// The support that carries on from each end, if one does.
+    joints: [Option<Joint>; 2],
 }
 
 impl Placed {
@@ -571,6 +631,12 @@ fn overlap(a: &Shapes, b: &Shapes) -> bool {
     matches!((bounds(a), bounds(b)), (Some(a), Some(b)) if boxes_meet(a, b)) && !intersection(a, b).is_empty()
 }
 
+/// Whether any of these small shapes overlap another one.
+fn meets(shapes: &Shapes, other: &Shape) -> bool {
+    let areas = (bounds(shapes), bounds(std::slice::from_ref(other)));
+    matches!(areas, (Some(a), Some(b)) if boxes_meet(a, b)) && !intersection(shapes, &vec![other.clone()]).is_empty()
+}
+
 /// Leave more than the mesher's snapping tolerance between neighbouring supports.
 fn padded(shape: Shape) -> Shapes {
     let shapes = vec![shape];
@@ -610,7 +676,7 @@ impl Supports {
             let Some(ends) = edit.ends else { continue };
             let local = spec.customised(edit.raised);
             match supports.manual(local, surface, ends, Some(i)) {
-                Ok(placed) => supports.placed.push(placed),
+                Ok(placed) => supports.add(placed),
                 Err(issue) => supports.unplaced.push(Unplaced { ends, edit: i, issue, raised: local.raised }),
             }
         }
@@ -645,7 +711,6 @@ impl Supports {
                 surface.holds_as_well(beam_of(grown), beam_of(chosen))
             });
         }
-        let manual: Vec<_> = supports.placed.iter().map(|p| padded(p.shape.clone())).collect();
         let mut unmatched: BTreeSet<_> = relevant.iter().filter_map(|(_, edit)| edit.original).collect();
         for bridge in suggested {
             let ends = [bridge.end(0), bridge.end(1)].map(|p| [p.x, p.y]);
@@ -654,15 +719,12 @@ impl Supports {
             }
             let beam = beam_of(bridge);
             let shape = if spec.raised.is_some_and(|r| !r.roof.is_flat()) { beam.outline() } else { bridge.shape() };
-            let outline = vec![shape.clone()];
-            if manual.iter().any(|other| overlap(&outline, other)) {
-                continue;
-            }
+            let Some(joints) = supports.joints_of_suggestion(beam, bridge.pieces, surface, spread) else { continue };
             if kind == SupportKind::Raised && !(0..2).all(|end| surface.takes_foot(beam, end, 0)) {
                 continue;
             }
             let gap = if kind == SupportKind::Raised { beam.span(beam.depth) } else { bridge.gap };
-            supports.placed.push(Placed {
+            supports.add(Placed {
                 beam,
                 shape,
                 pieces: bridge.pieces,
@@ -671,6 +733,7 @@ impl Supports {
                 edit: None,
                 raised: spec.drawn(beam.width),
                 flares: [0; 2],
+                joints,
             });
         }
         for (edit, saved) in &relevant {
@@ -691,6 +754,92 @@ impl Supports {
             supports.chamfer_feet(surface);
         }
         supports
+    }
+
+    fn add(&mut self, placed: Placed) {
+        let i = self.placed.len();
+        for (end, joint) in placed.joints.iter().enumerate() {
+            if let Some(Joint { with: (j, other), pillar }) = joint {
+                self.placed[*j].joints[*other] = Some(Joint { with: (i, end), pillar: pillar.clone() });
+            }
+        }
+        self.placed.push(placed);
+    }
+
+    /// The pillars a suggested support shares, or `None` when it gives way to one placed by
+    /// hand.
+    fn joints_of_suggestion(
+        &self,
+        beam: Beam,
+        pieces: [usize; 2],
+        surface: &Surface<'_>,
+        spread: bool,
+    ) -> Option<[Option<Joint>; 2]> {
+        let shares = self.joints(beam, pieces, surface, |other| other.edit.is_some())?.iter().any(Option::is_some);
+        // The original placement never shared pillars, and its projects keep their plates.
+        if shares && !spread {
+            return None;
+        }
+        // Another suggestion may already have carried on from the same end. Suggestions that
+        // only meet each other were chosen to go together.
+        self.joints(beam, pieces, surface, |_| true).or_else(|| (!shares).then_some([None, None]))
+    }
+
+    /// The pillars a support shares with those of the `others` it meets, or `None` when it
+    /// runs into one of them. Each end carries on into one other support at most.
+    fn joints(
+        &self,
+        beam: Beam,
+        pieces: [usize; 2],
+        surface: &Surface<'_>,
+        others: impl Fn(&Placed) -> bool,
+    ) -> Option<[Option<Joint>; 2]> {
+        let raised = self.raised().is_some();
+        let standing = |beam: Beam| if raised { beam } else { Beam { depth: beam.width / 2, ..beam } };
+        let beam = standing(beam);
+        let clear = padded(beam.outline());
+        let others = || self.placed.iter().enumerate().filter(|(_, other)| others(other));
+        let carries_on = |joint: &Joint| others().any(|(j, _)| j == joint.with.0);
+        let mut joints = [None, None];
+        for (j, other) in others() {
+            if !meets(&clear, &other.shape) {
+                // At a bend, a pillar reaches a little past the beams on it.
+                let mut pillars = other.joints.iter().flatten().filter(|joint| carries_on(joint));
+                if pillars.any(|joint| meets(&clear, &joint.pillar)) {
+                    return None;
+                }
+                continue;
+            }
+            let from = standing(other.beam);
+            let (end, joint) = [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().find_map(|(end, to)| {
+                let piece = pieces[end];
+                let taken = joints[end].is_some() || other.joints[to].as_ref().is_some_and(carries_on);
+                if taken
+                    || other.pieces[to] != piece
+                    || !overlap(&vec![beam.foot(end, beam.depth, 0)], &vec![from.foot(to, from.depth, 0)])
+                {
+                    return None;
+                }
+                let pillar = shared_pillar(beam.towards(end), from.towards(1 - to))?;
+                let foot = vec![pillar.clone()];
+                let stands = lies_on(&foot, surface.top)
+                    && lies_on(&foot, &near(std::slice::from_ref(&surface.base[piece]), &foot))
+                    && !others().any(|(k, third)| k != j && meets(&foot, &third.shape));
+                stands.then_some((end, Joint { with: (j, to), pillar }))
+            })?;
+            joints[end] = Some(joint);
+        }
+        // A run of beams that came back to where it began would have no first one.
+        if let [Some(a), Some(b)] = &joints {
+            let mut last = a.with;
+            while let Some(joint) = self.placed[last.0].joints[1 - last.1].as_ref().filter(|joint| carries_on(joint)) {
+                last = joint.with;
+            }
+            if last.0 == b.with.0 {
+                return None;
+            }
+        }
+        Some(joints)
     }
 
     /// Widen a raised connector that is all that holds a piece, unless its width was set by
@@ -734,6 +883,9 @@ impl Supports {
     /// so that no foot's wide flare costs another its plain one.
     fn chamfer_feet(&mut self, surface: &Surface<'_>) {
         let beams: Vec<_> = self.placed.iter().map(|p| padded(p.beam.outline())).collect();
+        let stands = self.stands();
+        let pillars: Vec<_> =
+            self.placed.iter().flat_map(|p| p.joints.iter().flatten()).map(|j| j.pillar.clone()).collect();
         let mut used: Vec<[Option<Shapes>; 2]> = vec![[None, None]; self.placed.len()];
         let rounds: &[&[i32]] =
             if self.spec.is_some_and(Spec::fits_room) { &[&[FOOT_FLARE], &WIDER_FLARES] } else { &[&[FOOT_FLARE]] };
@@ -749,10 +901,11 @@ impl Supports {
                 // near-edge alignment tolerance.
                 let clear = padded(footprint.clone());
                 let foot = if raised.smooth_joins { clear.clone() } else { vec![footprint] };
-                let fits = bevel_fits_height(raised, self.thickness, flare)
+                let fits = bevel_fits_height(raised, stands[i].top - self.thickness, flare)
                     && lies_on(&foot, surface.top)
                     && lies_on(&foot, &near(std::slice::from_ref(&surface.base[p.pieces[end]]), &foot))
                     && !beams.iter().enumerate().any(|(j, beam)| j != i && overlap(&foot, beam))
+                    && !pillars.iter().any(|pillar| meets(&clear, pillar))
                     && !used.iter().enumerate().any(|(j, feet)| {
                         (0..2)
                             .any(|k| (j, k) != (i, end) && feet[k].as_ref().is_some_and(|other| overlap(&foot, other)))
@@ -799,19 +952,12 @@ impl Supports {
         if !surface.crosses_an_opening(beam) {
             return Err(SupportIssue::Span);
         }
-        let shape = beam.outline();
-        let expanded = padded(shape.clone());
-        if self
-            .placed
-            .iter()
-            .filter(|p| p.edit.is_some() && p.edit != edit)
-            .any(|p| overlap(&expanded, &vec![p.shape.clone()]))
-        {
-            return Err(SupportIssue::Conflict);
-        }
+        let joints = self
+            .joints(beam, pieces, surface, |other| other.edit.is_some() && other.edit != edit)
+            .ok_or(SupportIssue::Conflict)?;
         Ok(Placed {
             beam,
-            shape,
+            shape: beam.outline(),
             pieces,
             // A raised beam passes over them.
             along: if spec.raised.is_some() { pieces.into() } else { surface.along(beam) },
@@ -819,6 +965,7 @@ impl Supports {
             edit,
             raised: spec.raised,
             flares: [0; 2],
+            joints,
         })
     }
 
@@ -878,12 +1025,19 @@ impl Supports {
     }
 
     pub(super) fn drawing(&self, height: i32) -> Vec<SupportDrawing> {
+        let feet = |p: &Placed, stand: &Stand| {
+            [0, 1].map(|end| match &p.joints[end] {
+                Some(joint) if stand.roofed => joint.pillar.clone(),
+                _ => foot_at(p, end, 0),
+            })
+        };
         self.placed
             .iter()
-            .map(|p| SupportDrawing {
+            .zip(&self.stands())
+            .map(|(p, stand)| SupportDrawing {
                 ends: p.beam.ends,
                 path: svg_path(std::slice::from_ref(&p.shape), height),
-                feet_path: p.raised.map_or_else(String::new, |_| svg_path(&feet_at(p, 0), height)),
+                feet_path: p.raised.map_or_else(String::new, |_| svg_path(&feet(p, stand), height)),
                 foot_flares_mm: (p.flares != [0; 2]).then(|| p.flares.map(mm)),
                 span_mm: mm(p.free_span()),
                 gap_mm: p.raised.map(|_| mm(p.gap)),
@@ -908,14 +1062,13 @@ impl Supports {
     pub(super) fn extend_slabs(&self, slabs: &mut Vec<Slab>, thickness: i32) -> Result<Vec<Attachment>, Error> {
         let mut attachments = Vec::new();
         let mut levels = vec![thickness];
-        for p in &self.placed {
+        let stands = self.stands();
+        for (p, stand) in self.placed.iter().zip(&stands) {
             let Some(raised) = p.raised else { continue };
             raised.check_clearance(thickness)?;
-            let clearance = um(raised.clearance_mm);
-            let top = clearance + reach(p.gap);
-            levels.push(clearance);
+            levels.push(stand.top);
             for (end, flare) in (0..).zip(p.flares).filter(|&(_, flare)| flare > 0) {
-                if !bevel_fits_height(raised, thickness, flare) {
+                if !bevel_fits_height(raised, stand.top - thickness, flare) {
                     return Err(Error::Settings(
                         "There is no room for the chamfered connector feet. Rebuild the plate at this thickness."
                             .to_owned(),
@@ -928,36 +1081,39 @@ impl Supports {
                     levels.extend((1..=flare / STEP).map(|step| thickness + step * STEP));
                 }
             }
-            if raised.roof.is_flat() {
-                levels.extend((clearance..top).step_by(STEP as usize));
+            if !stand.roofed {
+                let top = stand.top + reach(p.gap);
+                levels.extend((stand.top..top).step_by(STEP as usize));
                 levels.extend([top, top + um(raised.beam_mm)]);
             }
         }
-        for (raised, beams) in self.sloped() {
-            attachments.push(roof(&beams, raised)?);
+        for run in self.roofed_runs() {
+            attachments.push(match run[..] {
+                [(beam, raised)] => roof(beam, raised)?,
+                _ => joined_roofs(&run)?,
+            });
         }
         levels.sort_unstable();
         levels.dedup();
         for z in levels.windows(2) {
             let [z0, z1] = [z[0], z[1]];
             let mut shapes = Shapes::new();
-            for p in &self.placed {
+            for (p, stand) in self.placed.iter().zip(&stands) {
                 let Some(raised) = p.raised else { continue };
-                let clearance = um(raised.clearance_mm);
+                let clearance = stand.top;
                 if z0 < clearance {
-                    if raised.smooth_joins {
-                        let foot = p.beam.feet(p.beam.depth);
-                        shapes.extend(
-                            foot.into_iter()
-                                .zip(p.flares)
-                                .filter_map(|(shape, flare)| (z0 >= thickness + flare).then_some(shape)),
-                        );
-                    } else {
-                        shapes.extend(feet_at(p, z0 - thickness));
+                    for (end, (flare, joint)) in p.flares.into_iter().zip(&p.joints).enumerate() {
+                        shapes.extend(match joint {
+                            Some(joint) if stand.roofed => Some(joint.pillar.clone()),
+                            _ if raised.smooth_joins => {
+                                (z0 >= thickness + flare).then(|| p.beam.foot(end, p.beam.depth, 0))
+                            }
+                            _ => Some(foot_at(p, end, z0 - thickness)),
+                        });
                     }
                     continue;
                 }
-                if !raised.roof.is_flat() {
+                if stand.roofed {
                     continue;
                 }
                 let top = clearance + reach(p.gap);
@@ -976,32 +1132,63 @@ impl Supports {
         Ok(attachments)
     }
 
-    /// The connectors with sloped roofs, those that stand on each other's feet together in
-    /// order along their line.
-    fn sloped(&self) -> Vec<(RaisedSettings, Vec<Beam>)> {
-        let sloped: Vec<_> = self
-            .placed
-            .iter()
-            .filter_map(|p| p.raised.filter(|raised| !raised.roof.is_flat()).map(|raised| (raised, p.beam)))
-            .collect();
-        let follows = |a: Beam, b: Beam| a.width == b.width && a.foot(1, a.depth, 0) == b.foot(0, b.depth, 0);
-        let mut runs = Vec::new();
-        for &(raised, first) in &sloped {
-            if sloped.iter().any(|&(_, other)| follows(other, first)) {
-                continue;
-            }
-            let mut run = vec![first];
-            while let Some(&(_, next)) = sloped.iter().find(|&&(_, next)| follows(run[run.len() - 1], next)) {
-                run.push(next);
-            }
-            runs.push((raised, run));
+    /// The supports that carry on from each other through `start`, in order. Each comes with
+    /// the end it leads to.
+    fn run(&self, start: usize) -> Vec<(usize, usize)> {
+        let mut first = (start, 1);
+        while let Some(joint) = &self.placed[first.0].joints[1 - first.1] {
+            first = joint.with;
         }
-        runs
+        let (mut run, mut last) = (vec![first], first);
+        while let Some(joint) = &self.placed[last.0].joints[last.1] {
+            let (next, end) = joint.with;
+            last = (next, 1 - end);
+            run.push(last);
+        }
+        run
+    }
+
+    /// Every run with a sloped roof in it, whose beams and roofs are built as one solid. Flat
+    /// beams on their own are layers of the plate.
+    fn roofed(&self) -> impl Iterator<Item = Vec<(usize, usize)>> {
+        let sloped = |&(i, _): &(usize, usize)| self.placed[i].raised.is_some_and(|raised| !raised.roof.is_flat());
+        (0..self.placed.len()).filter_map(move |i| {
+            let run = self.run(i);
+            (run.iter().all(|&(j, _)| j >= i) && run.iter().any(sloped)).then_some(run)
+        })
+    }
+
+    fn roofed_runs(&self) -> impl Iterator<Item = Vec<(Beam, RaisedSettings)>> {
+        self.roofed().map(|run| {
+            run.into_iter()
+                .filter_map(|(i, end)| Some((self.placed[i].beam.towards(end), self.placed[i].raised?)))
+                .collect()
+        })
+    }
+
+    /// How the plate's layers carry each support.
+    fn stands(&self) -> Vec<Stand> {
+        let clearance = |p: &Placed| p.raised.map_or(0, |raised| um(raised.clearance_mm));
+        let mut stands: Vec<_> = self.placed.iter().map(|p| Stand { top: clearance(p), roofed: false }).collect();
+        for run in self.roofed() {
+            let top = run.iter().map(|&(i, _)| clearance(&self.placed[i])).min().unwrap_or(0);
+            for (i, _) in run {
+                stands[i] = Stand { top, roofed: true };
+            }
+        }
+        stands
     }
 }
 
-fn bevel_fits_height(raised: RaisedSettings, thickness: i32, flare: i32) -> bool {
-    let available = um(raised.clearance_mm) - thickness;
+/// The part of a support that belongs to the plate's layers.
+struct Stand {
+    /// The height its pillars reach, from the work face.
+    top: i32,
+    /// Whether what they carry is a solid of its own, not more layers.
+    roofed: bool,
+}
+
+fn bevel_fits_height(raised: RaisedSettings, available: i32, flare: i32) -> bool {
     // A continuous bevel joins to a pillar slab, so some pillar must
     // remain between its top and the roof. Legacy steps are slabs themselves.
     available > flare || (!raised.smooth_joins && available == flare)
@@ -1026,8 +1213,8 @@ fn bevel(beam: Beam, end: usize, flare: i32, low: i32) -> Attachment {
     Attachment { z: low, base: vec![base], top: Some((high, vec![top])), faces }
 }
 
-fn feet_at(p: &Placed, above_plate: i32) -> [Shape; 2] {
-    std::array::from_fn(|end| p.beam.foot(end, p.beam.depth, (p.flares[end] - above_plate / STEP * STEP).max(0)))
+fn foot_at(p: &Placed, end: usize, above_plate: i32) -> Shape {
+    p.beam.foot(end, p.beam.depth, (p.flares[end] - above_plate / STEP * STEP).max(0))
 }
 
 fn reach(gap: i32) -> i32 {
@@ -1109,11 +1296,22 @@ fn outer_shoulder(depth: f64, radius: f64, clearance: i32, thickness: i32, join:
 /// A point along a beam and its two sides there, at one height.
 type Station = (f64, [[i32; 3]; 2]);
 
-/// The underside and the top of one sloped beam, from its first outer end to its last.
+/// The underside and the top of one beam, from its first outer end to its last.
 fn roof_profile(beam: Beam, raised: RaisedSettings) -> [Vec<(f64, i32)>; 2] {
     let depth = f64::from(beam.depth);
     let clearance = um(raised.clearance_mm);
     let thickness = um(raised.beam_mm);
+    if raised.roof.is_flat() {
+        let rise = reach(beam.span(beam.depth));
+        let steps = (0..rise / STEP).flat_map(|step| {
+            let x = depth + f64::from((step + 1) * STEP);
+            [(x, clearance + step * STEP), (x, clearance + (step + 1) * STEP)]
+        });
+        let left: Vec<_> = [(0.0, clearance), (depth, clearance)].into_iter().chain(steps).collect();
+        let right = left.iter().rev().map(|&(x, z)| (beam.length - x, z));
+        let top = clearance + rise + thickness;
+        return [left.iter().copied().chain(right).collect(), vec![(0.0, top), (beam.length, top)]];
+    }
     let half_gap = beam.length / 2.0 - depth;
     let radius = shoulder_radius(half_gap, raised.roof);
     let mut left = vec![(0.0, clearance), (depth, clearance)];
@@ -1162,74 +1360,207 @@ fn height_at(profile: &[(f64, i32)], x: f64) -> i32 {
     (f64::from(z0) + share * (f64::from(z1) - f64::from(z0))).round_ties_even() as i32
 }
 
-/// The sloped roof over a run of beams, each standing on the last foot of the one before.
-/// Over a pillar two of them share, their tops meet in a valley.
-fn roof(run: &[Beam], raised: RaisedSettings) -> Result<Attachment, Error> {
-    let clearance = um(raised.clearance_mm);
-    let mut base: Shapes = vec![run[0].foot(0, run[0].depth, 0)];
-    let (mut lower, mut upper): (Vec<Station>, Vec<Station>) = (Vec::new(), Vec::new());
-    // The stretches of the underside over an opening, as positions in `lower`.
-    let mut openings = Vec::new();
-    let profiles: Vec<_> = run.iter().map(|&beam| roof_profile(beam, raised)).collect();
-    let mut offset = 0.0;
-    for (i, (&beam, [under, over])) in run.iter().zip(&profiles).enumerate() {
-        let (half, last) = (f64::from(beam.depth) / 2.0, i + 1 == run.len());
-        let station = |&(x, z): &(f64, i32)| {
-            let [a, b] = beam.sides(x);
-            (offset + x, [[a.x, a.y, z], [b.x, b.y, z]])
-        };
-        base.push(beam.foot(1, beam.depth, 0));
-        let from = lower.len() + usize::from(i == 0);
-        lower.extend(under[usize::from(i > 0)..under.len() - usize::from(!last)].iter().map(station));
-        openings.push(from..lower.len() - usize::from(last));
-        let start = if i == 0 { f64::NEG_INFINITY } else { half + 2.0 };
-        let end = if last { f64::INFINITY } else { beam.length - half - 2.0 };
-        upper.extend(over.iter().filter(|(x, _)| (start..=end).contains(x)).map(station));
-        if let Some([_, next]) = profiles.get(i + 1) {
-            let x = beam.length - half;
-            upper.push(station(&(x, height_at(over, x).max(height_at(next, half)))));
-        }
-        offset += beam.length - f64::from(beam.depth);
+/// The two triangles of each quad, seen from outside.
+#[derive(Default)]
+struct Faces(Vec<[[i32; 3]; 3]>);
+
+impl Faces {
+    fn quad(&mut self, a: [i32; 3], b: [i32; 3], c: [i32; 3], d: [i32; 3]) {
+        self.0.extend([[a, b, c], [a, c, d]]);
     }
-    let mut faces = Vec::new();
-    let mut quad = |a, b, c, d| faces.extend([[a, b, c], [a, c, d]]);
+
+    /// The upper side between neighbouring stations, or a wall where they are one above the
+    /// other.
+    fn over(&mut self, stations: &[Station]) {
+        for pair in stations.windows(2) {
+            let ([a, b], [c, d]) = (pair[0].1, pair[1].1);
+            self.quad(a, c, d, b);
+        }
+    }
+
+    /// The underside between neighbouring stations.
+    fn under(&mut self, stations: &[Station]) {
+        for pair in stations.windows(2) {
+            let ([a, b], [c, d]) = (pair[0].1, pair[1].1);
+            self.quad(a, b, d, c);
+        }
+    }
+
+    /// Both sides of a beam between its underside and its top.
+    fn sides(&mut self, lower: &[Station], upper: &[Station]) -> Result<(), Error> {
+        // Triangulate the simple side outline in span/height coordinates. Joining
+        // stations greedily by x could draw a diagonal through the curved opening.
+        let outline: Vec<_> = lower.iter().chain(upper.iter().rev()).collect();
+        let coords: Vec<_> = outline.iter().flat_map(|(x, [near, _])| [*x, f64::from(near[2])]).collect();
+        let indices = earcutr::earcut(&coords, &[], 2)
+            .map_err(|_| Error::Geometry("The sides of the raised connector could not be triangulated.".to_owned()))?;
+        for &[a, b, c] in indices.as_chunks::<3>().0 {
+            self.0.extend([[a, b, c].map(|i| outline[i].1[0]), [a, c, b].map(|i| outline[i].1[1])]);
+        }
+        Ok(())
+    }
+}
+
+/// The sloped roof over one beam on its two feet.
+fn roof(beam: Beam, raised: RaisedSettings) -> Result<Attachment, Error> {
+    let base = beam.feet(beam.depth).to_vec();
+    let [lower, upper] = roof_profile(beam, raised).map(|side| {
+        let station = |(x, z)| (x, beam.sides(x).map(|p| [p.x, p.y, z]));
+        side.into_iter().map(station).collect::<Vec<Station>>()
+    });
+    let mut faces = Faces::default();
     let last = lower.len() - 1;
-    quad(lower[0].1[0], upper[0].1[0], upper[0].1[1], lower[0].1[1]);
-    if !raised.normal_roof && !raised.smooth_joins && run.len() == 1 {
+    faces.quad(lower[0].1[0], upper[0].1[0], upper[0].1[1], lower[0].1[1]);
+    if !raised.normal_roof && !raised.smooth_joins {
         // Preserve the faces and their order for saved vertical-thickness roofs.
         for i in 0..last {
             let ([near, far], [next_near, next_far]) = (lower[i].1, lower[i + 1].1);
             let ([top_near, top_far], [next_top_near, next_top_far]) = (upper[i].1, upper[i + 1].1);
-            quad(near, next_near, next_top_near, top_near);
-            quad(far, top_far, next_top_far, next_far);
-            quad(top_near, next_top_near, next_top_far, top_far);
+            faces.quad(near, next_near, next_top_near, top_near);
+            faces.quad(far, top_far, next_top_far, next_far);
+            faces.quad(top_near, next_top_near, next_top_far, top_far);
             if i > 0 && i + 1 < last {
-                quad(near, far, next_far, next_near);
+                faces.quad(near, far, next_far, next_near);
             }
         }
-        quad(lower[last].1[0], lower[last].1[1], upper[last].1[1], upper[last].1[0]);
-        return Ok(Attachment { z: clearance, base, top: None, faces });
+        faces.quad(lower[last].1[0], lower[last].1[1], upper[last].1[1], upper[last].1[0]);
+    } else {
+        faces.over(&upper);
+        faces.under(&lower[1..last]);
+        let upper_last = upper.len() - 1;
+        faces.quad(lower[last].1[0], lower[last].1[1], upper[upper_last].1[1], upper[upper_last].1[0]);
+        faces.sides(&lower, &upper)?;
     }
-    for pair in upper.windows(2) {
-        let ([a, b], [c, d]) = (pair[0].1, pair[1].1);
-        quad(a, c, d, b);
+    Ok(Attachment { z: um(raised.clearance_mm), base, top: None, faces: faces.0 })
+}
+
+/// The beams of a run of supports that share pillars, as one solid. Each keeps its own
+/// height, thickness, width and shape, so that one can be changed without the others.
+fn joined_roofs(run: &[(Beam, RaisedSettings)]) -> Result<Attachment, Error> {
+    let low = run.iter().map(|(_, raised)| um(raised.clearance_mm)).min().unwrap_or(0);
+    let profiles: Vec<_> = run.iter().map(|&(beam, raised)| roof_profile(beam, raised)).collect();
+    let mut base = Shapes::new();
+    let mut faces = Faces::default();
+    for (i, (&(beam, raised), [under, over])) in run.iter().zip(&profiles).enumerate() {
+        let (first, next) = (i == 0, run.get(i + 1).zip(profiles.get(i + 1)));
+        let clearance = um(raised.clearance_mm);
+        let station = |&(x, z): &(f64, i32)| (x, beam.sides(x).map(|p| [p.x, p.y, z]));
+        let (depth, last_foot) = (f64::from(beam.depth), beam.last_foot());
+        // A foot of its own rises to a higher beam as part of the solid.
+        let rises = clearance > low;
+        let mut opening: Vec<_> = under[1..under.len() - 1].iter().map(station).collect();
+        if first && rises {
+            opening.insert(0, station(&(depth, low)));
+        }
+        if next.is_none() && rises {
+            opening.push(station(&(last_foot, low)));
+        }
+        faces.under(&opening);
+        let (from, to) = (if first { 0.0 } else { depth }, if next.is_some() { last_foot } else { beam.length });
+        let ends = [from, to].map(|x| station(&(x, height_at(over, x))));
+        let between = over.iter().filter(|(x, _)| *x >= from + 2.0 && *x <= to - 2.0).map(station);
+        let upper: Vec<_> = std::iter::once(ends[0]).chain(between).chain(std::iter::once(ends[1])).collect();
+        faces.over(&upper);
+        let mut lower = opening;
+        if first {
+            base.push(beam.foot(0, beam.depth, 0));
+            let (_, [near, far]) = station(&(0.0, low));
+            faces.quad(near, ends[0].1[0], ends[0].1[1], far);
+            lower.insert(0, (0.0, [near, far]));
+        }
+        if let Some((&(to, raised), [_, to_over])) = next {
+            let sides = [beam.sides(last_foot), to.sides(f64::from(to.depth))];
+            let [[a, d], [b, c]] = sides;
+            base.push(vec![vec![a, b, c, d]]);
+            Junction {
+                sides,
+                clearances: [clearance, um(raised.clearance_mm)],
+                over: &|share| {
+                    [height_at(over, last_foot + share * depth), height_at(to_over, share * f64::from(to.depth))]
+                },
+            }
+            .build(low, &mut faces);
+        } else {
+            base.push(beam.foot(1, beam.depth, 0));
+            let (_, [near, far]) = station(&(beam.length, low));
+            faces.quad(near, far, ends[1].1[1], ends[1].1[0]);
+            lower.push((beam.length, [near, far]));
+        }
+        faces.sides(&lower, &upper)?;
     }
-    for pair in openings.into_iter().flat_map(|opening| lower[opening].windows(2)) {
-        let ([a, b], [c, d]) = (pair[0].1, pair[1].1);
-        quad(a, b, d, c);
+    Ok(Attachment { z: low, base, top: None, faces: faces.0 })
+}
+
+/// The top of a pillar where one beam of a run gives way to the next.
+struct Junction<'a> {
+    /// The two sides where the first beam arrives and where the next one leaves.
+    sides: [[Point; 2]; 2],
+    /// The undersides of the two beams.
+    clearances: [i32; 2],
+    /// The tops of the two beams at a share of the way across the pillar.
+    over: &'a dyn Fn(f64) -> [i32; 2],
+}
+
+impl Junction<'_> {
+    /// How far across the pillar the falling top of the first beam meets the rising top of
+    /// the next: midway when one of them is above the other all the way.
+    fn valley(&self) -> f64 {
+        let above = |share| {
+            let [a, b] = (self.over)(share);
+            a - b
+        };
+        let (mut low, mut high) = (0.0, 1.0);
+        if above(low) <= 0 || above(high) >= 0 || above(0.5) == 0 {
+            return 0.5;
+        }
+        for _ in 0..12 {
+            let middle = f64::midpoint(low, high);
+            if above(middle) > 0 { low = middle } else { high = middle }
+        }
+        low.clamp(0.1, 0.9)
     }
-    let upper_last = upper.len() - 1;
-    quad(lower[last].1[0], lower[last].1[1], upper[upper_last].1[1], upper[upper_last].1[0]);
-    // Triangulate the simple side outline in span/height coordinates. Joining
-    // stations greedily by x could draw a diagonal through the curved opening.
-    let outline: Vec<_> = lower.iter().chain(upper.iter().rev()).collect();
-    let coords: Vec<_> = outline.iter().flat_map(|(x, [near, _])| [*x, f64::from(near[2])]).collect();
-    let indices = earcutr::earcut(&coords, &[], 2)
-        .map_err(|_| Error::Geometry("The sides of the raised connector could not be triangulated.".to_owned()))?;
-    for &[a, b, c] in indices.as_chunks::<3>().0 {
-        faces.extend([[a, b, c].map(|i| outline[i].1[0]), [a, c, b].map(|i| outline[i].1[1])]);
+
+    fn build(&self, low: i32, faces: &mut Faces) {
+        let [arrival, departure] = self.sides;
+        let at = |sides: [Point; 2], z| (0.0, sides.map(|p| [p.x, p.y, z]));
+        let ([a0, b0], [a1, b1]) = ((self.over)(0.0), (self.over)(1.0));
+        let share = self.valley();
+        #[allow(clippy::cast_possible_truncation, reason = "the point lies between two others")]
+        let between = |p: i32, q: i32| (f64::from(p) + share * f64::from(q - p)).round_ties_even() as i32;
+        let across = std::array::from_fn(|i| {
+            let (p, q) = (arrival[i], departure[i]);
+            Point::new(between(p.x, q.x), between(p.y, q.y))
+        });
+        let [a, b] = (self.over)(share);
+        let valley: Station = at(across, a.max(b));
+
+        // Each side of the pillar's top, upwards: its foot, the underside and the top of the
+        // beam there, and the top of the other beam where that is higher.
+        let mut left = vec![low, self.clearances[0], a0, a0.max(b0)];
+        let mut right = vec![low, self.clearances[1], b1, a1.max(b1)];
+        left.dedup();
+        right.dedup();
+        if self.clearances[0] > low {
+            faces.under(&[at(arrival, self.clearances[0]), at(arrival, low)]);
+        }
+        if self.clearances[1] > low {
+            faces.under(&[at(departure, low), at(departure, self.clearances[1])]);
+        }
+        let mut over = vec![at(arrival, a0)];
+        over.extend((b0 > a0).then(|| at(arrival, b0)));
+        over.push(valley);
+        over.extend((a1 > b1).then(|| at(departure, a1)));
+        over.push(at(departure, b1));
+        faces.over(&over);
+
+        // Every point of the outline can be seen from the valley.
+        let left = left.into_iter().rev().map(|z| at(arrival, z).1);
+        let outline: Vec<_> = left.chain(right.into_iter().map(|z| at(departure, z).1)).collect();
+        let [near, far] = valley.1;
+        for pair in outline.windows(2) {
+            faces.0.extend([[pair[0][0], pair[1][0], near], [pair[1][1], pair[0][1], far]]);
+        }
     }
-    Ok(Attachment { z: clearance, base, top: None, faces })
 }
 
 #[cfg(test)]
@@ -1237,6 +1568,7 @@ mod tests {
     use super::*;
     use crate::geometry::rectangle;
     use crate::mesh::{inspect, mesh_attached};
+    use crate::rng::Rng;
 
     #[test]
     fn each_foot_is_chamfered_only_when_it_fits() {
@@ -1246,7 +1578,7 @@ mod tests {
         let raised = RaisedSettings { roof: RoofProfile::Teardrop, clearance_mm: 4.0, ..RaisedSettings::EARLIER };
         let spec = Spec { width: um(raised.width_mm), raised: Some(raised) };
         let mut supports = Supports { spec: Some(spec), thickness: 1_200, ..Supports::default() };
-        supports.placed.push(supports.manual(spec, &surface, ends, None).unwrap());
+        supports.add(supports.manual(spec, &surface, ends, None).unwrap());
         supports.chamfer_feet(&surface);
         assert_eq!(supports.placed[0].flares, [FOOT_FLARE, 0]);
         assert_eq!(supports.placed[0].beam.ends, ends);
@@ -1280,7 +1612,7 @@ mod tests {
         };
         let width = um(raised.width_mm);
         let beam = Beam::new([[0, 0], [12_400, 0]], width);
-        let roof = roof(&[beam], raised).unwrap();
+        let roof = roof(beam, raised).unwrap();
         // Intersect the meshed near side at x, including the edges shared by
         // the top and underside. Sample between vertices as well as at the peak.
         let range = |x: i32| {
@@ -1324,7 +1656,7 @@ mod tests {
                                 smooth_joins,
                                 ..RaisedSettings::default()
                             };
-                            let roof = roof(&[beam], raised).unwrap();
+                            let roof = roof(beam, raised).unwrap();
                             let slab = Slab { z0: 0, z1: roof.z, shapes: roof.base.clone() };
                             let mesh = mesh_attached(&[slab], &[roof]).unwrap();
                             let report = inspect(&mesh);
@@ -1351,6 +1683,99 @@ mod tests {
     }
 
     #[test]
+    fn an_end_carries_on_into_one_other_support() {
+        // Two pieces with an opening between them, and one to the right across another.
+        let plate = [[0, 8_000], [12_000, 20_000], [24_000, 32_000]];
+        let plate: Shapes = plate.into_iter().map(|[from, to]| vec![rectangle(from, 0, to, 20_000)]).collect();
+        let surface = Surface { base: &plate, top: &plate, size: (32_000, 20_000) };
+        let raised = RaisedSettings { width_mm: 5.0, ..RaisedSettings::default() };
+        let spec = Spec { width: 5_000, raised: Some(raised) };
+        let mut supports = Supports { spec: Some(spec), thickness: 1_200, ..Supports::default() };
+        supports.add(supports.manual(spec, &surface, [[2_000, 10_000], [18_000, 10_000]], Some(0)).unwrap());
+        // Each of these could carry on from the wide foot of the one placed by hand.
+        let suggested = |y| Beam::new([[16_500, y], [26_000, y]], 1_200);
+        let joints =
+            |supports: &Supports, y, spread| supports.joints_of_suggestion(suggested(y), [1, 2], &surface, spread);
+        assert_eq!(joints(&supports, 9_000, false), None, "the original placement does not share");
+        let first = joints(&supports, 9_000, true).unwrap();
+        assert!(first[0].is_some() && first[1].is_none());
+        let beam = suggested(9_000);
+        supports.add(Placed {
+            beam,
+            shape: beam.outline(),
+            pieces: [1, 2],
+            along: vec![1, 2],
+            gap: beam.span(beam.depth),
+            edit: None,
+            raised: Some(RaisedSettings { width_mm: 1.2, ..raised }),
+            flares: [0; 2],
+            joints: first,
+        });
+        // The second gives way, and the two that share go on pointing at each other.
+        assert_eq!(joints(&supports, 11_000, true), None);
+        for (i, end) in [(0, 1), (1, 0)] {
+            let (j, other) = supports.placed[i].joints[end].as_ref().unwrap().with;
+            assert_eq!(supports.placed[j].joints[other].as_ref().unwrap().with, (i, end));
+        }
+        assert_eq!(supports.roofed().collect::<Vec<_>>(), [[(0, 1), (1, 1)]]);
+        // The top view shows the pillar they share, which is not the foot of either.
+        let drawn = supports.drawing(20_000);
+        let pillar = svg_path(&[supports.placed[0].joints[1].as_ref().unwrap().pillar.clone()], 20_000);
+        assert!(drawn.iter().all(|support| support.feet_path.contains(&pillar)), "{drawn:?}");
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation, reason = "the runs stay within a plate or two")]
+    fn beams_of_any_size_and_shape_close_over_the_pillars_they_share() {
+        fn pick<T: Copy>(rng: &mut Rng, options: &[T]) -> T {
+            options[rng.below(options.len())]
+        }
+        let mut rng = Rng::new(7);
+        let mut built = 0;
+        for case in 0..1_500 {
+            let (normal_roof, smooth_joins) = (case % 2 == 0, case % 4 < 2);
+            let mut start = [40_000.0_f64; 2];
+            let mut angle: f64 = pick(&mut rng, &[0.0, 90.0, 17.0, 45.0, 133.0, 211.0, 300.5]);
+            let mut run: Vec<(Beam, RaisedSettings)> = Vec::new();
+            for _ in 0..2 + case % 3 {
+                let raised = RaisedSettings {
+                    width_mm: pick(&mut rng, &[0.6, 1.2, 1.4, 1.6, 2.0, 5.0]),
+                    clearance_mm: pick(&mut rng, &[5.0, 5.0, 5.001, 6.0, 4.4, 12.0]),
+                    beam_mm: pick(&mut rng, &[0.4, 1.0, 1.4, 1.446, 5.0]),
+                    roof: pick(&mut rng, &[RoofProfile::Triangular, RoofProfile::Teardrop, RoofProfile::Flat]),
+                    normal_roof,
+                    smooth_joins,
+                    ..RaisedSettings::default()
+                };
+                let width = f64::from(um(raised.width_mm));
+                let length = 2.0 * width + pick(&mut rng, &[500.0, 1_500.0, 7_000.0, 34_800.0]);
+                let way = [libm::cos(angle.to_radians()), libm::sin(angle.to_radians())];
+                let end = [0, 1].map(|i| start[i] + length * way[i]);
+                let ends = [start, end].map(|p| p.map(|v| v.round_ties_even() as i32));
+                let beam = Beam::new(ends, um(raised.width_mm));
+                if run.last().is_some_and(|&(last, _)| shared_pillar(last, beam).is_none()) {
+                    break;
+                }
+                run.push((beam, raised));
+                // The next one starts at the back of this one's last foot, or near it.
+                let back = width + pick(&mut rng, &[0.0, 0.0, 150.0, -200.0]);
+                start = [0, 1].map(|i| end[i] - back * way[i]);
+                angle += pick(&mut rng, &[0.0, 0.0, 0.3, 8.0, -20.0, 40.0]);
+            }
+            if run.len() < 2 || run.iter().all(|(_, raised)| raised.roof.is_flat()) {
+                continue;
+            }
+            built += 1;
+            let solid = joined_roofs(&run).unwrap();
+            let slab = Slab { z0: 0, z1: solid.z, shapes: solid.base.clone() };
+            let mesh = mesh_attached(&[slab], &[solid]).unwrap_or_else(|error| panic!("{run:?}: {error}"));
+            let report = inspect(&mesh);
+            assert!(report.is_closed() && report.pieces == 1, "{run:?}: {report:?}");
+        }
+        assert!(built > 1_000, "only {built} runs were built");
+    }
+
+    #[test]
     fn the_end_of_one_beam_does_not_add_a_step_to_another() {
         let raised = RaisedSettings { beam_mm: 0.9, clearance_mm: 4.0, ..RaisedSettings::EARLIER };
         let width = um(raised.width_mm);
@@ -1365,6 +1790,7 @@ mod tests {
                 edit: None,
                 raised: Some(raised),
                 flares: [0; 2],
+                joints: [None, None],
             }
         };
         let supports = Supports {

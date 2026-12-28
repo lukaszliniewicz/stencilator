@@ -1421,6 +1421,121 @@ mod tests {
     }
 
     #[test]
+    fn editing_one_of_two_bridges_on_a_pillar_keeps_the_other() {
+        let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
+        let edit = |bridge: &SupportDrawing, ends: Ends, raised: RaisedOverrides| SupportEdit {
+            paint: Colour(INK),
+            kind: SupportKind::Raised,
+            original: Some(bridge.ends),
+            ends: Some(ends),
+            raised: Some(raised).filter(|own| *own != RaisedOverrides::default()),
+        };
+        let own = RaisedOverrides::default();
+        let higher = RaisedOverrides { clearance_mm: Some(6.0), ..own };
+        for roof in [RoofProfile::Triangular, RoofProfile::Teardrop, RoofProfile::Flat] {
+            let settings = PlateSettings {
+                raised_connectors: Some(RaisedSettings { roof, ..RaisedSettings::default() }),
+                ..plain()
+            };
+            let (_, before) = fitted(&art, &settings);
+            let [a, b] = &before[..] else { panic!("{before:?}") };
+            let held = |edits: Vec<SupportEdit>| {
+                let placed = edits.len();
+                let settings = PlateSettings { support_edits: edits, ..settings.clone() };
+                let plate = build_plates(&art, &settings, &[PAPER]).unwrap().remove(0);
+                let report = check_plate(&plate, &settings).unwrap();
+                let raised = report.raised_connectors.unwrap();
+                assert_eq!((raised.count, raised.single_support_islands.len()), (2, 0), "{:?}", settings.support_edits);
+                assert_eq!(report.unplaced_supports, 0);
+                let mesh = inspect(&plate.mesh(1.2).unwrap());
+                assert!(mesh.is_closed() && mesh.pieces == 1, "{:?}: {mesh:?}", settings.support_edits);
+                let supports = plate.support_drawings();
+                assert_eq!(supports.iter().filter(|support| support.edit.is_some()).count(), placed);
+                supports
+            };
+            for own in [
+                higher,
+                RaisedOverrides { clearance_mm: Some(4.0), beam_mm: Some(2.0), ..own },
+                RaisedOverrides { beam_mm: Some(0.8), ..own },
+                RaisedOverrides { width_mm: Some(1.2), ..own },
+                RaisedOverrides { width_mm: Some(2.0), ..own },
+                RaisedOverrides { roof: Some(RoofProfile::Flat), ..own },
+                RaisedOverrides { roof: Some(RoofProfile::Teardrop), clearance_mm: Some(9.0), ..own },
+            ] {
+                // Whichever of the two is changed, the other stays exactly as it was.
+                let supports = held(vec![edit(a, a.ends, own)]);
+                assert_eq!((supports[0].ends, supports[1].ends, supports[1].raised), (a.ends, b.ends, b.raised));
+                let supports = held(vec![edit(b, b.ends, own)]);
+                assert_eq!((supports[0].ends, supports[1].ends, supports[1].raised), (b.ends, a.ends, a.raised));
+                // And then the other one can be changed too, before or after it was checked.
+                held(vec![edit(a, a.ends, own), edit(b, b.ends, higher)]);
+                let first = PlateSettings { support_edits: vec![edit(a, a.ends, own)], ..settings.clone() };
+                let plate = build_plates(&art, &first, &[PAPER]).unwrap().remove(0);
+                assert_eq!(plate.support_issue_with(b.ends, None, Some(higher)).unwrap(), None);
+                assert_eq!(plate.support_issue_with(a.ends, Some(0), Some(higher)).unwrap(), None);
+            }
+            // The far end can swing round, and a bridge can be drawn from either end.
+            let [from, to] = a.ends;
+            for swing in [-1_500, 300, 1_500] {
+                let moved = [[from[0], from[1] + swing], to];
+                held(vec![edit(a, moved, own)]);
+                held(vec![edit(a, [moved[1], moved[0]], higher)]);
+                held(vec![edit(a, moved, own), edit(b, [b.ends[1], b.ends[0]], higher)]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_original_placement_still_gives_way_to_a_bridge_on_the_same_pillar() {
+        let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
+        let settings =
+            PlateSettings { raised_connectors: Some(RaisedSettings::EARLIER), spread_supports: false, ..plain() };
+        let (_, before) = fitted(&art, &settings);
+        let [from, to] = before.iter().map(|support| support.ends).find(|[a, b]| a[1] == b[1]).unwrap();
+        // On from its foot on the island, or back from it, to the other side of the opening.
+        let ends = if from[0] < 18_000 {
+            [[to[0] - 1_200, to[1]], [to[0] + 6_400, to[1]]]
+        } else {
+            [[from[0] - 6_400, from[1]], [from[0] + 1_200, from[1]]]
+        };
+        let edit = SupportEdit {
+            paint: Colour(INK),
+            kind: SupportKind::Raised,
+            original: None,
+            ends: Some(ends),
+            raised: None,
+        };
+        for (spread_supports, kept) in [(false, false), (true, true)] {
+            let settings = PlateSettings { support_edits: vec![edit], spread_supports, ..settings.clone() };
+            let (_, supports) = fitted(&art, &settings);
+            assert_eq!(supports[0].issue, None, "{supports:?}");
+            let in_line = |support: &&SupportDrawing| support.edit.is_none() && support.ends[0][1] == from[1];
+            assert_eq!(supports.iter().any(|support| in_line(&support)), kept, "{supports:?}");
+        }
+    }
+
+    #[test]
+    fn a_bridge_drawn_across_another_still_takes_its_place() {
+        let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
+        let settings = plain();
+        let (_, before) = fitted(&art, &settings);
+        // Beside the first, over the same opening: they would run into each other.
+        let ends = before[0].ends.map(|[x, y]| [x, y + 700]);
+        let edit = SupportEdit {
+            paint: Colour(INK),
+            kind: SupportKind::Raised,
+            original: None,
+            ends: Some(ends),
+            raised: None,
+        };
+        let settings = PlateSettings { support_edits: vec![edit], ..settings };
+        let (report, supports) = fitted(&art, &settings);
+        assert!(supports.iter().all(|support| support.ends != before[0].ends), "{supports:?}");
+        assert!(supports.iter().any(|support| support.edit == Some(0) && support.issue.is_none()));
+        assert_eq!(report.count, supports.len());
+    }
+
+    #[test]
     fn edits_to_fitted_connectors_keep_matching_their_suggestions() {
         let art = island(400, [50, 50, 350, 350], [100, 100, 300, 300]);
         let (_, suggested) = fitted(&art, &plain());
