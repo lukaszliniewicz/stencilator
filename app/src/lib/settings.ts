@@ -385,10 +385,10 @@ const FILM_ROOM = {
   clip: { rim: 10_200, height: 2_400, giveRimMm: 10.2 }
 } as const;
 
-/** No margin yet, for a new picture. Its clip would fit the same printer as any other. */
-export const newMargin = ({ clipClearanceMm }: Settings): TileMargin => ({
+/** No margin yet, for a new picture. Its clip would fit the same printer as the last one. */
+export const newMargin = (s: Settings): TileMargin => ({
   ...DEFAULTS.tileMargin,
-  clipClearanceMm
+  clipClearanceMm: (s.projectMode === 'tiles' ? s.tileMargin : s).clipClearanceMm
 });
 
 /** The changes that turn a frame on, a little above the stencils, or off. */

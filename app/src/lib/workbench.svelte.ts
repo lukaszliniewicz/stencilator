@@ -568,6 +568,12 @@ export class Workbench {
       Object.assign(this.settings, changes);
       if (this.#bedPartGone()) this.bedPart = null;
     } else this.setMargin({ ...changes, on: true });
+    // A clip's clearance suits the printer, so it is the same in both modes.
+    const { clipClearanceMm } = changes;
+    if (clipClearanceMm === undefined) return;
+    if (this.isFreeform)
+      this.settings.tileMargin = { ...this.settings.tileMargin, clipClearanceMm };
+    else this.settings.clipClearanceMm = clipClearanceMm;
   };
 
   setMargin = (changes: Partial<TileMargin>): void => {

@@ -1682,15 +1682,29 @@ test('3D offers the bridge under a resting pointer once the plate is rebuilt', a
   await mesh.release();
   await expect(hint).toBeVisible();
 
+  // With its button held down, the pointer is busy and gets no offer.
+  const model = bench(page).getByRole('application', { name: 'Print bed' });
+  await mesh.hold();
+  await page.keyboard.press('Control+z');
+  await mesh.held();
+  await expect(hint).toHaveCount(0);
+  await page.mouse.down();
+  await mesh.release();
+  await expect(model).toHaveAttribute('aria-busy', 'false');
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)))
+  );
+  await expect(hint).toHaveCount(0);
+  await page.mouse.up();
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+
   // Once it has left the view, there is nothing to offer.
   await mesh.hold();
-  await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)' }).click();
   await mesh.held();
   await mesh.release();
-  await expect(bench(page).getByRole('application', { name: 'Print bed' })).toHaveAttribute(
-    'aria-busy',
-    'false'
-  );
+  await expect(model).toHaveAttribute('aria-busy', 'false');
   await expect(hint).toHaveCount(0);
 });
 
@@ -4140,6 +4154,42 @@ test('tile stencils get a margin with a number, a keyed frame and film grooves',
   await expect(page.getByRole('button', { name: 'Save all stencils' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Save frame STL' })).toHaveCount(0);
   expect(await zipEntries(page, () => zip.click())).toBe(plain);
+});
+
+test('a tile frame shows on the thickest plate, and the next picture keeps its clip fit', async ({
+  page
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the fox' }).click();
+  const panel = settings(page);
+  const margin = panel.getByRole('checkbox', { name: 'Solid margin round the grid' });
+  const clearance = panel.getByLabel('Clip clearance per side (mm)');
+  const addClip = async () => {
+    await openSection(panel, 'Stencils');
+    await margin.check();
+    await panel.getByRole('checkbox', { name: 'Use a keyed frame' }).check();
+    await panel.getByRole('button', { name: 'Clipped on top', exact: true }).click();
+  };
+  await addClip();
+  await expect(clearance).toHaveValue('-0.05');
+  await clearance.fill('0.1');
+
+  // The frame stands above a 20 mm plate, which is as thick as plates go.
+  await panel.getByLabel('Thickness (mm)').fill('20');
+  await showBedTop(page);
+  await bench(page).getByRole('combobox', { name: 'Part on the bed' }).selectOption('frame');
+  await expect(bench(page).getByText(/· 21\.2 mm tall/)).toBeVisible();
+  await expect(bench(page).getByText(/^Set Thickness between/)).toHaveCount(0);
+
+  await page.getByLabel('Picture file', { exact: true }).setInputFiles(RESAMPLED_FOX);
+  await page
+    .getByRole('dialog', { name: 'Open “fox-resampled”' })
+    .getByRole('button', { name: 'Replace artwork', exact: true })
+    .click();
+  await openSection(panel, 'Stencils');
+  await expect(margin).not.toBeChecked();
+  await addClip();
+  await expect(clearance).toHaveValue('0.1');
 });
 
 test('a Tiles recovery download uses the committed bed after a later save fails', async ({

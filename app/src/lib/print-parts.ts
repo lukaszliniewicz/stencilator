@@ -51,8 +51,9 @@ export function printParts(bench: Workbench, includeStale = false): PrintPart[] 
   if (!chart || !bench.stencilsPossible || !bench.stencilCount) return [];
   const { margin } = chart;
   const thickness = bench.settings.thicknessMm;
+  // Without a usable bed the chart has no fit, whatever its margin's says.
+  if (!chart.bedFit) return null;
   const fit = margin ? margin.bed_fit : chart.bedFit;
-  if (!fit) return null;
   const stencils = bench.colours.flatMap((colour, index) =>
     bench.unstencilled.includes(colour)
       ? []

@@ -149,6 +149,9 @@
   let hoverFrame = 0;
   /** The pointer's last event over the view, unless it is a finger, which cannot hover. */
   let resting: PointerEvent | undefined;
+  const rest = (event: PointerEvent): void => {
+    resting = event.pointerType === 'touch' ? undefined : event;
+  };
   const geometryCurrent = $derived(
     bench.current && bench.valid && !bench.opening && parts?.part === part
   );
@@ -1005,6 +1008,7 @@
   }
 
   function pointerDown(event: PointerEvent): void {
+    rest(event);
     if (dragging) {
       // Another finger, while an end is dragged, must not turn the view under it.
       event.stopPropagation();
@@ -1066,7 +1070,7 @@
 
   function pointerMove(event: PointerEvent): void {
     if (!rig) return;
-    resting = event.pointerType === 'touch' ? undefined : event;
+    rest(event);
     const current = dragging;
     if (current) {
       event.stopPropagation();
@@ -1093,6 +1097,7 @@
   }
 
   function pointerUp(event: PointerEvent): void {
+    rest(event);
     if (dragging) pointerMove(event);
     const current = dragging;
     if (current) {
@@ -1190,6 +1195,7 @@
       onpointermovecapture={pointerMove}
       onpointerupcapture={pointerUp}
       onpointercancel={(event) => {
+        resting = undefined;
         if (drag?.pointer === event.pointerId) cancelDrag();
         else if (press?.pointer === event.pointerId) press = undefined;
       }}

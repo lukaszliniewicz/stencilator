@@ -179,6 +179,9 @@ pub(crate) fn run(args: &TilesArgs) -> Result<(), String> {
     }
     let built = Built::new(chart_of(&picture, &project)?, &project)?;
     let chart = &built.chart;
+    if built.plates.as_ref().is_some_and(Vec::is_empty) && (args.frame.frame.is_some() || args.frame.clip.is_some()) {
+        return Err("Every colour is skipped, so there are no stencils to make a frame for.".to_owned());
+    }
 
     let mut destinations: Vec<(String, PathBuf)> = Vec::new();
     for (flag, path) in [("--chart", &args.chart), ("--tiles", &args.tiles), ("--save", &args.save)] {

@@ -722,10 +722,15 @@ fn tile_stencils_take_a_margin_a_frame_and_a_number() {
         (&["--margin", "0", "--registration"], "need a margin"),
         (&["--frame", "f.stl", "--margin", "8"], "Add --registration"),
         (&["--margin", "1"], "between 2 and 100"),
+        (
+            &["--registration", "--frame", "f.stl", "--skip", "2b2320", "--skip", "9c3d17", "--skip", "e8772e"],
+            "Every colour is skipped",
+        ),
     ] {
         let (ok, _, stderr) = run(&dir, &[&grid[..], args].concat());
         assert!(!ok && stderr.contains(problem), "{args:?}: {stderr}");
     }
+    assert!(!dir.join("f.stl").exists());
     fs::remove_dir_all(&dir).unwrap();
 }
 

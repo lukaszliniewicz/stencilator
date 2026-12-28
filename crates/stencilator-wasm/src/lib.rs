@@ -432,8 +432,8 @@ impl Chart {
     ///
     /// # Errors
     ///
-    /// When the grid has no lines, the thickness is out of range, or there is no such
-    /// colour.
+    /// When the grid has no lines, the thickness is out of range or too thin for the margin's
+    /// mark, or there is no such colour.
     pub fn stencil(&self, index: u32, thickness_mm: f64) -> Result<Vec<u8>, JsError> {
         if let Some(settings) = &self.margin {
             let colour = self.chart.palette.get(index as usize);
@@ -450,8 +450,8 @@ impl Chart {
     ///
     /// # Errors
     ///
-    /// When the grid has no lines, the thickness is out of range, or every colour is
-    /// skipped.
+    /// When the grid has no lines, the thickness is out of range or too thin for the margin's
+    /// mark, or every colour is skipped.
     #[wasm_bindgen(js_name = stencilsZip)]
     pub fn stencils_zip(&self, thickness_mm: f64, skip: &[u32]) -> Result<Vec<u8>, JsError> {
         let skip: Vec<Rgb> = skip.iter().map(|&c| rgb(c)).collect();

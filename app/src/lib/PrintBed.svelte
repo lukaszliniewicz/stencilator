@@ -87,10 +87,11 @@
       .join('\n')
   );
   const [minThickness, maxThickness] = THICKNESS_MM;
+  // The setting itself: a frame may stand higher than any plate.
   const invalidThickness = $derived(
     !bench.isFreeform &&
       part !== undefined &&
-      !(part.height >= minThickness && part.height <= maxThickness)
+      !(bench.settings.thicknessMm >= minThickness && bench.settings.thicknessMm <= maxThickness)
   );
   const bedW = $derived(bench.settings.bedWidthMm);
   const bedD = $derived(bench.settings.bedDepthMm);
