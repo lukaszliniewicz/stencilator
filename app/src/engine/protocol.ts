@@ -229,6 +229,8 @@ export interface PlateReport {
   opening_mm2: number;
   islands: Spot[];
   thin_webs: Spot[];
+  /** Pieces that only thin webs hold, however short those are. */
+  weakly_held: Spot[];
   narrow_openings: Spot[];
   fits_bed: boolean;
   bed_fit: BedFit;
@@ -260,6 +262,7 @@ export interface PlateDrawing {
   plate: string;
   islands: string;
   thin_webs: string;
+  weakly_held?: string;
   narrow_openings: string;
   chamfer?: string;
   mark?: string;

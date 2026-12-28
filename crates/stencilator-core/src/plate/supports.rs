@@ -845,6 +845,15 @@ impl Supports {
         self.placed.iter().map(|p| p.shape.clone()).collect()
     }
 
+    /// The piece and the middle of the foot at both ends of each support.
+    pub(super) fn feet(&self) -> impl Iterator<Item = [(usize, Point); 2]> {
+        self.placed.iter().map(|p| {
+            let middle = f64::from(p.beam.depth) / 2.0;
+            let [first, last] = [middle, p.beam.length - middle].map(|along| p.beam.point(along, 0.0));
+            [(p.pieces[0], first), (p.pieces[1], last)]
+        })
+    }
+
     pub(super) fn count(&self) -> usize {
         self.placed.len()
     }

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize, Serializer};
 mod bridge_edits;
 mod fill;
 mod finishing;
+mod necks;
 mod preview;
 mod supports;
 mod tiles;
@@ -359,6 +360,9 @@ pub struct PlateReport {
     /// Plate material narrower than [`PlateSettings::min_web_mm`] for longer than that:
     /// it prints badly and breaks.
     pub thin_webs: Vec<Spot>,
+    /// Pieces of plate held only by material narrower than [`PlateSettings::min_web_mm`],
+    /// however short it is: they come off if it breaks.
+    pub weakly_held: Vec<Spot>,
     /// Openings narrower than [`PlateSettings::min_opening_mm`] for longer than that: the
     /// printer may close them, and little paint gets through.
     pub narrow_openings: Vec<Spot>,
@@ -827,6 +831,8 @@ pub struct PlateProblems {
     pub islands: Shapes,
     /// Plate material too narrow to print well.
     pub thin_webs: Shapes,
+    /// Pieces of plate that only such material holds.
+    pub weakly_held: Shapes,
     /// Openings too narrow to print well.
     pub narrow_openings: Shapes,
     /// The same for the plate's fill plate, if it has one.
@@ -863,15 +869,16 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
     };
     let (islands, island_spots) = placed(loose);
     let minimum = um(settings.min_web_mm);
-    let mut webs = narrow_parts(&plate.solid, minimum)?;
+    let (mut webs, shrunk) = narrow_parts(&plate.solid, minimum)?;
+    let (weakly_held, weakly_held_spots) = placed(necks::weakly_held(plate, &shrunk, minimum)?);
     if plate.finish.top_openings.is_some() {
         // The mark is recessed into a solid floor, not a narrow web through the plate.
         let spray_face = union(plate.finish.top_solid(&plate.solid), &plate.finish.engraving);
-        webs = union(&webs, &narrow_parts(&spray_face, minimum)?);
+        webs = union(&webs, &narrow_parts(&spray_face, minimum)?.0);
     }
     let (thin_webs, web_spots) = long(webs, settings.min_web_mm);
     let (narrow_openings, narrow_spots) =
-        long(narrow_parts(&plate.openings, um(settings.min_opening_mm))?, settings.min_opening_mm);
+        long(narrow_parts(&plate.openings, um(settings.min_opening_mm))?.0, settings.min_opening_mm);
     let fit = bed_fit((width_mm, height_mm), settings.bed_mm);
     let (fill, fill_problems) = match plate.fill() {
         Some(fill) => {
@@ -893,6 +900,7 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
         traced_mm2: plate.traced_mm2,
         islands: island_spots,
         thin_webs: web_spots,
+        weakly_held: weakly_held_spots,
         narrow_openings: narrow_spots,
         fits_bed: fit.fits(),
         bed_fit: fit,
@@ -911,7 +919,7 @@ pub fn inspect_plate(plate: &Plate, settings: &PlateSettings) -> Result<(PlateRe
         overlap_limited: plate.overlap_limited,
         fill,
     };
-    Ok((report, PlateProblems { islands, thin_webs, narrow_openings, fill: fill_problems }))
+    Ok((report, PlateProblems { islands, thin_webs, weakly_held, narrow_openings, fill: fill_problems }))
 }
 
 /// A plate as a page draws it: SVG path data in millimetres, y down, to fill with the
@@ -929,6 +937,9 @@ pub struct PlateDrawing {
     pub islands: String,
     /// Material too narrow to print well.
     pub thin_webs: String,
+    /// The pieces that only such material holds.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub weakly_held: String,
     /// Openings too narrow to print well.
     pub narrow_openings: String,
     /// Material removed around the openings by the spray-side chamfer.
@@ -966,6 +977,7 @@ pub fn plate_drawing(plate: &Plate, problems: &PlateProblems) -> PlateDrawing {
         plate: svg_path(&plate.solid, height),
         islands: svg_path(&problems.islands, height),
         thin_webs: svg_path(&problems.thin_webs, height),
+        weakly_held: svg_path(&problems.weakly_held, height),
         narrow_openings: svg_path(&problems.narrow_openings, height),
         chamfer: plate
             .finish
@@ -1021,17 +1033,19 @@ fn spot(shape: &Shape) -> Option<Spot> {
     })
 }
 
-/// The parts of `shapes` narrower than `width_um`.
+/// The parts of `shapes` narrower than `width_um`, and `shapes` shrunk by half of it.
 ///
 /// Shrinking by half the width removes them; growing back restores the rest. With sharp
 /// corners, rather than round ones, growing back restores corners exactly, so only narrow
 /// parts and corners sharper than 1/32 turn are left over; it is also several times faster,
 /// since round corners add many points.
-fn narrow_parts(shapes: &Shapes, width_um: i32) -> Result<Shapes, Error> {
+fn narrow_parts(shapes: &Shapes, width_um: i32) -> Result<(Shapes, Shapes), Error> {
     let half = width_um / 2;
-    let kept = offset(&offset(shapes, -half, Corners::Sharp)?, half, Corners::Sharp)?;
+    let shrunk = offset(shapes, -half, Corners::Sharp)?;
+    let kept = offset(&shrunk, half, Corners::Sharp)?;
     let left_over = difference(shapes, &kept);
-    offset(&offset(&left_over, -SLIVER_UM, Corners::Sharp)?, SLIVER_UM, Corners::Sharp)
+    let narrow = offset(&offset(&left_over, -SLIVER_UM, Corners::Sharp)?, SLIVER_UM, Corners::Sharp)?;
+    Ok((narrow, shrunk))
 }
 
 #[cfg(test)]

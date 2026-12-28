@@ -164,7 +164,7 @@ async fn a_summary_keeps_counts_and_the_largest_and_full_keeps_every_spot() {
         assert_eq!((navy(&summary), navy(&full)), (Some(1), Some(1)));
         let (short, long) = (&summary["plates"][1], &full["plates"][1]);
         assert!(short.get("stencil").is_none() && long["stencil"].is_string());
-        for kind in ["islands", "thin_webs", "narrow_openings"] {
+        for kind in ["islands", "thin_webs", "weakly_held", "narrow_openings"] {
             assert_eq!(short[kind]["count"], long[kind].as_array().unwrap().len(), "{kind}");
             assert!(short[kind]["largest"].as_array().unwrap().len() <= 3);
         }
@@ -181,6 +181,27 @@ async fn a_summary_keeps_counts_and_the_largest_and_full_keeps_every_spot() {
         assert!(sentence("plate 1 (#1d2f5c): 4 islands fall out") && sentence("3 webs thinner than"));
         assert!(sentence("the largest at x "), "{warnings:?}");
         assert!(warnings.len() < full["warnings"].as_array().unwrap().len() + 1);
+        client.finish().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_piece_that_only_thin_necks_hold_is_reported() {
+    within(async {
+        let temp = tempfile::tempdir().unwrap();
+        let mut client = Client::start(temp.path()).await;
+        // A 15 mm square with a slit round it, left standing on a 0.4 mm neck in each side.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+            <path fill="#141414" fill-rule="evenodd" d="M12 12H28V28H12ZM12.5 12.5H27.5V27.5H12.5Z"/>
+            <path fill="#fff" d="M19.8 11H20.2V29H19.8ZM11 19.8H29V20.2H11Z"/></svg>"##;
+        let design = json!({"source": {"kind": "svg", "svg": svg}, "settings": {"mode": "freeform"}});
+        let report = client.call("check_stencil", json!({"design": design})).await["structuredContent"].clone();
+        let plate = &report["plates"][0];
+        let found = ["islands", "thin_webs", "weakly_held"].map(|kind| plate[kind]["count"].as_u64().unwrap());
+        assert_eq!(found, [0, 0, 1], "{report}");
+        let warnings = report["warnings"].to_string();
+        assert!(warnings.contains("1 piece is held only by webs thinner than 0.6 mm and may break off"), "{warnings}");
         client.finish().await;
     })
     .await;

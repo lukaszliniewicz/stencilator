@@ -20,6 +20,7 @@
     ...(plate.unplaced_supports ? [text.supports.unplaced(plate.unplaced_supports)] : []),
     ...(plate.unmatched_suggestions ? [text.supports.unmatched(plate.unmatched_suggestions)] : []),
     ...(plate.thin_webs.length ? [words.thinWebs(plate.thin_webs.length)] : []),
+    ...(plate.weakly_held.length ? [words.weaklyHeld(plate.weakly_held.length)] : []),
     ...(plate.narrow_openings.length ? [words.narrowOpenings(plate.narrow_openings.length)] : []),
     ...(plate.mark && !plate.mark.applied ? [text.finishing.markSkipped(plate.mark.text)] : []),
     ...(plate.mark?.name_left_off ? [text.finishing.markSkipped(plate.mark.name_left_off)] : []),

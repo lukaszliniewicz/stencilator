@@ -562,6 +562,7 @@ export const text = {
     highlights: 'Highlight printability issues',
     islandLayer: 'Islands',
     webLayer: 'Thin webs',
+    weakLayer: 'Weakly held',
     openingLayer: 'Narrow openings',
     islands: (n: number) => plural(n, 'loose island', 'loose islands'),
     singleBridgeIslands: (n: number) =>
@@ -571,6 +572,7 @@ export const text = {
     flatBridgesFilled: (n: number, area: number) =>
       `${plural(n, 'flat bridge', 'flat bridges')} · ${num(area, 1)} mm² for the fill plate`,
     thinWebs: (n: number) => plural(n, 'thin web', 'thin webs'),
+    weaklyHeld: (n: number) => plural(n, 'weakly held piece', 'weakly held pieces'),
     narrowOpenings: (n: number) => plural(n, 'narrow opening', 'narrow openings'),
     openings: (n: number) => plural(n, 'opening', 'openings'),
     includedFrame: (w: number, h: number, clip: boolean) =>
@@ -589,6 +591,8 @@ export const text = {
       'Loose islands fall out after printing. Add bridges, change the artwork or use a stencil font.',
     inspectThinWebs:
       'Check that thin webs are filled in the slice. They can break when you lift the plate.',
+    inspectWeaklyHeld:
+      'A weakly held piece hangs on webs thinner than your limit and can break off. Add a bridge to it, or widen the joins in the artwork.',
     inspectNarrowOpenings:
       'Narrow openings may close up in the slice or let too little paint through.'
   },

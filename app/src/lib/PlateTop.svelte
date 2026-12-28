@@ -365,6 +365,9 @@
       d={drawing.islands}
       fill-rule="evenodd"
     />{/if}
+  {#if bench.highlights.weak && drawing.weakly_held}
+    <path class="weak" d={drawing.weakly_held} fill-rule="evenodd" />
+  {/if}
   {#if bench.highlights.webs}<path class="webs" d={drawing.thin_webs} fill-rule="evenodd" />{/if}
   {#if bench.highlights.openings}
     <path class="openings" d={drawing.narrow_openings} fill-rule="evenodd" />
@@ -509,6 +512,10 @@
 
   .webs {
     fill: light-dark(#dc2626, #ff6262);
+  }
+
+  .weak {
+    fill: light-dark(#a21caf, #e879f9);
   }
 
   .openings {

@@ -542,8 +542,8 @@ impl Plates {
     }
 
     /// What may not print well on each plate, as the JSON array the command line prints
-    /// with `--json`: islands, thin webs and narrow openings, each placed in millimetres
-    /// from the plate's bottom-left corner.
+    /// with `--json`: islands, thin webs, weakly held pieces and narrow openings, each placed
+    /// in millimetres from the plate's bottom-left corner.
     #[must_use]
     pub fn report(&self) -> String {
         reports_json(&self.built, &self.reports).to_string()

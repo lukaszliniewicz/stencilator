@@ -74,6 +74,10 @@
       ? ([
           ['islands', text.freeform.islandLayer, part.plate.islands.length],
           ['webs', text.freeform.webLayer, part.plate.thin_webs.length],
+          // Rare enough to be offered only where there are some.
+          ...(part.plate.weakly_held.length
+            ? ([['weak', text.freeform.weakLayer, part.plate.weakly_held.length]] as const)
+            : []),
           ['openings', text.freeform.openingLayer, part.plate.narrow_openings.length]
         ] as const)
       : []
@@ -679,6 +683,9 @@
   }
   .webs input {
     accent-color: light-dark(#dc2626, #ff6262);
+  }
+  .weak input {
+    accent-color: light-dark(#a21caf, #e879f9);
   }
   .marks strong {
     padding-inline: 4px;
