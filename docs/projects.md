@@ -100,8 +100,9 @@ Each window reaches this far beyond its bridge, between 0.1 and 3 mm. Omit the
 field for no fill plates. It is kept while bridges are raised or off, and applies
 again when they are flat.
 
-For raised connectors, `freeform.raised_connectors.roof` accepts `"flat"`
-(the default), `"triangular"` or `"teardrop"`. The sloped roofs rise from
+For raised connectors, `freeform.raised_connectors.roof` accepts `"flat"`,
+`"triangular"` or `"teardrop"`. A file that omits it has flat beams, while the app,
+CLI and MCP give new raised connectors triangular roofs. The sloped roofs rise from
 the top of the feet at the specified clearance and close at a peak. Set
 `freeform.raised_connectors.normal_roof` to `true` to measure `beam_mm` across
 the slope rather than vertically, and `chamfer_feet` to `true` to widen each
@@ -113,12 +114,24 @@ carries the sloped roof all the way to the outside of each pillar without a flat
 ledge. New raised connectors enable it; older projects keep their saved joins
 until you opt in. In the CLI, pass `--smooth-joins` to opt in or
 `--smooth-joins=false` to switch back. A foot that lacks room for the full bevel
-keeps its plain square base. `clearance_mm` defaults to 5; a project saved before
-format 10 that leaves it out keeps the 4 mm it was made with.
+keeps its plain square base.
+
+`fit_to_room` fits each connector to its surroundings. It makes a connector up to
+`width_mm` wide where there is room, and down to 1.2 mm where there isn't. Its feet
+stand up to 1.5 mm back from the opening and flare by up to 0.8 mm, and two sloped
+roofs can share one pillar on a small island. Without it every connector is
+`width_mm` wide, stands up to 1 mm back and flares by 0.4 mm. The app, CLI and MCP
+turn it on for new raised connectors; a file that omits it keeps its bridges. In
+the CLI, pass `--fit-to-room` to opt in.
+
+`clearance_mm` defaults to 5, `width_mm` to 1.6 and `beam_mm` to 1.4. Older projects
+that leave them out keep what they were made with: 4 mm of clearance before format
+10, and connectors 1.2 mm wide and 1 mm thick before format 13.
+
 A placed raised support edit can also include a `raised` object with any of
 `width_mm`, `clearance_mm`, `beam_mm` and `roof`. Omitted values follow the
 project's raised connector settings, and a support whose `width_mm` is left out
-may be widened when it is all that holds an island. The CLI sets the project roof with
+may be widened when it is all that holds an island, or narrowed by `fit_to_room`. The CLI sets the project roof with
 `--connector-roof`.
 
 | Format | When it is needed                                                                               |
@@ -135,6 +148,7 @@ may be widened when it is all that holds an island. The CLI sets the project roo
 | 10     | Spread supports, the default for new projects                                                   |
 | 11     | Fill plates                                                                                     |
 | 12     | Film round the registration frame, or colour names in marks                                     |
+| 13     | Raised connectors fitted to their room, the default for new ones                                |
 
 Storing these settings for the inactive mode still counts towards the format.
 Stencilator saves the earliest format that represents the whole project.

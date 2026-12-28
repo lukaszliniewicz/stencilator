@@ -151,6 +151,8 @@ for (const [n, fixture] of cases.entries()) {
 
 // Free-form: each case makes a project in the browser build and the same with the
 // command line's options.
+// Raised connectors as the command line made them before they fitted their room.
+const earlier = ["--raised-connectors=1.2", "--beam-thickness", "1", "--fit-to-room=false"];
 const badge = join(root, "fixtures/svg/badge.svg");
 const FOX = readFileSync(join(root, "fixtures/pixel-art/fox.png"));
 const freeform = [
@@ -206,12 +208,12 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: { width_mm: 1.2, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true, smooth_joins: true },
+        raised_connectors: { width_mm: 1.2, beam_mm: 1, clearance_mm: 4.2, chamfer_feet: true, normal_roof: true, smooth_joins: true },
         registration_clearance_mm: 0.3,
         finish: { chamfer_mm: 0.4, mark: "ral", match_ral: true },
       },
     },
-    args: ["--text", "O", "--raised-connectors", "--connector-clearance", "4.2", "--registration", "--chamfer", "0.4", "--mark", "ral", "--match-ral"],
+    args: ["--text", "O", ...earlier, "--connector-roof", "flat", "--connector-clearance", "4.2", "--registration", "--chamfer", "0.4", "--mark", "ral", "--match-ral"],
   },
   {
     name: "text with limited chamfer",
@@ -228,7 +230,7 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: {},
+        raised_connectors: { width_mm: 1.2, beam_mm: 1 },
         support_edits: [{
           paint: "#000000", kind: "raised",
           original: [[20200, 26983], [20200, 33400]],
@@ -241,13 +243,13 @@ const freeform = [
   {
     name: "raised O with triangular roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
-    args: ["--text", "O", "--raised-connectors", "--connector-roof", "triangular"],
+    settings: { freeform: { raised_connectors: { width_mm: 1.2, beam_mm: 1, roof: "triangular", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
+    args: ["--text", "O", ...earlier, "--connector-roof", "triangular"],
   },
   {
     name: "smooth vertical-thickness triangles",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "triangular", smooth_joins: true } } },
+    settings: { freeform: { raised_connectors: { width_mm: 1.2, beam_mm: 1, roof: "triangular", smooth_joins: true } } },
     fromProject: true,
   },
   {
@@ -255,7 +257,7 @@ const freeform = [
     project: () => engine.Project.text("O"),
     settings: {
       freeform: {
-        raised_connectors: {},
+        raised_connectors: { width_mm: 1.2, beam_mm: 1 },
         support_edits: [{
           paint: "#000000", kind: "raised",
           original: [[20200, 26983], [20200, 33400]],
@@ -269,14 +271,28 @@ const freeform = [
   {
     name: "raised O with normal-thickness teardrop roofs",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
-    args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop"],
+    settings: { freeform: { raised_connectors: { width_mm: 1.2, beam_mm: 1, roof: "teardrop", chamfer_feet: true, normal_roof: true, smooth_joins: true } } },
+    args: ["--text", "O", ...earlier, "--connector-roof", "teardrop"],
   },
   {
     name: "raised O with format-6 stepped feet and roof shoulders",
     project: () => engine.Project.text("O"),
-    settings: { freeform: { raised_connectors: { roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
-    args: ["--text", "O", "--raised-connectors", "--connector-roof", "teardrop", "--smooth-joins=false"],
+    settings: { freeform: { raised_connectors: { width_mm: 1.2, beam_mm: 1, roof: "teardrop", chamfer_feet: true, normal_roof: true } } },
+    args: ["--text", "O", ...earlier, "--connector-roof", "teardrop", "--smooth-joins=false"],
+  },
+  {
+    name: "small islands with raised connectors fitted to their room",
+    project: () => {
+      const project = engine.Project.text("");
+      project.setText("Bag 8", 20, 0);
+      return project;
+    },
+    settings: {
+      freeform: {
+        raised_connectors: { roof: "triangular", chamfer_feet: true, normal_roof: true, smooth_joins: true, fit_to_room: true },
+      },
+    },
+    args: ["--text", "Bag 8", "--font-size", "20", "--raised-connectors"],
   },
   {
     name: "bed-fitted keyed badge",

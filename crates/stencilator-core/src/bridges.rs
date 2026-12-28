@@ -10,6 +10,9 @@
 //! looks for second supports on other sides, between neighbouring islands, or
 //! through a small island to the far side, and skips spans whose feet would not
 //! fit before choosing them. Projects saved earlier keep the original placement.
+//!
+//! Spans are chosen at a modest size, so that small islands get theirs, and [`grow`] then
+//! lays each one again at the largest size its surroundings have room for.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -21,6 +24,8 @@ const MAX_BANDS: i32 = 4096;
 const LARGE_ISLAND_UM: i32 = 20_000;
 /// Least room between the feet of two supports on one piece that are not one pillar.
 const FOOT_GAP_UM: i32 = 200;
+/// Least room between grown supports, so that the feet of both can still flare.
+const GROWN_GAP_UM: i32 = 1_000;
 /// Parallel supports from the same side of a piece hold it only this far apart.
 const PARALLEL_UM: i32 = 3_000;
 
@@ -130,6 +135,16 @@ pub(crate) struct Bridge {
 impl Bridge {
     fn overlaps(self, other: Self) -> bool {
         self.lo.x <= other.hi.x && other.lo.x <= self.hi.x && self.lo.y <= other.hi.y && other.lo.y <= self.hi.y
+    }
+
+    /// Its width, across the span.
+    pub(crate) fn width(self) -> i32 {
+        self.axis.orient(self.hi).y - self.axis.orient(self.lo).y
+    }
+
+    /// The middle of its strip.
+    fn centre(self) -> i32 {
+        i32::midpoint(self.axis.orient(self.lo).y, self.axis.orient(self.hi).y)
     }
 
     pub(crate) fn end(self, side: usize) -> Point {
@@ -242,6 +257,22 @@ fn across_strip(shadows: &mut [Shadow], axis: Axis, low: i32, high: i32, layout:
     }
 }
 
+/// Every edge of the plate in sweep coordinates, in the order the sweep meets them.
+fn edges_across(solid: &Shapes, axis: Axis) -> Vec<Edge> {
+    let mut edges: Vec<Edge> = Vec::new();
+    for (piece, shape) in solid.iter().enumerate() {
+        for contour in shape {
+            for (i, &point) in contour.iter().enumerate() {
+                let (a, b) = (axis.orient(point), axis.orient(contour[(i + 1) % contour.len()]));
+                let (from, to) = if a.y <= b.y { (a, b) } else { (b, a) };
+                edges.push(Edge { from, to, piece });
+            }
+        }
+    }
+    edges.sort_unstable_by_key(|edge| edge.from.y);
+    edges
+}
+
 fn scan(solid: &Shapes, extents: &[(Point, Point)], axis: Axis, size: Point, layout: Layout, out: &mut Vec<Bridge>) {
     let width = layout.width;
     let size = axis.orient(size).y;
@@ -258,17 +289,7 @@ fn scan(solid: &Shapes, extents: &[(Point, Point)], axis: Axis, size: Point, lay
     bands.sort_unstable();
     bands.dedup();
 
-    let mut edges: Vec<Edge> = Vec::new();
-    for (piece, shape) in solid.iter().enumerate() {
-        for contour in shape {
-            for (i, &point) in contour.iter().enumerate() {
-                let (a, b) = (axis.orient(point), axis.orient(contour[(i + 1) % contour.len()]));
-                let (from, to) = if a.y <= b.y { (a, b) } else { (b, a) };
-                edges.push(Edge { from, to, piece });
-            }
-        }
-    }
-    edges.sort_unstable_by_key(|edge| edge.from.y);
+    let edges = edges_across(solid, axis);
     let mut remaining = edges.as_slice();
     let mut active: Vec<&Edge> = Vec::new();
     let mut shadows = Vec::new();
@@ -494,6 +515,103 @@ pub(crate) fn suggestions(
             .collect()
     };
     (chosen, single)
+}
+
+/// Lay each chosen bridge again on its own centre line, at the first of `sizes` that fits:
+/// `fits` compares it with the bridge as chosen, and it must stay clear of the others.
+/// Bridges that share a pillar grow together. One that fits none of them stays as it is.
+pub(crate) fn grow(
+    chosen: &mut [Bridge],
+    solid: &Shapes,
+    size_um: (i32, i32),
+    sizes: &[Layout],
+    fits: &dyn Fn(Bridge, Bridge) -> bool,
+) {
+    let widest = sizes.iter().map(|layout| layout.width).max().unwrap_or(0);
+    let edges = [Axis::X, Axis::Y].map(|axis| edges_across(solid, axis));
+    for group in pillar_groups(chosen) {
+        let first = chosen[group[0]];
+        let (axis, centre) = (first.axis, first.centre());
+        let limit = axis.orient(Point::new(size_um.0, size_um.1)).y;
+        let (from, to) = (centre - widest, centre + widest);
+        let edges = &edges[usize::from(axis == Axis::Y)];
+        let near: Vec<&Edge> =
+            edges[..edges.partition_point(|edge| edge.from.y <= to)].iter().filter(|edge| edge.to.y >= from).collect();
+        let grown = sizes.iter().find_map(|&layout| {
+            let low = centre - layout.width / 2;
+            let high = low + layout.width;
+            if low < 0 || high > limit {
+                return None;
+            }
+            let mut shadows: Vec<_> = near
+                .iter()
+                .filter(|edge| edge.to.y >= low && edge.from.y <= high)
+                .map(|edge| edge.shadow(low, high, centre))
+                .collect();
+            let mut spans = Vec::new();
+            across_strip(&mut shadows, axis, low, high, layout, &mut spans);
+            let mut laid: Vec<Bridge> = group
+                .iter()
+                .map(|&i| {
+                    spans.iter().copied().find(|span| span.pieces == chosen[i].pieces && span.overlaps(chosen[i]))
+                })
+                .collect::<Option<_>>()?;
+            for i in 1..laid.len() {
+                let (left, right) = laid.split_at_mut(i);
+                share_pillar(&mut left[i - 1], &mut right[0], layout.landing);
+            }
+            let clear = |bridge: Bridge| {
+                chosen.iter().enumerate().all(|(j, other)| {
+                    group.contains(&j) || clearance((bridge.lo, bridge.hi), (other.lo, other.hi)) >= GROWN_GAP_UM
+                })
+            };
+            group.iter().zip(&laid).all(|(&i, &bridge)| clear(bridge) && fits(bridge, chosen[i])).then_some(laid)
+        });
+        let laid = grown.unwrap_or_else(|| {
+            // Too tight to grow, but its feet still become one pillar.
+            let mut laid: Vec<Bridge> = group.iter().map(|&i| chosen[i]).collect();
+            for i in 1..laid.len() {
+                let (left, right) = laid.split_at_mut(i);
+                share_pillar(&mut left[i - 1], &mut right[0], first.width());
+            }
+            laid
+        });
+        for (&i, bridge) in group.iter().zip(laid) {
+            chosen[i] = bridge;
+        }
+    }
+}
+
+/// The chosen bridges, with those joined by shared pillars grouped in order along their line.
+fn pillar_groups(chosen: &[Bridge]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut order: Vec<usize> = (0..chosen.len()).collect();
+    let along = |i: usize| chosen[i].axis.orient(chosen[i].lo).x;
+    order.sort_by_key(|&i| along(i));
+    for i in order {
+        let shares = |group: &&mut Vec<usize>| {
+            group.last().is_some_and(|&j| {
+                let (a, b) = (chosen[i], chosen[j]);
+                a.shares_foot(b) && clearance((a.lo, a.hi), (b.lo, b.hi)) < FOOT_GAP_UM
+            })
+        };
+        if let Some(group) = groups.iter_mut().find(shares) {
+            group.push(i);
+        } else {
+            groups.push(vec![i]);
+        }
+    }
+    groups
+}
+
+/// Give two neighbours along a line one foot between them, midway between their own.
+fn share_pillar(left: &mut Bridge, right: &mut Bridge, landing: i32) {
+    let axis = left.axis;
+    let (mut end, mut start) = (axis.orient(left.hi), axis.orient(right.lo));
+    start.x = i32::midpoint(end.x - landing, start.x);
+    end.x = start.x + landing;
+    left.hi = axis.orient(end);
+    right.lo = axis.orient(start);
 }
 
 #[cfg(test)]

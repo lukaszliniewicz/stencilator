@@ -58,7 +58,7 @@
       <summary>{words.beamSettings}</summary>
       <div class="fields">
         <NumberField
-          label={words.width}
+          label={bench.settings.fitToRoom ? words.widthUpTo : words.width}
           value={bench.settings.connectorWidthMm}
           step={0.1}
           onchange={set('connectorWidthMm')}
@@ -94,6 +94,17 @@
         </label>
       </div>
       {#if bench.settings.connectorRoof !== 'flat'}<p class="note">{words.roofNote}</p>{/if}
+      <label class="connector-option">
+        <input
+          type="checkbox"
+          checked={bench.settings.fitToRoom}
+          onchange={(event) => {
+            bench.change('fitToRoom', event.currentTarget.checked);
+          }}
+        />
+        {words.fitToRoom}
+      </label>
+      <p class="note">{bench.settings.fitToRoom ? words.fitToRoomNote : words.oneSizeNote}</p>
       <label class="connector-option">
         <input
           type="checkbox"

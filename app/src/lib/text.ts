@@ -607,6 +607,7 @@ export const text = {
     chamferFeetNote:
       'Widens each foot at the plate surface. A foot stays plain if there isn’t room.',
     width: 'Width (mm)',
+    widthUpTo: 'Width, up to (mm)',
     clearance: 'Above work (mm)',
     beamSettings: 'Raised bridge defaults',
     beam: 'Thickness (mm)',
@@ -615,6 +616,11 @@ export const text = {
     roofs: { flat: 'Flat beam', triangular: 'Triangular', teardrop: 'Teardrop' },
     roofNote:
       'Triangular and teardrop roofs slope up from both feet so there is no horizontal span over the opening. They make the bridge taller.',
+    fitToRoom: 'Fit each bridge to its room',
+    fitToRoomNote:
+      'Bridges are narrower where the plate is tight, down to 1.2 mm. Where there is room, their feet are broader and stand further from the opening.',
+    oneSizeNote:
+      'Every bridge has the same width. Turning this on moves the suggested bridges, so edits made to them may need redoing.',
     normalRoof: 'Measure thickness across the slope',
     legacyRoofNote:
       'Older projects measure the thickness vertically. Turn this on to thicken sloped roofs.',

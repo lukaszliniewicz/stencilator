@@ -113,7 +113,7 @@ pub(crate) struct FreeformArgs {
         help_heading = "Plates"
     )]
     fill_plates: Option<f64>,
-    /// Trial: hold islands above the openings (saved width, or 1.2 mm). Pass =MM
+    /// Trial: hold islands above the openings (saved width, or up to 1.6 mm). Pass =MM
     /// to change the width, or =0 to turn them off.
     #[allow(clippy::option_option, reason = "Clap distinguishes an absent flag, a bare flag and an explicit width")]
     #[arg(
@@ -123,15 +123,21 @@ pub(crate) struct FreeformArgs {
     /// Minimum height beneath a raised beam, from the work face [default: 5]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     connector_clearance: Option<f64>,
-    /// Thickness of a raised beam [default: 1]
+    /// Thickness of a raised beam [default: 1.4]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     beam_thickness: Option<f64>,
-    /// Ceiling profile above a raised connector's clearance.
+    /// Ceiling profile above a raised connector's clearance [default: triangular]
     #[arg(long, value_enum, help_heading = "Plates")]
     connector_roof: Option<ConnectorRoof>,
     /// Use continuous foot bevels and flush sloped roofs. Pass =false for the old joins.
     #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Plates")]
     smooth_joins: Option<bool>,
+    /// Fit each raised connector to its surroundings: up to the width given where there's
+    /// room and down to 1.2 mm where there isn't, with wider feet further from the opening.
+    /// Projects saved by earlier versions keep one size until given this; pass =false to go
+    /// back to it.
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, require_equals = true, default_missing_value = "true", help_heading = "Plates")]
+    fit_to_room: Option<bool>,
     /// Warn about free spans longer than this [default: 40]
     #[arg(long, value_name = "MM", help_heading = "Plates")]
     warn_span: Option<f64>,
@@ -382,12 +388,17 @@ impl FreeformArgs {
             f.spread_supports = spread;
         }
         let dimensions = [self.connector_clearance, self.beam_thickness, self.warn_span];
-        if dimensions.iter().any(Option::is_some) || self.connector_roof.is_some() || self.smooth_joins.is_some() {
+        let switches = [self.smooth_joins, self.fit_to_room];
+        if dimensions.iter().any(Option::is_some)
+            || self.connector_roof.is_some()
+            || switches.iter().any(Option::is_some)
+        {
             let raised = f.raised_connectors.as_mut().ok_or("Add --raised-connectors to set beam dimensions.")?;
             raised.clearance_mm = self.connector_clearance.unwrap_or(raised.clearance_mm);
             raised.beam_mm = self.beam_thickness.unwrap_or(raised.beam_mm);
             raised.warn_mm = self.warn_span.unwrap_or(raised.warn_mm);
             raised.smooth_joins = self.smooth_joins.unwrap_or(raised.smooth_joins);
+            raised.fit_to_room = self.fit_to_room.unwrap_or(raised.fit_to_room);
             if let Some(roof) = self.connector_roof {
                 raised.roof = match roof {
                     ConnectorRoof::Flat => RoofProfile::Flat,

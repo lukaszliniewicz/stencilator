@@ -1267,7 +1267,7 @@ mod tests {
             assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
             (report.raised_connectors.unwrap(), supports)
         };
-        let raised = RaisedSettings::default();
+        let raised = RaisedSettings::EARLIER;
         let spread = PlateSettings { raised_connectors: Some(raised), ..plain() };
 
         // The original placement holds it from one side, its foot 0.1 mm from the edge.
@@ -1282,7 +1282,7 @@ mod tests {
         let ends: Vec<_> = supports.iter().map(|support| support.ends).collect();
         assert_eq!(ends, [[[7_800, 14_500], [15_100, 14_500]], [[13_900, 14_500], [21_200, 14_500]]]);
 
-        // Sloped roofs can't share a pillar, so the one support left is widened instead.
+        // Sloped roofs didn't share pillars then, so the one support left is widened instead.
         let sloped = RaisedSettings { roof: RoofProfile::Triangular, ..raised };
         let sloped = PlateSettings { raised_connectors: Some(sloped), ..spread };
         let (report, supports) = build(&sloped);
@@ -1311,13 +1311,141 @@ mod tests {
         assert_eq!(supports[0].raised.map(|raised| raised.width_mm), Some(1.2));
     }
 
+    /// The one plate of `art` with today's raised connectors, checked to be one closed solid.
+    fn fitted(art: &LabelMap, settings: &PlateSettings) -> (RaisedReport, Vec<SupportDrawing>) {
+        let settings = PlateSettings {
+            raised_connectors: settings.raised_connectors.or(Some(RaisedSettings::default())),
+            ..settings.clone()
+        };
+        let plate = build_plates(art, &settings, &[PAPER]).unwrap().remove(0);
+        let mesh = inspect(&plate.mesh(settings.thickness_mm).unwrap());
+        assert!(mesh.is_closed() && mesh.pieces == 1, "{mesh:?}");
+        (check_plate(&plate, &settings).unwrap().raised_connectors.unwrap(), plate.support_drawings())
+    }
+
+    fn width(support: &SupportDrawing) -> f64 {
+        support.raised.unwrap().width_mm
+    }
+
+    /// Art `size` tenths of a millimetre square: an opening round an island, each given by
+    /// its corners.
+    fn island(size: u32, [x0, y0, x1, y1]: [u32; 4], [a0, b0, a1, b1]: [u32; 4]) -> LabelMap {
+        map(size, size, move |x, y| {
+            (x0..x1).contains(&x) && (y0..y1).contains(&y) && !((a0..a1).contains(&x) && (b0..b1).contains(&y))
+        })
+    }
+
+    #[test]
+    fn connectors_grow_where_there_is_room_and_stay_modest_where_there_is_not() {
+        // A 5 mm opening round a 20 mm island.
+        let roomy = island(400, [50, 50, 350, 350], [100, 100, 300, 300]);
+        let (report, supports) = fitted(&roomy, &plain());
+        assert_eq!((report.count, report.single_support_islands.len()), (3, 0));
+        for support in &supports {
+            assert_eq!((width(support), support.foot_flares_mm), (1.6, Some([0.8, 0.8])), "{support:?}");
+            // Each foot stands 1.5 mm back from the opening.
+            assert_eq!(support.gap_mm, Some(8.0));
+        }
+
+        // Asked for more, they take it. A 2.4 mm island gives them less.
+        let wide = RaisedSettings { width_mm: 3.0, ..RaisedSettings::default() };
+        let wide = PlateSettings { raised_connectors: Some(wide), ..plain() };
+        assert!(fitted(&roomy, &wide).1.iter().all(|support| width(support) > 2.9));
+        let small = island(400, [150, 150, 250, 250], [188, 188, 212, 212]);
+        let (report, supports) = fitted(&small, &wide);
+        assert_eq!((report.count, report.single_support_islands.len()), (2, 0));
+        assert!(supports.iter().all(|support| (1.2..2.4).contains(&width(support))), "{supports:?}");
+        // One that asks for less than the least keeps to it.
+        let thin = RaisedSettings { width_mm: 0.8, ..RaisedSettings::default() };
+        let thin = PlateSettings { raised_connectors: Some(thin), ..plain() };
+        assert!(fitted(&roomy, &thin).1.iter().all(|support| width(support) < 0.9));
+    }
+
+    #[test]
+    fn sloped_roofs_share_a_pillar_on_a_small_island() {
+        // 3 mm across, with 3 mm of opening on two sides and 7 mm on the others.
+        let art = island(200, [55, 15, 145, 185], [85, 85, 115, 115]);
+        for roof in [RoofProfile::Triangular, RoofProfile::Teardrop, RoofProfile::Flat] {
+            for (normal_roof, smooth_joins) in [(true, true), (true, false), (false, true), (false, false)] {
+                let raised = RaisedSettings { roof, normal_roof, smooth_joins, ..RaisedSettings::default() };
+                let settings = PlateSettings { raised_connectors: Some(raised), ..plain() };
+                let (report, supports) = fitted(&art, &settings);
+                assert_eq!((report.count, report.single_support_islands.len()), (2, 0), "{raised:?}");
+                // The two feet on the island are one, where one beam ends and the other begins.
+                let (last, first) = (supports[0].ends[1], supports[1].ends[0]);
+                assert_eq!([last[0] - first[0], last[1] - first[1]], [um(width(&supports[0])), 0], "{supports:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn edits_to_fitted_connectors_keep_matching_their_suggestions() {
+        let art = island(400, [50, 50, 350, 350], [100, 100, 300, 300]);
+        let (_, suggested) = fitted(&art, &plain());
+        let [from, to] = suggested[0].ends;
+        let edited = |original, ends, own: Option<f64>| {
+            let raised = own.map(|width| RaisedOverrides { width_mm: Some(width), ..RaisedOverrides::default() });
+            let edit = SupportEdit { paint: Colour(INK), kind: SupportKind::Raised, original, ends, raised };
+            PlateSettings { support_edits: vec![edit], ..plain() }
+        };
+        // Removing one leaves the others exactly as they were.
+        let original = Some(suggested[0].ends);
+        assert_eq!(fitted(&art, &edited(original, None, None)).1, suggested[1..]);
+        // Moved a little it still fits its room, and a width of its own is kept exactly.
+        let moved = [[from[0] + 300, from[1] + 300], [to[0] + 300, to[1] + 300]];
+        for (own, expected) in [(None, 1.6), (Some(2.2), 2.2), (Some(1.4), 1.4)] {
+            let (_, supports) = fitted(&art, &edited(original, Some(moved), own));
+            assert_eq!((supports[0].ends, um(width(&supports[0]))), (moved, um(expected)));
+            assert_eq!(supports[1..], suggested[1..]);
+        }
+
+        // On an island 1.5 mm across, a connector placed by hand is made narrower to fit,
+        // but one told to be 1.6 mm wide is refused.
+        let slim = island(400, [50, 50, 350, 350], [100, 192, 300, 207]);
+        let ends = [[13_000, 30_050], [22_000, 30_050]];
+        let place = |own| {
+            let settings =
+                PlateSettings { raised_connectors: Some(RaisedSettings::default()), ..edited(None, Some(ends), own) };
+            build_plates(&slim, &settings, &[PAPER]).unwrap()[0]
+                .support_drawings()
+                .into_iter()
+                .find(|s| s.edit == Some(0))
+                .unwrap()
+        };
+        let drawn = place(None);
+        assert_eq!((drawn.issue, um(width(&drawn))), (None, 1_400));
+        assert_eq!(place(Some(1.6)).issue, Some(SupportIssue::Landings));
+    }
+
+    #[test]
+    fn a_connector_beside_an_opening_is_as_wide_as_it_must_be_to_reach_over_it() {
+        // Along the edge of a 10 mm by 5 mm opening, 0.7 mm away.
+        let art = map(400, 320, |x, y| (150..250).contains(&x) && (150..200).contains(&y));
+        let place = |y| {
+            let settings =
+                PlateSettings { raised_connectors: Some(RaisedSettings::default()), spread_supports: false, ..plain() };
+            let edit = SupportEdit {
+                paint: Colour(INK),
+                kind: SupportKind::Raised,
+                original: None,
+                ends: Some([[22_000, y], [38_000, y]]),
+                raised: None,
+            };
+            let settings = PlateSettings { support_edits: vec![edit], ..settings };
+            build_plates(&art, &settings, &[PAPER]).unwrap()[0].support_drawings().remove(0)
+        };
+        let drawn = place(27_700);
+        assert_eq!((drawn.issue, um(width(&drawn))), (None, 1_600));
+        assert_eq!(place(28_000).issue, Some(SupportIssue::Span));
+    }
+
     #[test]
     fn raised_supports_hold_the_ring_without_blocking_the_work_face() {
         let art = map(200, 120, ring);
         let plain = plain();
         let original = &build_plates(&art, &plain, &[PAPER]).unwrap()[0];
         let mut settings = PlateSettings {
-            raised_connectors: Some(RaisedSettings { warn_mm: 1.0, ..RaisedSettings::default() }),
+            raised_connectors: Some(RaisedSettings { warn_mm: 1.0, ..RaisedSettings::EARLIER }),
             ..plain
         };
         let raised = &build_plates(&art, &settings, &[PAPER]).unwrap()[0];
@@ -1493,7 +1621,7 @@ mod tests {
             (40..1160).contains(&x) && (2..98).contains(&y) && !((584..616).contains(&x) && (32..68).contains(&y))
         });
         let settings = PlateSettings {
-            raised_connectors: Some(RaisedSettings { warn_mm: 35.0, ..RaisedSettings::default() }),
+            raised_connectors: Some(RaisedSettings { warn_mm: 35.0, ..RaisedSettings::EARLIER }),
             support_edits: vec![SupportEdit {
                 paint: Colour(INK),
                 kind: SupportKind::Raised,

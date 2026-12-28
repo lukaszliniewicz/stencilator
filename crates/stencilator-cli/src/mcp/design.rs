@@ -204,6 +204,8 @@ fn apply_settings(project: &mut Project, mut patch: Map<String, Value>) -> Resul
         raised.entry("chamfer_feet").or_insert(Value::Bool(true));
         raised.entry("normal_roof").or_insert(Value::Bool(true));
         raised.entry("smooth_joins").or_insert(Value::Bool(true));
+        raised.entry("fit_to_room").or_insert(Value::Bool(true));
+        raised.entry("roof").or_insert(Value::from("triangular"));
     }
     let mut effective = serde_json::to_value(project.settings()).map_err(|error| error.to_string())?;
     overlay(&mut effective, Value::Object(patch));

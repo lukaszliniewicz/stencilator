@@ -14,8 +14,8 @@
 //! continuous bevels and flush shoulders need format 7; custom frame dimensions need format 8.
 //! Lightest-first coats and coat marks need format 9: a project of an earlier format that
 //! says nothing of them keeps darkest-first coats and plain margins, as it was made.
-//! Spread supports need format 10, fill plates format 11, and film round the frame or
-//! colour names in marks format 12.
+//! Spread supports need format 10, fill plates format 11, film round the frame or colour
+//! names in marks format 12, and raised connectors fitted to their room format 13.
 //! Projects save in the earliest format that describes their settings.
 //!
 //! ```json
@@ -44,7 +44,7 @@ use crate::source::{Image, decode};
 use crate::{Error, VERSION};
 
 /// The newest format this engine reads and writes.
-pub const FORMAT: u32 = FILM_FORMAT;
+pub const FORMAT: u32 = ROOM_FORMAT;
 
 /// The format still understood by versions without flat bridges.
 const BASE_FORMAT: u32 = 1;
@@ -59,8 +59,12 @@ const COAT_FORMAT: u32 = 9;
 const SPREAD_FORMAT: u32 = 10;
 const FILL_FORMAT: u32 = 11;
 const FILM_FORMAT: u32 = 12;
+const ROOM_FORMAT: u32 = 13;
 /// The raised connector clearance a project before [`SPREAD_FORMAT`] took when it gave none.
 const EARLIER_CLEARANCE_MM: f64 = 4.0;
+/// The raised connector width and thickness a project before [`ROOM_FORMAT`] took when it gave none.
+const EARLIER_WIDTH_MM: f64 = 1.2;
+const EARLIER_BEAM_MM: f64 = 1.0;
 
 /// The extension of project files, without the dot.
 pub const EXTENSION: &str = "stencilator";
@@ -873,7 +877,9 @@ impl Project {
     fn required_format(&self) -> (u32, &'static str) {
         let freeform = &self.freeform;
         let raised = [freeform.raised_connectors, freeform.inactive_raised_connectors];
-        if freeform.registration_film.is_some()
+        if raised.into_iter().flatten().any(|r| r.fit_to_room) {
+            (ROOM_FORMAT, "raised connectors fitted to their room")
+        } else if freeform.registration_film.is_some()
             || freeform.registration_clip_clearance_mm.is_some()
             || freeform.finish.mark_name
         {
@@ -951,23 +957,27 @@ pub fn read_project(bytes: &[u8]) -> Result<Project, Error> {
     let (order_given, mark_given) =
         (value.pointer("/freeform/coat_order").is_some(), value.pointer("/freeform/finish/mark").is_some());
     let spread_given = value.pointer("/freeform/spread_supports").is_some();
-    let clearance_given =
-        ["/freeform/raised_connectors/clearance_mm", "/freeform/inactive_raised_connectors/clearance_mm"]
-            .map(|pointer| value.pointer(pointer).is_some());
+    let raised_given = ["raised_connectors", "inactive_raised_connectors"].map(|kind| {
+        ["clearance_mm", "width_mm", "beam_mm"]
+            .map(|field| value.pointer(&format!("/freeform/{kind}/{field}")).is_some())
+    });
     let mut project: Project = serde_json::from_value(value).map_err(damaged)?;
-    if project.stencilator < SPREAD_FORMAT {
-        if !spread_given {
-            // Made before spread supports: its suggestions, and the edits made to them, stay put.
-            project.freeform.spread_supports = false;
+    if project.stencilator < SPREAD_FORMAT && !spread_given {
+        // Made before spread supports: its suggestions, and the edits made to them, stay put.
+        project.freeform.spread_supports = false;
+    }
+    let raised = [&mut project.freeform.raised_connectors, &mut project.freeform.inactive_raised_connectors];
+    for (settings, [clearance, width, beam]) in raised.into_iter().zip(raised_given) {
+        // What an older file leaves out keeps the size it was made with.
+        let Some(settings) = settings.as_mut() else { continue };
+        if project.stencilator < SPREAD_FORMAT && !clearance {
+            settings.clearance_mm = EARLIER_CLEARANCE_MM;
         }
-        // Made when raised connectors stood 4 mm clear unless told otherwise.
-        let raised = [&mut project.freeform.raised_connectors, &mut project.freeform.inactive_raised_connectors];
-        for (settings, given) in raised.into_iter().zip(clearance_given) {
-            if let Some(settings) = settings.as_mut()
-                && !given
-            {
-                settings.clearance_mm = EARLIER_CLEARANCE_MM;
-            }
+        if project.stencilator < ROOM_FORMAT && !width {
+            settings.width_mm = EARLIER_WIDTH_MM;
+        }
+        if project.stencilator < ROOM_FORMAT && !beam {
+            settings.beam_mm = EARLIER_BEAM_MM;
         }
     }
     if project.stencilator < COAT_FORMAT {
@@ -1220,8 +1230,8 @@ mod tests {
         assert!(message("not json").starts_with("The project could not be read: expected"));
         assert_eq!(message(r#"{"source": {}}"#), "This is not a Stencilator project.");
         assert_eq!(
-            message(r#"{"stencilator": 13}"#),
-            "This project was saved by a newer version of Stencilator (format 13); this one opens up to format 12. \
+            message(r#"{"stencilator": 14}"#),
+            "This project was saved by a newer version of Stencilator (format 14); this one opens up to format 13. \
              Update Stencilator to open it."
         );
         let text = |colour: &str| {
@@ -1271,7 +1281,7 @@ mod tests {
             chamfer_feet: false,
             normal_roof: false,
             smooth_joins: false,
-            ..RaisedSettings::default()
+            ..RaisedSettings::EARLIER
         });
         settings.support_edits = vec![
             SupportEdit {
@@ -1357,7 +1367,7 @@ mod tests {
     fn fill_plates_need_format_eleven_and_wait_for_flat_bridges() {
         let mut filled = Project::new(Source::text("Hi"));
         filled.freeform.fill_overlap_mm = Some(1.5);
-        filled.freeform.raised_connectors = Some(RaisedSettings::default());
+        filled.freeform.raised_connectors = Some(RaisedSettings::EARLIER);
         let bytes = filled.to_json();
         let opened = read_project(&bytes).unwrap();
         assert_eq!((opened.stencilator, opened.plate_settings().fill_overlap_mm), (11, Some(1.5)));
@@ -1459,6 +1469,29 @@ mod tests {
                 .to_string()
                 .ends_with("needs format 7.")
         );
+    }
+
+    #[test]
+    fn connectors_fitted_to_their_room_need_format_thirteen() {
+        let mut project = Project::new(Source::text("O"));
+        project.freeform.raised_connectors = Some(RaisedSettings::default());
+        let bytes = project.to_json();
+        let opened = read_project(&bytes).unwrap();
+        assert_eq!((opened.stencilator, opened.plate_settings()), (13, project.plate_settings()));
+        assert_eq!(opened.to_json(), bytes);
+        let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        older["stencilator"] = 12.into();
+        let refused = read_project(&serde_json::to_vec(&older).unwrap()).unwrap_err().to_string();
+        assert_eq!(refused, "A project with raised connectors fitted to their room needs format 13.");
+
+        // What an older file leaves out is as it was then, active or not.
+        for kind in ["raised_connectors", "inactive_raised_connectors"] {
+            let settings = serde_json::json!({ "chamfer_feet": true, "normal_roof": true, "smooth_joins": true });
+            older["freeform"] = serde_json::json!({ kind: settings });
+            let opened = read_project(&serde_json::to_vec(&older).unwrap()).unwrap();
+            let kept = opened.freeform.raised_connectors.or(opened.freeform.inactive_raised_connectors);
+            assert_eq!(kept, Some(RaisedSettings::EARLIER));
+        }
     }
 
     #[test]
